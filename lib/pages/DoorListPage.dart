@@ -795,7 +795,9 @@ class _DoorListPageState extends State<DoorListPage> {
                           return InspectionSummaryCard(
                             inspectionId: id,
                             clientName: insp['clientName'] ?? 'Unbekannt',
-                            jobNumber: insp['jobNumber'] ?? 'N/A',
+                            jobNumber: (insp['jobNumber']?.toString().trim().isNotEmpty ?? false)
+                                ? insp['jobNumber'].toString().trim()
+                                : 'N/A',
                             projectNumber:
                                 insp['projectNumber']?.toString() ?? '',
                             date: insp['date'] ?? '',

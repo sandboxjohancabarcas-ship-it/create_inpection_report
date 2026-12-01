@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import '../services/door_options_service.dart';
 import '../services/window_options_service.dart';
+import '../services/rwa_options_service.dart';
 
 /// Page for Managers to view, search, create, edit, and delete dropdown options (CRUD)
-/// for both Doors and Windows with full visual and data separation.
+/// for Doors, Windows, and RWA-Anlagen with full visual and data separation.
 class DoorOptionsManagerPage extends StatefulWidget {
   final String initialAssetType;
 
@@ -46,24 +47,61 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     'roomDesignation': 'Raumbezeichnung / Sonstiges',
   };
 
-  late String _selectedAssetType; // 'door' or 'window'
+  static const Map<String, String> _rwaCategories = {
+    'systemType': 'RWA-System',
+    'centralType': 'Zentrale Typ',
+    'fireButton': 'Feuertaster',
+    'smokeDetector': 'Rauch/Wärmemelder',
+    'actuator': 'Antriebe',
+    'ventilationButton': 'Lüftungstaster',
+    'emergencyPower': 'Notstrombatterie',
+    'co2Bottles': 'CO2-Flaschen',
+    'thermalBottle': 'Thermoflasche',
+    'rwaFlaps': 'RWA-Klappen',
+    'ventilationFlaps': 'Lüftungsklappen',
+    'dampers': 'Dämpfer',
+  };
+
+  late String _selectedAssetType; // 'door', 'window', or 'rwa'
   String _selectedDoorCategoryKey = 'doorType';
   String _selectedWindowCategoryKey = 'windowType';
+  String _selectedRwaCategoryKey = 'systemType';
 
   bool get _isWindow => _selectedAssetType == 'window';
-  Color get _themeColor => _isWindow ? Colors.teal : Colors.indigo;
-  IconData get _assetIcon => _isWindow ? Icons.window : Icons.door_front_door;
-  String get _assetName => _isWindow ? 'Fenster' : 'Tür';
+  bool get _isRwa => _selectedAssetType == 'rwa';
+  Color get _themeColor => _isWindow
+      ? Colors.teal
+      : _isRwa
+          ? Colors.deepOrange
+          : Colors.indigo;
+  IconData get _assetIcon => _isWindow
+      ? Icons.window
+      : _isRwa
+          ? Icons.fire_extinguisher
+          : Icons.door_front_door;
+  String get _assetName => _isWindow
+      ? 'Fenster'
+      : _isRwa
+          ? 'RWA-Anlage'
+          : 'Tür';
 
-  Map<String, String> get _activeCategories =>
-      _isWindow ? _windowCategories : _doorCategories;
+  Map<String, String> get _activeCategories => _isWindow
+      ? _windowCategories
+      : _isRwa
+          ? _rwaCategories
+          : _doorCategories;
 
-  String get _selectedCategoryKey =>
-      _isWindow ? _selectedWindowCategoryKey : _selectedDoorCategoryKey;
+  String get _selectedCategoryKey => _isWindow
+      ? _selectedWindowCategoryKey
+      : _isRwa
+          ? _selectedRwaCategoryKey
+          : _selectedDoorCategoryKey;
 
   set _selectedCategoryKey(String key) {
     if (_isWindow) {
       _selectedWindowCategoryKey = key;
+    } else if (_isRwa) {
+      _selectedRwaCategoryKey = key;
     } else {
       _selectedDoorCategoryKey = key;
     }
@@ -77,8 +115,12 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
   @override
   void initState() {
     super.initState();
-    _selectedAssetType =
-        widget.initialAssetType == 'window' ? 'window' : 'door';
+    final initType = widget.initialAssetType.toLowerCase();
+    _selectedAssetType = initType == 'window'
+        ? 'window'
+        : initType == 'rwa'
+            ? 'rwa'
+            : 'door';
     _loadOptions();
   }
 
@@ -92,14 +134,17 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     setState(() => _isLoading = true);
     await DoorOptionsService.ensureLoaded();
     await WindowOptionsService.ensureLoaded();
+    await RwaOptionsService.ensureLoaded();
     setState(() => _isLoading = false);
     _refreshList();
   }
 
   void _refreshList() {
-    final rawOptions = _isWindow
+    final List<dynamic> rawOptions = _isWindow
         ? WindowOptionsService.getOptions(_selectedCategoryKey)
-        : DoorOptionsService.getOptions(_selectedCategoryKey);
+        : _isRwa
+            ? RwaOptionsService.getOptions(_selectedCategoryKey)
+            : DoorOptionsService.getOptions(_selectedCategoryKey);
 
     final List<String> parsed = rawOptions.map((e) {
       if (e is Map) {
@@ -170,8 +215,11 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
               autofocus: true,
               decoration: InputDecoration(
                 labelText: 'Neuer Optionswert',
-                hintText:
-                    _isWindow ? 'z.B. DKR oder 1200x1550' : 'z.B. T30-1 RS',
+                hintText: _isWindow
+                    ? 'z.B. DKR oder 1200x1550'
+                    : _isRwa
+                        ? 'z.B. Essmann TRZ Plus 2A oder CO2'
+                        : 'z.B. T30-1 RS',
                 border: const OutlineInputBorder(),
               ),
             ),
@@ -203,6 +251,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
       if (_isWindow) {
         WindowOptionsService.addOption(_selectedCategoryKey, result);
         await WindowOptionsService.saveOptions();
+      } else if (_isRwa) {
+        RwaOptionsService.addOption(_selectedCategoryKey, result);
+        await RwaOptionsService.saveOptions();
       } else {
         DoorOptionsService.addOption(_selectedCategoryKey, result);
         await DoorOptionsService.saveOptions();
@@ -300,12 +351,17 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
       final updated = _isWindow
           ? WindowOptionsService.updateOption(
               _selectedCategoryKey, rawVal, result)
-          : DoorOptionsService.updateOption(
-              _selectedCategoryKey, rawVal, result);
+          : _isRwa
+              ? RwaOptionsService.updateOption(
+                  _selectedCategoryKey, rawVal, result)
+              : DoorOptionsService.updateOption(
+                  _selectedCategoryKey, rawVal, result);
 
       if (updated) {
         if (_isWindow) {
           await WindowOptionsService.saveOptions();
+        } else if (_isRwa) {
+          await RwaOptionsService.saveOptions();
         } else {
           await DoorOptionsService.saveOptions();
         }
@@ -362,11 +418,15 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     if (confirm == true) {
       final removed = _isWindow
           ? WindowOptionsService.removeOption(_selectedCategoryKey, rawVal)
-          : DoorOptionsService.removeOption(_selectedCategoryKey, rawVal);
+          : _isRwa
+              ? RwaOptionsService.removeOption(_selectedCategoryKey, rawVal)
+              : DoorOptionsService.removeOption(_selectedCategoryKey, rawVal);
 
       if (removed) {
         if (_isWindow) {
           await WindowOptionsService.saveOptions();
+        } else if (_isRwa) {
+          await RwaOptionsService.saveOptions();
         } else {
           await DoorOptionsService.saveOptions();
         }
@@ -395,7 +455,11 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
               style: TextStyle(fontSize: 18),
             ),
             Text(
-              _isWindow ? 'Fenster-Stammdaten' : 'Türen-Stammdaten',
+              _isWindow
+                  ? 'Fenster-Stammdaten'
+                  : _isRwa
+                      ? 'RWA-Anlagen-Stammdaten'
+                      : 'Türen-Stammdaten',
               style: const TextStyle(fontSize: 12, color: Colors.white70),
             ),
           ],
@@ -406,7 +470,11 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
         backgroundColor: _themeColor,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
-        label: Text(_isWindow ? 'Neue Fenster-Option' : 'Neue Tür-Option'),
+        label: Text(_isWindow
+            ? 'Neue Fenster-Option'
+            : _isRwa
+                ? 'Neue RWA-Option'
+                : 'Neue Tür-Option'),
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -415,36 +483,43 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Asset Type SegmentedButton (Doors vs Windows)
+                  // Asset Type SegmentedButton (Doors vs Windows vs RWA-Anlagen)
                   Center(
-                    child: SegmentedButton<String>(
-                      segments: [
-                        ButtonSegment<String>(
-                          value: 'door',
-                          icon: const Icon(Icons.door_front_door),
-                          label: Text(
-                              'Türen (${_doorCategories.length} Kategorien)'),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SegmentedButton<String>(
+                        segments: [
+                          ButtonSegment<String>(
+                            value: 'door',
+                            icon: const Icon(Icons.door_front_door),
+                            label: Text('Türen (${_doorCategories.length})'),
+                          ),
+                          ButtonSegment<String>(
+                            value: 'window',
+                            icon: const Icon(Icons.window),
+                            label:
+                                Text('Fenster (${_windowCategories.length})'),
+                          ),
+                          ButtonSegment<String>(
+                            value: 'rwa',
+                            icon: const Icon(Icons.fire_extinguisher),
+                            label: Text(
+                                'RWA-Anlagen (${_rwaCategories.length})'),
+                          ),
+                        ],
+                        selected: {_selectedAssetType},
+                        onSelectionChanged: (Set<String> newSelection) {
+                          setState(() {
+                            _selectedAssetType = newSelection.first;
+                            _searchController.clear();
+                            _searchQuery = '';
+                          });
+                          _refreshList();
+                        },
+                        style: SegmentedButton.styleFrom(
+                          selectedBackgroundColor: _themeColor,
+                          selectedForegroundColor: Colors.white,
                         ),
-                        ButtonSegment<String>(
-                          value: 'window',
-                          icon: const Icon(Icons.window),
-                          label: Text(
-                              'Fenster (${_windowCategories.length} Kategorien)'),
-                        ),
-                      ],
-                      selected: {_selectedAssetType},
-                      onSelectionChanged: (Set<String> newSelection) {
-                        setState(() {
-                          _selectedAssetType = newSelection.first;
-                          _searchController.clear();
-                          _searchQuery = '';
-                        });
-                        _refreshList();
-                      },
-                      style: SegmentedButton.styleFrom(
-                        selectedBackgroundColor:
-                            _isWindow ? Colors.teal : Colors.indigo,
-                        selectedForegroundColor: Colors.white,
                       ),
                     ),
                   ),

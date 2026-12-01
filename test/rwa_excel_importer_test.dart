@@ -70,6 +70,33 @@ void main() {
       expect(RwaExcelImporter.isDefectAnnotation('Störung an Zentrale'), isTrue);
     });
 
+    test('extractJobNumberFromFileName extracts standard Auftragsnummer', () {
+      expect(
+        RwaExcelImporter.extractJobNumberFromFileName(
+          '26-14517-AB P-000893 Checkliste RWA-Anlage-1 Gebäude G.xlsx',
+        ),
+        equals('26-14517-AB'),
+      );
+      expect(
+        RwaExcelImporter.extractJobNumberFromFileName(
+          '26-15443-AB P-000623 Deichstraße 21 RWA final.xlsx',
+        ),
+        equals('26-15443-AB'),
+      );
+      expect(
+        RwaExcelImporter.extractJobNumberFromFileName(
+          'Checkliste_25-12115_RWA.xlsx',
+        ),
+        equals('25-12115'),
+      );
+      expect(
+        RwaExcelImporter.extractJobNumberFromFileName(
+          'P-000893 Checkliste RWA ohne Nummer.xlsx',
+        ),
+        equals(''),
+      );
+    });
+
     test('importFromFile processes sample RWA workbook successfully', () async {
       final sampleFile = File(
         'test/test_data/RWA-Anlagen/26-14517-AB P-000893 Checkliste RWA-Anlage-1 Gebäude G.xlsx',
@@ -86,6 +113,7 @@ void main() {
       expect(result.rwaSystemsImported, equals(1));
       expect(result.inspectionsCreated, greaterThanOrEqualTo(5));
       expect(result.settingsEvaluated, greaterThanOrEqualTo(50));
+      expect(result.jobNumber, equals('26-14517-AB'));
 
       // Verify in Database
       final db = await DatabaseService.getDb();
@@ -98,6 +126,18 @@ void main() {
 
       final inspections = await db.query('inspections', where: 'assetType = ?', whereArgs: ['rwa']);
       expect(inspections.length, equals(result.inspectionsCreated));
+      for (final insp in inspections) {
+        expect(insp['jobNumber'], equals('26-14517-AB'));
+      }
+
+      // Verify Master Portal searchInspections and getInspectionById return the jobNumber
+      final masterList = await DatabaseService.searchInspections('26-14517-AB');
+      expect(masterList.length, equals(result.inspectionsCreated));
+      expect(masterList.first['jobNumber'], equals('26-14517-AB'));
+
+      final firstInspId = inspections.first['inspectionId'] as int;
+      final loadedInsp = await DatabaseService.getInspectionById(firstInspId);
+      expect(loadedInsp?['jobNumber'], equals('26-14517-AB'));
 
       final settings = await db.query('inspection_rwa_settings');
       expect(settings.length, equals(result.settingsEvaluated));

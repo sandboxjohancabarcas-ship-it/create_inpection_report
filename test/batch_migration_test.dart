@@ -92,6 +92,15 @@ void main() {
       expect(report.newRwaCount, equals(1));
       expect(report.newDoorsCount, equals(0));
       expect(report.newWindowsCount, equals(0));
+      expect(report.fileReports.first.jobNumber, equals('26-14517-AB'));
+
+      // Verify jobNumber persisted in DB
+      final rwaInspections =
+          await db.query('inspections', where: 'assetType = ?', whereArgs: ['rwa']);
+      expect(rwaInspections, isNotEmpty);
+      for (final insp in rwaInspections) {
+        expect(insp['jobNumber'], equals('26-14517-AB'));
+      }
     });
   });
 }

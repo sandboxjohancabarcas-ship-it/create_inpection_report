@@ -11,6 +11,10 @@ class RwaImportResult {
   final int inspectionsCreated;
   final int settingsEvaluated;
   final int errorsLinked;
+  final String jobNumber;
+  final String clientName;
+  final String objectAddress;
+  final String inspectionDate;
   final List<String> warnings;
   final List<String> logs;
   final List<DoorChangeItem> doorChanges;
@@ -21,6 +25,10 @@ class RwaImportResult {
     required this.inspectionsCreated,
     required this.settingsEvaluated,
     required this.errorsLinked,
+    this.jobNumber = '',
+    this.clientName = '',
+    this.objectAddress = '',
+    this.inspectionDate = '',
     required this.warnings,
     required this.logs,
     this.doorChanges = const [],
@@ -28,6 +36,15 @@ class RwaImportResult {
 }
 
 class RwaExcelImporter {
+  /// Strictly extracts the job number (Auftragsnummer) from an RWA Excel file name.
+  /// Matches German standard format: e.g., 26-14517-AB or 25-12115.
+  static String extractJobNumberFromFileName(String fileName) {
+    final jobMatch = RegExp(
+            r'(?:^|[^0-9A-Za-z])(\d{2}-\d{4,5}(?:-[A-Za-z0-9]+)?)(?=[^0-9A-Za-z-]|$)')
+        .firstMatch(fileName);
+    return jobMatch != null ? jobMatch.group(1)! : '';
+  }
+
   /// Result Normalization
   static String normalizeResult(String raw) {
     final trimmed = raw.trim();
@@ -128,33 +145,58 @@ class RwaExcelImporter {
     final tLower = text.toLowerCase();
 
     if (sLower.contains('feuertaster') || sLower.contains('handauslöser')) {
-      if (tLower.contains('korrosion') || tLower.contains('feucht')) return 'RWA-FT-001';
-      if (tLower.contains('glas') || tLower.contains('scheibe')) return 'RWA-FT-002';
+      if (tLower.contains('korrosion') || tLower.contains('feucht'))
+        return 'RWA-FT-001';
+      if (tLower.contains('glas') || tLower.contains('scheibe'))
+        return 'RWA-FT-002';
       return 'RWA-FT-001';
     }
     if (sLower.contains('rauchmelder') || sLower.contains('melder')) {
-      if (tLower.contains('verschmutzt') || tLower.contains('staub')) return 'RWA-RM-001';
-      if (tLower.contains('überfällig') || tLower.contains('jahr') || tLower.contains('alt')) return 'RWA-RM-002';
+      if (tLower.contains('verschmutzt') || tLower.contains('staub'))
+        return 'RWA-RM-001';
+      if (tLower.contains('überfällig') ||
+          tLower.contains('jahr') ||
+          tLower.contains('alt')) return 'RWA-RM-002';
       return 'RWA-RM-001';
     }
-    if (sLower.contains('notstrom') || sLower.contains('batterie') || sLower.contains('akku')) {
-      if (tLower.contains('überfällig') || tLower.contains('tauschen') || tLower.contains('alt') || tLower.contains('jahre')) return 'RWA-AK-001';
-      if (tLower.contains('spannung') || tLower.contains('leer') || tLower.contains('tiefentladen')) return 'RWA-AK-002';
+    if (sLower.contains('notstrom') ||
+        sLower.contains('batterie') ||
+        sLower.contains('akku')) {
+      if (tLower.contains('überfällig') ||
+          tLower.contains('tauschen') ||
+          tLower.contains('alt') ||
+          tLower.contains('jahre')) return 'RWA-AK-001';
+      if (tLower.contains('spannung') ||
+          tLower.contains('leer') ||
+          tLower.contains('tiefentladen')) return 'RWA-AK-002';
       return 'RWA-AK-001';
     }
     if (sLower.contains('co2') || sLower.contains('flasche')) {
-      if (tLower.contains('gewicht') || tLower.contains('verlust') || tLower.contains('untergewicht') || tLower.contains('druck')) return 'RWA-CO2-001';
-      if (tLower.contains('tüv') || tLower.contains('abgelaufen')) return 'RWA-CO2-002';
+      if (tLower.contains('gewicht') ||
+          tLower.contains('verlust') ||
+          tLower.contains('untergewicht') ||
+          tLower.contains('druck')) return 'RWA-CO2-001';
+      if (tLower.contains('tüv') || tLower.contains('abgelaufen'))
+        return 'RWA-CO2-002';
       return 'RWA-CO2-001';
     }
-    if (sLower.contains('klappe') || sLower.contains('antrieb') || sLower.contains('dämpfer')) {
-      if (tLower.contains('schwergängig') || tLower.contains('klemmt') || tLower.contains('schließt')) return 'RWA-KL-001';
-      if (tLower.contains('dichtung') || tLower.contains('porös') || tLower.contains('undicht')) return 'RWA-KL-002';
-      if (tLower.contains('dämpfer') || tLower.contains('öl')) return 'RWA-DP-001';
+    if (sLower.contains('klappe') ||
+        sLower.contains('antrieb') ||
+        sLower.contains('dämpfer')) {
+      if (tLower.contains('schwergängig') ||
+          tLower.contains('klemmt') ||
+          tLower.contains('schließt')) return 'RWA-KL-001';
+      if (tLower.contains('dichtung') ||
+          tLower.contains('porös') ||
+          tLower.contains('undicht')) return 'RWA-KL-002';
+      if (tLower.contains('dämpfer') || tLower.contains('öl'))
+        return 'RWA-DP-001';
       return 'RWA-KL-001';
     }
     if (sLower.contains('zentrale')) {
-      if (tLower.contains('störung') || tLower.contains('platine') || tLower.contains('netzteil')) return 'RWA-ZE-001';
+      if (tLower.contains('störung') ||
+          tLower.contains('platine') ||
+          tLower.contains('netzteil')) return 'RWA-ZE-001';
       return 'RWA-ZE-001';
     }
 
@@ -162,7 +204,10 @@ class RwaExcelImporter {
   }
 
   /// Parse an Excel file and import all RWA history and assets into DatabaseService
-  static Future<RwaImportResult> importFromFile(File excelFile) async {
+  static Future<RwaImportResult> importFromFile(
+    File excelFile, {
+    String? jobNumber,
+  }) async {
     final logs = <String>[];
     final warnings = <String>[];
     int sheetsProcessed = 0;
@@ -177,7 +222,17 @@ class RwaExcelImporter {
     // Extract project number from file name (e.g. "P-0442 ...")
     final RegExp projRegExp = RegExp(r'(P-\d+)', caseSensitive: false);
     final RegExpMatch? projMatch = projRegExp.firstMatch(fileName);
-    String projectNumber = projMatch != null ? projMatch.group(1)!.toUpperCase() : '';
+    String projectNumber =
+        projMatch != null ? projMatch.group(1)!.toUpperCase() : '';
+
+    // Strictly extract job number (Auftragsnummer) from file name (or explicit override)
+    final String resolvedJobNumber =
+        (jobNumber != null && jobNumber.trim().isNotEmpty)
+            ? jobNumber.trim()
+            : extractJobNumberFromFileName(fileName);
+    if (resolvedJobNumber.isNotEmpty) {
+      logs.add('Auftragsnummer aus Dateinamen erkannt: "$resolvedJobNumber"');
+    }
 
     File fileToRead = excelFile;
     File? tempXlsx;
@@ -224,6 +279,7 @@ class RwaExcelImporter {
         inspectionsCreated: 0,
         settingsEvaluated: 0,
         errorsLinked: 0,
+        jobNumber: resolvedJobNumber,
         warnings: warnings,
         logs: logs,
       );
@@ -231,6 +287,9 @@ class RwaExcelImporter {
 
     RwaSystem? currentRwa;
     int? rwaSystemId;
+    String latestClientName = '';
+    String latestObjectAddress = '';
+    String latestInspectionDate = '';
 
     for (final entry in sortedSheetEntries) {
       final sheetName = entry.key;
@@ -242,14 +301,16 @@ class RwaExcelImporter {
       int einrichtungHeaderRow = -1;
       for (int r = 0; r < table.maxRows; r++) {
         final rCells = table.rows[r];
-        if (rCells.isNotEmpty && rCells[0]?.toString().trim() == 'Einrichtung') {
+        if (rCells.isNotEmpty &&
+            rCells[0]?.toString().trim() == 'Einrichtung') {
           einrichtungHeaderRow = r;
           break;
         }
       }
 
       if (einrichtungHeaderRow == -1) {
-        warnings.add('Blatt "$sheetName": Keine "Einrichtung"-Tabelle gefunden.');
+        warnings
+            .add('Blatt "$sheetName": Keine "Einrichtung"-Tabelle gefunden.');
         continue;
       }
 
@@ -260,8 +321,10 @@ class RwaExcelImporter {
 
       for (int r = 0; r < einrichtungHeaderRow; r++) {
         final rCells = table.rows[r];
-        final col0 = rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
-        final col1 = rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
+        final col0 =
+            rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
+        final col1 =
+            rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
 
         if (col0 == 'Objekt:' || col0 == 'Objekt') {
           if (col1.isNotEmpty) objectAddress = col1;
@@ -287,18 +350,23 @@ class RwaExcelImporter {
 
       // Parse specific fields
       String systemType = _getJoinedProp(propMap, 'RWA-System:');
-      if (systemType.isEmpty) systemType = _getJoinedProp(propMap, 'RWA-System');
+      if (systemType.isEmpty)
+        systemType = _getJoinedProp(propMap, 'RWA-System');
       if (systemType.isEmpty) systemType = 'elektromotorisch';
 
       String building = _getJoinedProp(propMap, 'Gebäude:');
       if (building.isEmpty) building = _getJoinedProp(propMap, 'Gebäude');
       // If building is in objectAddress (e.g. 'PAE-Labor, Gebäude "G" - Anlage 1 - M-PIC-Ost\nHohe-Schar-Str. 36, 21107 Hamburg')
       if (building.isEmpty) {
-        final bMatch = RegExp(r'Gebäude\s+["\x27]?([A-Za-z0-9]+)["\x27]?', caseSensitive: false).firstMatch(objectAddress);
+        final bMatch = RegExp(r'Gebäude\s+["\x27]?([A-Za-z0-9]+)["\x27]?',
+                caseSensitive: false)
+            .firstMatch(objectAddress);
         if (bMatch != null) {
           building = 'Gebäude ${bMatch.group(1)}';
         } else {
-          final fMatch = RegExp(r'Gebäude\s+([A-Za-z0-9]+)', caseSensitive: false).firstMatch(fileName);
+          final fMatch =
+              RegExp(r'Gebäude\s+([A-Za-z0-9]+)', caseSensitive: false)
+                  .firstMatch(fileName);
           if (fMatch != null) building = 'Gebäude ${fMatch.group(1)}';
         }
       }
@@ -308,44 +376,61 @@ class RwaExcelImporter {
       String room = _getJoinedProp(propMap, 'Raum:');
       if (room.isEmpty) room = _getJoinedProp(propMap, 'Raum');
       if (room.isEmpty) {
-        final rMatch = RegExp(r'Anlage\s+\d+?\s*-\s*([^\n\r]+)', caseSensitive: false).firstMatch(objectAddress);
+        final rMatch =
+            RegExp(r'Anlage\s+\d+?\s*-\s*([^\n\r]+)', caseSensitive: false)
+                .firstMatch(objectAddress);
         if (rMatch != null) room = rMatch.group(1)!.trim();
       }
 
       String centralType = _getJoinedProp(propMap, 'Zentrale Fabrikat / Typ');
-      if (centralType.isEmpty) centralType = _getJoinedProp(propMap, 'Zentrale Typ');
-      if (centralType.isEmpty) centralType = _getJoinedProp(propMap, 'Zentrale:');
-      if (centralType.isEmpty) centralType = _getJoinedProp(propMap, 'Zentrale');
+      if (centralType.isEmpty)
+        centralType = _getJoinedProp(propMap, 'Zentrale Typ');
+      if (centralType.isEmpty)
+        centralType = _getJoinedProp(propMap, 'Zentrale:');
+      if (centralType.isEmpty)
+        centralType = _getJoinedProp(propMap, 'Zentrale');
 
       String fireButtonSpec = _getJoinedProp(propMap, 'Feuertaster');
-      if (fireButtonSpec.isEmpty) fireButtonSpec = _getJoinedProp(propMap, 'Feuertaster:');
+      if (fireButtonSpec.isEmpty)
+        fireButtonSpec = _getJoinedProp(propMap, 'Feuertaster:');
 
       String smokeDetectorSpec = _getJoinedProp(propMap, 'Rauch/Wärmemelder');
-      if (smokeDetectorSpec.isEmpty) smokeDetectorSpec = _getJoinedProp(propMap, 'Rauchmelder');
-      if (smokeDetectorSpec.isEmpty) smokeDetectorSpec = _getJoinedProp(propMap, 'Rauch-/Wärmemelder:');
+      if (smokeDetectorSpec.isEmpty)
+        smokeDetectorSpec = _getJoinedProp(propMap, 'Rauchmelder');
+      if (smokeDetectorSpec.isEmpty)
+        smokeDetectorSpec = _getJoinedProp(propMap, 'Rauch-/Wärmemelder:');
 
       String actuatorSpec = _getJoinedProp(propMap, 'Antriebe');
-      if (actuatorSpec.isEmpty) actuatorSpec = _getJoinedProp(propMap, 'Antriebe:');
+      if (actuatorSpec.isEmpty)
+        actuatorSpec = _getJoinedProp(propMap, 'Antriebe:');
 
       String ventilationButtonSpec = _getJoinedProp(propMap, 'Lüftungstaster');
-      if (ventilationButtonSpec.isEmpty) ventilationButtonSpec = _getJoinedProp(propMap, 'Lüftungstaster:');
+      if (ventilationButtonSpec.isEmpty)
+        ventilationButtonSpec = _getJoinedProp(propMap, 'Lüftungstaster:');
 
       String emergencyPowerSpec = _getJoinedProp(propMap, 'Notstrombatterie');
-      if (emergencyPowerSpec.isEmpty) emergencyPowerSpec = _getJoinedProp(propMap, 'Notstrombatterie:');
+      if (emergencyPowerSpec.isEmpty)
+        emergencyPowerSpec = _getJoinedProp(propMap, 'Notstrombatterie:');
 
       String co2BottleSpec = _getJoinedProp(propMap, 'CO2- Flaschen');
-      if (co2BottleSpec.isEmpty) co2BottleSpec = _getJoinedProp(propMap, 'CO2-Flaschen');
-      if (co2BottleSpec.isEmpty) co2BottleSpec = _getJoinedProp(propMap, 'CO2- Flaschen:');
-      if (co2BottleSpec.isEmpty) co2BottleSpec = _getJoinedProp(propMap, 'CO2-Flaschen:');
+      if (co2BottleSpec.isEmpty)
+        co2BottleSpec = _getJoinedProp(propMap, 'CO2-Flaschen');
+      if (co2BottleSpec.isEmpty)
+        co2BottleSpec = _getJoinedProp(propMap, 'CO2- Flaschen:');
+      if (co2BottleSpec.isEmpty)
+        co2BottleSpec = _getJoinedProp(propMap, 'CO2-Flaschen:');
 
       String thermalBottleSpec = _getJoinedProp(propMap, 'Thermoflasche');
-      if (thermalBottleSpec.isEmpty) thermalBottleSpec = _getJoinedProp(propMap, 'Thermoflasche:');
+      if (thermalBottleSpec.isEmpty)
+        thermalBottleSpec = _getJoinedProp(propMap, 'Thermoflasche:');
 
       String rwaFlapSpec = _getJoinedProp(propMap, 'RWA-Klappen');
-      if (rwaFlapSpec.isEmpty) rwaFlapSpec = _getJoinedProp(propMap, 'RWA-Klappen:');
+      if (rwaFlapSpec.isEmpty)
+        rwaFlapSpec = _getJoinedProp(propMap, 'RWA-Klappen:');
 
       String ventilationFlapSpec = _getJoinedProp(propMap, 'Lüftungsklappen');
-      if (ventilationFlapSpec.isEmpty) ventilationFlapSpec = _getJoinedProp(propMap, 'Lüftungsklappen:');
+      if (ventilationFlapSpec.isEmpty)
+        ventilationFlapSpec = _getJoinedProp(propMap, 'Lüftungsklappen:');
 
       String damperSpec = _getJoinedProp(propMap, 'Dämpfer');
       if (damperSpec.isEmpty) damperSpec = _getJoinedProp(propMap, 'Dämpfer:');
@@ -369,7 +454,8 @@ class RwaExcelImporter {
       // Create or update Master RWA Asset on the first sheet (or update with latest specs)
       if (rwaSystemId == null) {
         // Derive system alias from filename or room/building
-        String alias = p.basenameWithoutExtension(fileName)
+        String alias = p
+            .basenameWithoutExtension(fileName)
             .replaceAll(RegExp(r'\.xlsx|\.xlsm', caseSensitive: false), '')
             .replaceAll('Wartungsprotokoll RWA', '')
             .replaceAll('Wartungsprotokoll', '')
@@ -405,24 +491,43 @@ class RwaExcelImporter {
         rwaSystemId = await DatabaseService.insertRwaSystem(initialRwa);
         currentRwa = initialRwa.copyWith(id: rwaSystemId);
         rwaSystemsImported++;
-        logs.add('RWA-Anlage angelegt (ID: $rwaSystemId, Alias: "$alias", Projekt: $projectNumber)');
+        logs.add(
+            'RWA-Anlage angelegt (ID: $rwaSystemId, Alias: "$alias", Projekt: $projectNumber)');
       } else {
         // Update specs from subsequent sheets if they have more detailed information
         currentRwa = currentRwa!.copyWith(
           building: building.isNotEmpty ? building : currentRwa.building,
           floor: floor.isNotEmpty ? floor : currentRwa.floor,
           room: room.isNotEmpty ? room : currentRwa.room,
-          centralType: centralType.isNotEmpty ? centralType : currentRwa.centralType,
-          fireButtonSpec: fireButtonSpec.isNotEmpty ? fireButtonSpec : currentRwa.fireButtonSpec,
-          smokeDetectorSpec: smokeDetectorSpec.isNotEmpty ? smokeDetectorSpec : currentRwa.smokeDetectorSpec,
-          actuatorSpec: actuatorSpec.isNotEmpty ? actuatorSpec : currentRwa.actuatorSpec,
-          ventilationButtonSpec: ventilationButtonSpec.isNotEmpty ? ventilationButtonSpec : currentRwa.ventilationButtonSpec,
-          emergencyPowerSpec: emergencyPowerSpec.isNotEmpty ? emergencyPowerSpec : currentRwa.emergencyPowerSpec,
-          co2BottleSpec: co2BottleSpec.isNotEmpty ? co2BottleSpec : currentRwa.co2BottleSpec,
-          thermalBottleSpec: thermalBottleSpec.isNotEmpty ? thermalBottleSpec : currentRwa.thermalBottleSpec,
-          rwaFlapSpec: rwaFlapSpec.isNotEmpty ? rwaFlapSpec : currentRwa.rwaFlapSpec,
-          ventilationFlapSpec: ventilationFlapSpec.isNotEmpty ? ventilationFlapSpec : currentRwa.ventilationFlapSpec,
-          damperSpec: damperSpec.isNotEmpty ? damperSpec : currentRwa.damperSpec,
+          centralType:
+              centralType.isNotEmpty ? centralType : currentRwa.centralType,
+          fireButtonSpec: fireButtonSpec.isNotEmpty
+              ? fireButtonSpec
+              : currentRwa.fireButtonSpec,
+          smokeDetectorSpec: smokeDetectorSpec.isNotEmpty
+              ? smokeDetectorSpec
+              : currentRwa.smokeDetectorSpec,
+          actuatorSpec:
+              actuatorSpec.isNotEmpty ? actuatorSpec : currentRwa.actuatorSpec,
+          ventilationButtonSpec: ventilationButtonSpec.isNotEmpty
+              ? ventilationButtonSpec
+              : currentRwa.ventilationButtonSpec,
+          emergencyPowerSpec: emergencyPowerSpec.isNotEmpty
+              ? emergencyPowerSpec
+              : currentRwa.emergencyPowerSpec,
+          co2BottleSpec: co2BottleSpec.isNotEmpty
+              ? co2BottleSpec
+              : currentRwa.co2BottleSpec,
+          thermalBottleSpec: thermalBottleSpec.isNotEmpty
+              ? thermalBottleSpec
+              : currentRwa.thermalBottleSpec,
+          rwaFlapSpec:
+              rwaFlapSpec.isNotEmpty ? rwaFlapSpec : currentRwa.rwaFlapSpec,
+          ventilationFlapSpec: ventilationFlapSpec.isNotEmpty
+              ? ventilationFlapSpec
+              : currentRwa.ventilationFlapSpec,
+          damperSpec:
+              damperSpec.isNotEmpty ? damperSpec : currentRwa.damperSpec,
         );
         await DatabaseService.updateRwaSystem(currentRwa);
       }
@@ -433,16 +538,19 @@ class RwaExcelImporter {
 
       for (int r = einrichtungHeaderRow + 1; r < table.maxRows; r++) {
         final rCells = table.rows[r];
-        final col0 = rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
+        final col0 =
+            rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
 
         if (col0.toLowerCase().startsWith('prüfdatum')) {
           if (r + 1 < table.maxRows) {
             final nextR = table.rows[r + 1];
-            final dStr = nextR.isNotEmpty ? nextR[0]?.toString().trim() ?? '' : '';
+            final dStr =
+                nextR.isNotEmpty ? nextR[0]?.toString().trim() ?? '' : '';
             final parsedD = _parseDate(dStr, year);
             if (parsedD != null) inspectionDate = parsedD;
 
-            final mStr = nextR.length > 1 ? nextR[1]?.toString().trim() ?? '' : '';
+            final mStr =
+                nextR.length > 1 ? nextR[1]?.toString().trim() ?? '' : '';
             if (mStr.isNotEmpty) technician = mStr;
           }
           break;
@@ -450,17 +558,23 @@ class RwaExcelImporter {
       }
 
       // 3. Create Inspection Header record
-      final dateStr = '${inspectionDate.year.toString().padLeft(4, '0')}-${inspectionDate.month.toString().padLeft(2, '0')}-${inspectionDate.day.toString().padLeft(2, '0')}';
+      final dateStr =
+          '${inspectionDate.year.toString().padLeft(4, '0')}-${inspectionDate.month.toString().padLeft(2, '0')}-${inspectionDate.day.toString().padLeft(2, '0')}';
       final inspectionData = {
         'projectNumber': projectNumber,
+        'jobNumber': resolvedJobNumber,
         'clientName': technician,
         'objectAddress': objectAddress,
         'date': dateStr,
         'orderType': 'Wartung',
         'assetType': 'rwa',
       };
-      final inspectionId = await DatabaseService.insertInspection(inspectionData);
+      final inspectionId =
+          await DatabaseService.insertInspection(inspectionData);
       inspectionsCreated++;
+      if (technician.isNotEmpty) latestClientName = technician;
+      if (objectAddress.isNotEmpty) latestObjectAddress = objectAddress;
+      latestInspectionDate = dateStr;
 
       // 4. Create InspectionRwa junction record
       final inspectionRwa = InspectionRwa(
@@ -469,16 +583,20 @@ class RwaExcelImporter {
         status: 'Completed',
         notes: 'Importiert aus Arbeitsblatt "$sheetName"',
       );
-      final inspectionRwaId = await DatabaseService.insertInspectionRwa(inspectionRwa.toMap());
+      final inspectionRwaId =
+          await DatabaseService.insertInspectionRwa(inspectionRwa.toMap());
 
       // 5. Parse 12 Einrichtung settings & Anmerkungen
       bool anyDefectFound = false;
 
       for (int r = einrichtungHeaderRow + 1; r < table.maxRows; r++) {
         final rCells = table.rows[r];
-        final col0 = rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
-        final col1 = rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
-        final col2 = rCells.length > 2 ? rCells[2]?.toString().trim() ?? '' : '';
+        final col0 =
+            rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
+        final col1 =
+            rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
+        final col2 =
+            rCells.length > 2 ? rCells[2]?.toString().trim() ?? '' : '';
 
         if (col0.toLowerCase().startsWith('prüfdatum')) break;
         if (col0.isEmpty) continue;
@@ -528,7 +646,8 @@ class RwaExcelImporter {
       }
 
       sheetsProcessed++;
-      logs.add('Blatt "$sheetName" verarbeitet: Datum $dateStr, Monteur "$technician".');
+      logs.add(
+          'Blatt "$sheetName" verarbeitet: Auftrag "$resolvedJobNumber", Datum $dateStr, Monteur "$technician".');
     }
 
     if (tempXlsx != null && await tempXlsx.exists()) {
@@ -548,7 +667,9 @@ class RwaExcelImporter {
       doorChanges.add(DoorChangeItem(
         doorAlias: currentRwa.displayAlias,
         doorNumber: currentRwa.displayAlias,
-        roomDesignation: locationStr.isNotEmpty ? locationStr : 'RWA-Anlage ($projectNumber)',
+        roomDesignation: locationStr.isNotEmpty
+            ? locationStr
+            : 'RWA-Anlage ($projectNumber)',
         floor: currentRwa.floor,
         changeType: rwaSystemsImported > 0 ? 'new' : 'updated',
         status: currentRwa.systemFunctionOK ? 'Geprüft' : 'Mängel',
@@ -557,7 +678,8 @@ class RwaExcelImporter {
       ));
     }
 
-    logs.add('Import abgeschlossen: $sheetsProcessed Blätter, $rwaSystemsImported Anlage(n), $inspectionsCreated Prüfungen, $settingsEvaluated Einstellungen, $errorsLinked Mängel.');
+    logs.add(
+        'Import abgeschlossen: $sheetsProcessed Blätter, $rwaSystemsImported Anlage(n), $inspectionsCreated Prüfungen, $settingsEvaluated Einstellungen, $errorsLinked Mängel.');
 
     return RwaImportResult(
       sheetsProcessed: sheetsProcessed,
@@ -565,6 +687,10 @@ class RwaExcelImporter {
       inspectionsCreated: inspectionsCreated,
       settingsEvaluated: settingsEvaluated,
       errorsLinked: errorsLinked,
+      jobNumber: resolvedJobNumber,
+      clientName: latestClientName,
+      objectAddress: latestObjectAddress,
+      inspectionDate: latestInspectionDate,
       warnings: warnings,
       logs: logs,
       doorChanges: doorChanges,
@@ -574,14 +700,10 @@ class RwaExcelImporter {
   /// Batch import all RWA excel files in a directory
   static Future<List<RwaImportResult>> importDirectory(Directory dir) async {
     final results = <RwaImportResult>[];
-    final files = dir
-        .listSync()
-        .whereType<File>()
-        .where((f) {
-          final ext = p.extension(f.path).toLowerCase();
-          return ext == '.xlsx' || ext == '.xlsm';
-        })
-        .toList();
+    final files = dir.listSync().whereType<File>().where((f) {
+      final ext = p.extension(f.path).toLowerCase();
+      return ext == '.xlsx' || ext == '.xlsm';
+    }).toList();
 
     for (final file in files) {
       final res = await importFromFile(file);
@@ -624,17 +746,34 @@ class RwaExcelImporter {
     required String ventilationFlapSpec,
     required String damperSpec,
   }) async {
-    if (systemType.isNotEmpty) await RwaOptionsService.addCustomOption('systemType', systemType);
-    if (centralType.isNotEmpty) await RwaOptionsService.addCustomOption('centralType', centralType);
-    if (fireButtonSpec.isNotEmpty) await RwaOptionsService.addCustomOption('fireButton', fireButtonSpec);
-    if (smokeDetectorSpec.isNotEmpty) await RwaOptionsService.addCustomOption('smokeDetector', smokeDetectorSpec);
-    if (actuatorSpec.isNotEmpty) await RwaOptionsService.addCustomOption('actuator', actuatorSpec);
-    if (ventilationButtonSpec.isNotEmpty) await RwaOptionsService.addCustomOption('ventilationButton', ventilationButtonSpec);
-    if (emergencyPowerSpec.isNotEmpty) await RwaOptionsService.addCustomOption('emergencyPower', emergencyPowerSpec);
-    if (co2BottleSpec.isNotEmpty) await RwaOptionsService.addCustomOption('co2Bottles', co2BottleSpec);
-    if (thermalBottleSpec.isNotEmpty) await RwaOptionsService.addCustomOption('thermalBottle', thermalBottleSpec);
-    if (rwaFlapSpec.isNotEmpty) await RwaOptionsService.addCustomOption('rwaFlaps', rwaFlapSpec);
-    if (ventilationFlapSpec.isNotEmpty) await RwaOptionsService.addCustomOption('ventilationFlaps', ventilationFlapSpec);
-    if (damperSpec.isNotEmpty) await RwaOptionsService.addCustomOption('dampers', damperSpec);
+    if (systemType.isNotEmpty)
+      await RwaOptionsService.addCustomOption('systemType', systemType);
+    if (centralType.isNotEmpty)
+      await RwaOptionsService.addCustomOption('centralType', centralType);
+    if (fireButtonSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption('fireButton', fireButtonSpec);
+    if (smokeDetectorSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption(
+          'smokeDetector', smokeDetectorSpec);
+    if (actuatorSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption('actuator', actuatorSpec);
+    if (ventilationButtonSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption(
+          'ventilationButton', ventilationButtonSpec);
+    if (emergencyPowerSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption(
+          'emergencyPower', emergencyPowerSpec);
+    if (co2BottleSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption('co2Bottles', co2BottleSpec);
+    if (thermalBottleSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption(
+          'thermalBottle', thermalBottleSpec);
+    if (rwaFlapSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption('rwaFlaps', rwaFlapSpec);
+    if (ventilationFlapSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption(
+          'ventilationFlaps', ventilationFlapSpec);
+    if (damperSpec.isNotEmpty)
+      await RwaOptionsService.addCustomOption('dampers', damperSpec);
   }
 }

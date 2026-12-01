@@ -32,12 +32,14 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
   List<RwaSystem> _rwaSystems = [];
   Map<int, int> _defectCounts = {};
   bool _isLoading = true;
+  late String _appBarTitle;
   final TextEditingController _searchCtrl = TextEditingController();
   RwaFilter _filter = RwaFilter.all;
 
   @override
   void initState() {
     super.initState();
+    _appBarTitle = widget.title;
     _loadData();
   }
 
@@ -52,8 +54,10 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
     try {
       List<RwaSystem> systems = [];
       Map<int, int> defectCounts = {};
+      Map<String, dynamic>? inspection;
 
       if (widget.isManagerMode) {
+        inspection = await DatabaseService.getInspectionById(widget.inspectionId);
         systems = await DatabaseService.getRwaSystemsByInspectionId(widget.inspectionId);
         final junctions = await DatabaseService.getInspectionRwasByInspectionId(widget.inspectionId);
         for (final j in junctions) {
@@ -63,6 +67,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           defectCounts[rwaId] = errs.length;
         }
       } else {
+        inspection = await LocalDatabaseService.getInspectionById(widget.inspectionId);
         systems = await LocalDatabaseService.getRwaSystemsByInspectionId(widget.inspectionId);
         final junctions = await LocalDatabaseService.getInspectionRwasByInspectionId(widget.inspectionId);
         for (final j in junctions) {
@@ -73,8 +78,24 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
         }
       }
 
+      String updatedTitle = _appBarTitle;
+      if (inspection != null) {
+        final proj = (inspection['projectNumber'] ?? '').toString().trim();
+        final client = (inspection['clientName'] ?? '').toString().trim();
+        final jobNum = (inspection['jobNumber'] ?? '').toString().trim();
+        final prefix = proj.isNotEmpty ? proj : client;
+        if (prefix.isNotEmpty && jobNum.isNotEmpty) {
+          updatedTitle = '$prefix - $jobNum';
+        } else if (jobNum.isNotEmpty) {
+          updatedTitle = jobNum;
+        } else if (prefix.isNotEmpty) {
+          updatedTitle = prefix;
+        }
+      }
+
       if (mounted) {
         setState(() {
+          _appBarTitle = updatedTitle;
           _rwaSystems = systems;
           _defectCounts = defectCounts;
           _isLoading = false;
@@ -187,7 +208,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        title: Text(_appBarTitle),
         actions: [
           IconButton(
             icon: const Icon(Icons.qr_code_scanner),

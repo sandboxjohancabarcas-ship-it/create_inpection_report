@@ -150,15 +150,23 @@ class ExcelDataImporter {
 
     if (isRwaFile) {
       logs.add('Erkanntes Prüfobjekt: RWA (assetType: rwa)');
-      final rwaRes = await RwaExcelImporter.importFromFile(excelFile);
+      final rwaRes = await RwaExcelImporter.importFromFile(
+        excelFile,
+        jobNumber: fileNameJobNumber,
+      );
       logs.addAll(rwaRes.logs);
       warnings.addAll(rwaRes.warnings);
+      final resolvedJobNumber =
+          rwaRes.jobNumber.isNotEmpty ? rwaRes.jobNumber : fileNameJobNumber;
       return ExcelImportResult(
         sheetsProcessed: rwaRes.sheetsProcessed,
         rwaSystemsImported: rwaRes.rwaSystemsImported,
         errorsLinked: rwaRes.errorsLinked,
         assetType: 'rwa',
-        jobNumber: fileNameJobNumber,
+        clientName: rwaRes.clientName,
+        objectAddress: rwaRes.objectAddress,
+        jobNumber: resolvedJobNumber,
+        inspectionDate: rwaRes.inspectionDate,
         warnings: warnings,
         logs: logs,
         doorChanges: rwaRes.doorChanges,

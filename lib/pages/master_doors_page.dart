@@ -1614,6 +1614,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                       ? Icons.handyman_outlined
                       : Icons.build_circle_outlined);
 
+              final jobNumberStr = (job['jobNumber'] ?? '').toString().trim();
+              final jobNumberDisplay =
+                  jobNumberStr.isNotEmpty ? jobNumberStr : 'N/A';
+
               return Container(
                 margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: Material(
@@ -1641,7 +1645,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                       runSpacing: 4,
                       children: [
                         Text(
-                          'Auftrag: ${job['jobNumber'] ?? "N/A"}',
+                          'Auftrag: $jobNumberDisplay',
                           style: const TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 14),
                         ),
@@ -1867,13 +1871,25 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                             ),
                           );
                         } else if (aType == 'rwa') {
+                          final titlePrefix =
+                              (job['projectNumber']?.toString().trim().isNotEmpty ??
+                                      false)
+                                  ? job['projectNumber'].toString().trim()
+                                  : (job['clientName']?.toString().trim() ?? '');
+                          final rwaTitle = titlePrefix.isNotEmpty &&
+                                  jobNumberStr.isNotEmpty
+                              ? '$titlePrefix - $jobNumberStr'
+                              : (jobNumberStr.isNotEmpty
+                                  ? jobNumberStr
+                                  : (titlePrefix.isNotEmpty
+                                      ? titlePrefix
+                                      : 'RWA-Anlagen'));
                           await Navigator.push(
                             context,
                             MaterialPageRoute(
                               builder: (_) => InspectionRwaListPage(
                                 inspectionId: id,
-                                title:
-                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - ${job['jobNumber'] ?? ""}',
+                                title: rwaTitle,
                                 isManagerMode: true,
                               ),
                             ),

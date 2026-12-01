@@ -151,6 +151,24 @@ class RwaOptionsService {
     ]
   };
 
+  static Map<String, dynamic> _deepCopyOptions(Map<String, dynamic> source) {
+    final result = <String, dynamic>{};
+    source.forEach((key, value) {
+      if (value is Map) {
+        final copyMap = <String, dynamic>{};
+        value.forEach((k, v) {
+          copyMap[k.toString()] = v is List ? List<dynamic>.from(v) : v;
+        });
+        result[key] = copyMap;
+      } else if (value is List) {
+        result[key] = List<dynamic>.from(value);
+      } else {
+        result[key] = value;
+      }
+    });
+    return result;
+  }
+
   /// Ensures that options have been loaded from external or internal assets.
   static Future<void> ensureLoaded() async {
     if (_loaded) return;
@@ -169,7 +187,7 @@ class RwaOptionsService {
         if (await tempFile.exists()) {
           final content = await tempFile.readAsString();
           _options = json.decode(content) as Map<String, dynamic>;
-          _mergeFallbackDefaults();
+          _mergeFallbackDefaults(addMissingKeysOnly: true);
           _loaded = true;
           return;
         }
@@ -180,7 +198,7 @@ class RwaOptionsService {
         if (await externalFile.exists()) {
           final content = await externalFile.readAsString();
           _options = json.decode(content) as Map<String, dynamic>;
-          _mergeFallbackDefaults();
+          _mergeFallbackDefaults(addMissingKeysOnly: true);
           _loaded = true;
           return;
         }
@@ -206,17 +224,23 @@ class RwaOptionsService {
       return;
     } catch (_) {}
 
-    _options = Map<String, dynamic>.from(_defaultFallbackOptions);
+    _options = _deepCopyOptions(_defaultFallbackOptions);
     _loaded = true;
   }
 
-  static void _mergeFallbackDefaults() {
+  static void _mergeFallbackDefaults({bool addMissingKeysOnly = false}) {
     _defaultFallbackOptions.forEach((key, defaultVal) {
       if (!_options.containsKey(key)) {
-        _options[key] = defaultVal is Map
-            ? Map<String, dynamic>.from(defaultVal)
-            : List<dynamic>.from(defaultVal as List);
-      } else {
+        if (defaultVal is Map) {
+          final copyMap = <String, dynamic>{};
+          defaultVal.forEach((k, v) {
+            copyMap[k.toString()] = v is List ? List<dynamic>.from(v) : v;
+          });
+          _options[key] = copyMap;
+        } else {
+          _options[key] = List<dynamic>.from(defaultVal as List);
+        }
+      } else if (!addMissingKeysOnly) {
         final currentEntry = _options[key];
         if (currentEntry is Map && defaultVal is Map) {
           final defaultOpts = defaultVal['options'];
@@ -239,8 +263,8 @@ class RwaOptionsService {
     _isTestMode = enabled;
     if (enabled) {
       _options = customOptions != null
-          ? Map<String, dynamic>.from(customOptions)
-          : Map<String, dynamic>.from(_defaultFallbackOptions);
+          ? _deepCopyOptions(customOptions)
+          : _deepCopyOptions(_defaultFallbackOptions);
       _loaded = true;
     } else {
       _loaded = false;
@@ -292,32 +316,118 @@ class RwaOptionsService {
     return List<String>.from(_defaultFallbackOptions['einrichtungSettings'] as List);
   }
 
+  /// Adds a new option value to the list for a given property key if it doesn't already exist.
+  static void addOption(String key, String value) {
+    final val = value.trim();
+    if (val.isEmpty) return;
+
+    if (!_loaded || _options.isEmpty) {
+      _options = _deepCopyOptions(_defaultFallbackOptions);
+      _loaded = true;
+    }
+
+    if (!_options.containsKey(key)) {
+      _options[key] = {
+        "options": <String>[val],
+        "default": val,
+      };
+      return;
+    }
+
+    final entry = _options[key];
+    if (entry is Map) {
+      final List<dynamic> currentList = List.from(entry['options'] ?? []);
+      final exists = currentList
+          .any((e) => e.toString().trim().toLowerCase() == val.toLowerCase());
+      if (!exists) {
+        currentList.add(val);
+        entry['options'] = currentList;
+      }
+    } else if (entry is List) {
+      final exists = entry
+          .any((e) => e.toString().trim().toLowerCase() == val.toLowerCase());
+      if (!exists) {
+        entry.add(val);
+      }
+    }
+  }
+
+  /// Updates/renames an existing option value for a given property key.
+  static bool updateOption(String key, String oldValue, String newValue) {
+    final oldVal = oldValue.trim();
+    final newVal = newValue.trim();
+    if (newVal.isEmpty || !_options.containsKey(key)) return false;
+
+    final entry = _options[key];
+    if (entry is Map && entry['options'] is List) {
+      final List<dynamic> currentList = List.from(entry['options'] as List);
+      int index = -1;
+      for (int i = 0; i < currentList.length; i++) {
+        if (currentList[i].toString().trim().toLowerCase() ==
+            oldVal.toLowerCase()) {
+          index = i;
+          break;
+        }
+      }
+      if (index != -1) {
+        currentList[index] = newVal;
+        entry['options'] = currentList;
+        if (entry['default']?.toString().trim().toLowerCase() ==
+            oldVal.toLowerCase()) {
+          entry['default'] = newVal;
+        }
+        return true;
+      }
+    } else if (entry is List) {
+      for (int i = 0; i < entry.length; i++) {
+        if (entry[i].toString().trim().toLowerCase() == oldVal.toLowerCase()) {
+          entry[i] = newVal;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Removes an option value from a given property key.
+  static bool removeOption(String key, String value) {
+    final val = value.trim();
+    if (val.isEmpty || !_options.containsKey(key)) return false;
+
+    final entry = _options[key];
+    if (entry is Map && entry['options'] is List) {
+      final List<dynamic> currentList = List.from(entry['options'] as List);
+      final beforeLength = currentList.length;
+      currentList.removeWhere(
+          (e) => e.toString().trim().toLowerCase() == val.toLowerCase());
+      if (currentList.length < beforeLength) {
+        entry['options'] = currentList;
+        return true;
+      }
+    } else if (entry is List) {
+      final beforeLength = entry.length;
+      entry.removeWhere(
+          (e) => e.toString().trim().toLowerCase() == val.toLowerCase());
+      return entry.length < beforeLength;
+    }
+    return false;
+  }
+
   /// Adds a custom option to a field and persists it.
   static Future<void> addCustomOption(String fieldName, String value) async {
     final cleanValue = value.trim();
     if (cleanValue.isEmpty) return;
 
-    if (!_options.containsKey(fieldName)) {
-      _options[fieldName] = {"options": <String>[], "default": cleanValue};
-    }
-
-    final entry = _options[fieldName];
-    if (entry is Map && entry['options'] is List) {
-      final opts = entry['options'] as List;
-      if (!opts.contains(cleanValue)) {
-        opts.add(cleanValue);
-        await saveOptions();
-      }
-    } else if (entry is List) {
-      if (!entry.contains(cleanValue)) {
-        entry.add(cleanValue);
-        await saveOptions();
-      }
+    final before = getOptions(fieldName).length;
+    addOption(fieldName, cleanValue);
+    if (getOptions(fieldName).length != before) {
+      await saveOptions();
     }
   }
 
   /// Saves the current options map to disk.
   static Future<void> saveOptions() async {
+    if (_isTestMode) return;
     try {
       final dbPath = await getDatabasesPath();
       final externalDir = Directory(join(dirname(dbPath), 'WartungsTool'));
@@ -335,7 +445,7 @@ class RwaOptionsService {
 
   /// Resets options to defaults.
   static void resetToDefaults() {
-    _options = Map<String, dynamic>.from(_defaultFallbackOptions);
+    _options = _deepCopyOptions(_defaultFallbackOptions);
     _loaded = true;
   }
 
