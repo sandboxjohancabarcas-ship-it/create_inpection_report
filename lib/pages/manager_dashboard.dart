@@ -17,22 +17,28 @@ class ManagerDashboard extends StatefulWidget {
 }
 
 class _ManagerDashboardState extends State<ManagerDashboard> {
-  // Navigation: 'door', 'window', 'all'
+  // Navigation: 'door', 'window', 'rwa', 'all'
   String selectedAssetType = 'door';
 
   List<ErrorCatalog> doorErrors = [];
   List<ErrorCatalog> windowErrors = [];
+  List<ErrorCatalog> rwaErrors = [];
   List<ErrorCatalog> filteredDoorErrors = [];
   List<ErrorCatalog> filteredWindowErrors = [];
+  List<ErrorCatalog> filteredRwaErrors = [];
 
   List<String> doorCategories = ['Alle'];
   List<String> windowCategories = ['Alle'];
+  List<String> rwaCategories = ['Alle'];
   String selectedDoorCategory = 'Alle';
   String selectedWindowCategory = 'Alle';
+  String selectedRwaCategory = 'Alle';
 
   int pendingDoorCount = 0;
   int pendingWindowCount = 0;
-  int get totalPendingCount => pendingDoorCount + pendingWindowCount;
+  int pendingRwaCount = 0;
+  int get totalPendingCount =>
+      pendingDoorCount + pendingWindowCount + pendingRwaCount;
 
   bool isLoading = true;
   final searchController = TextEditingController();
@@ -60,32 +66,47 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         await DatabaseService.checkAndInitializeCatalog();
         approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
         pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
+      } else if (!approved.any((e) => e.assetType.toLowerCase() == 'rwa') &&
+          !pending.any((e) => e.assetType.toLowerCase() == 'rwa')) {
+        await DatabaseService.checkAndInitializeRwaCatalog();
+        approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
+        pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
       }
 
       final dbDoorCats =
           await DatabaseService.getErrorCatalogCategories(assetType: 'door');
       final dbWindowCats =
           await DatabaseService.getErrorCatalogCategories(assetType: 'window');
+      final dbRwaCats =
+          await DatabaseService.getErrorCatalogCategories(assetType: 'rwa');
 
-      final doors = approved
-          .where((e) => e.assetType.toLowerCase() != 'window')
-          .toList();
+      final doors = approved.where((e) {
+        final t = e.assetType.toLowerCase();
+        return t != 'window' && t != 'rwa';
+      }).toList();
       final windows = approved
           .where((e) => e.assetType.toLowerCase() == 'window')
           .toList();
+      final rwas =
+          approved.where((e) => e.assetType.toLowerCase() == 'rwa').toList();
 
-      final pDoors = pending
-          .where((e) => e.assetType.toLowerCase() != 'window')
-          .length;
+      final pDoors = pending.where((e) {
+        final t = e.assetType.toLowerCase();
+        return t != 'window' && t != 'rwa';
+      }).length;
       final pWindows = pending
           .where((e) => e.assetType.toLowerCase() == 'window')
           .length;
+      final pRwas =
+          pending.where((e) => e.assetType.toLowerCase() == 'rwa').length;
 
       setState(() {
         doorErrors = doors;
         windowErrors = windows;
+        rwaErrors = rwas;
         doorCategories = ['Alle', ...dbDoorCats];
         windowCategories = ['Alle', ...dbWindowCats];
+        rwaCategories = ['Alle', ...dbRwaCats];
 
         if (!doorCategories.contains(selectedDoorCategory)) {
           selectedDoorCategory = 'Alle';
@@ -93,19 +114,24 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         if (!windowCategories.contains(selectedWindowCategory)) {
           selectedWindowCategory = 'Alle';
         }
+        if (!rwaCategories.contains(selectedRwaCategory)) {
+          selectedRwaCategory = 'Alle';
+        }
 
         pendingDoorCount = pDoors;
         pendingWindowCount = pWindows;
+        pendingRwaCount = pRwas;
         isLoading = false;
       });
 
       _filterErrors();
     } catch (e) {
       setState(() => isLoading = false);
-      print('Error loading errors: $e');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Fehler beim Laden: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Fehler beim Laden: $e')),
+        );
+      }
     }
   }
 
@@ -132,12 +158,31 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             error.category.toLowerCase().contains(query);
         return matchesCategory && matchesSearch;
       }).toList();
+
+      filteredRwaErrors = rwaErrors.where((error) {
+        final matchesCategory = selectedRwaCategory == 'Alle' ||
+            error.category == selectedRwaCategory;
+        final matchesSearch = query.isEmpty ||
+            error.description.toLowerCase().contains(query) ||
+            error.code.toLowerCase().contains(query) ||
+            error.category.toLowerCase().contains(query);
+        return matchesCategory && matchesSearch;
+      }).toList();
     });
   }
 
   void _showEditErrorDialog({ErrorCatalog? error}) {
-    String dialogAssetType = error?.assetType ??
-        (selectedAssetType == 'window' ? 'window' : 'door');
+    String dialogAssetType = error?.assetType.toLowerCase() ??
+        (selectedAssetType == 'window'
+            ? 'window'
+            : selectedAssetType == 'rwa'
+                ? 'rwa'
+                : 'door');
+    if (dialogAssetType != 'door' &&
+        dialogAssetType != 'window' &&
+        dialogAssetType != 'rwa') {
+      dialogAssetType = 'door';
+    }
     final codeController = TextEditingController(text: error?.code ?? '');
     final descriptionController =
         TextEditingController(text: error?.description ?? '');
@@ -161,10 +206,13 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         builder: (context, setDialogState) {
           final currentCategories = dialogAssetType == 'window'
               ? windowCategories.where((c) => c != 'Alle').toList()
-              : doorCategories.where((c) => c != 'Alle').toList();
+              : dialogAssetType == 'rwa'
+                  ? rwaCategories.where((c) => c != 'Alle').toList()
+                  : doorCategories.where((c) => c != 'Alle').toList();
 
           return AlertDialog(
-            title: Text(error == null ? 'Neuer Katalog-Fehler' : 'Fehler bearbeiten'),
+            title: Text(
+                error == null ? 'Neuer Katalog-Fehler' : 'Fehler bearbeiten'),
             content: SizedBox(
               width: 520,
               child: SingleChildScrollView(
@@ -172,38 +220,64 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Objekttyp',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                    const SizedBox(height: 6),
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment<String>(
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('dialog_asset_type_$dialogAssetType'),
+                      initialValue: dialogAssetType,
+                      decoration: const InputDecoration(
+                        labelText: 'Objekttyp',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem<String>(
                           value: 'door',
-                          icon: Icon(Icons.door_front_door),
-                          label: Text('Tür'),
+                          child: Row(
+                            children: [
+                              Icon(Icons.door_front_door,
+                                  size: 18, color: Colors.indigo),
+                              SizedBox(width: 8),
+                              Text('Tür'),
+                            ],
+                          ),
                         ),
-                        ButtonSegment<String>(
+                        DropdownMenuItem<String>(
                           value: 'window',
-                          icon: Icon(Icons.window),
-                          label: Text('Fenster'),
+                          child: Row(
+                            children: [
+                              Icon(Icons.window, size: 18, color: Colors.teal),
+                              SizedBox(width: 8),
+                              Text('Fenster'),
+                            ],
+                          ),
+                        ),
+                        DropdownMenuItem<String>(
+                          value: 'rwa',
+                          child: Row(
+                            children: [
+                              Icon(Icons.fire_extinguisher,
+                                  size: 18, color: Colors.deepOrange),
+                              SizedBox(width: 8),
+                              Text('RWA-Anlage'),
+                            ],
+                          ),
                         ),
                       ],
-                      selected: {dialogAssetType},
-                      onSelectionChanged: (val) {
-                        setDialogState(() {
-                          dialogAssetType = val.first;
-                        });
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() {
+                            dialogAssetType = val;
+                          });
+                        }
                       },
                     ),
                     const SizedBox(height: 16),
                     TextField(
                       controller: codeController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Fehlercode',
-                        hintText: 'z.B. 1.01 oder 9.05',
-                        border: OutlineInputBorder(),
+                        hintText: dialogAssetType == 'rwa'
+                            ? 'z.B. RWA-FT-001'
+                            : 'z.B. 1.01 oder 9.05',
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -327,11 +401,16 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   }
 
   void _deleteError(ErrorCatalog error) {
-    final isWin = error.assetType.toLowerCase() == 'window';
+    final type = error.assetType.toLowerCase();
+    final typePrefix = type == 'window'
+        ? 'Fenster-'
+        : type == 'rwa'
+            ? 'RWA-'
+            : 'Tür-';
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('${isWin ? "Fenster-" : "Tür-"}Fehler löschen'),
+        title: Text('${typePrefix}Fehler löschen'),
         content: Text(
             'Möchten Sie den Fehler "${error.code} - ${error.description}" wirklich löschen?'),
         actions: [
@@ -343,7 +422,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             onPressed: () async {
               if (error.errorId != null) {
                 await DatabaseService.deleteErrorCatalog(error.errorId!);
-                Navigator.pop(context);
+                if (context.mounted) {
+                  Navigator.pop(context);
+                }
                 _loadErrors();
               }
             },
@@ -371,7 +452,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Achtung: Dieser Vorgang liest den Fehlerkatalog aus der Vorlage (error_catalog.json) neu ein.\n',
+              'Achtung: Dieser Vorgang liest die Fehlerkataloge aus den Vorlagen (Türen, Fenster & RWA-Anlagen) neu ein.\n',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             Text(
@@ -467,8 +548,57 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         ? filteredDoorErrors
         : selectedAssetType == 'window'
             ? filteredWindowErrors
-            : ([...filteredDoorErrors, ...filteredWindowErrors]
-              ..sort((a, b) => a.code.compareTo(b.code)));
+            : selectedAssetType == 'rwa'
+                ? filteredRwaErrors
+                : ([
+                    ...filteredDoorErrors,
+                    ...filteredWindowErrors,
+                    ...filteredRwaErrors,
+                  ]..sort((a, b) => a.code.compareTo(b.code)));
+
+    final totalFilteredCount = filteredDoorErrors.length +
+        filteredWindowErrors.length +
+        filteredRwaErrors.length;
+
+    final pendingParts = <Widget>[];
+    if (pendingDoorCount > 0) {
+      pendingParts.add(Text(
+        '$pendingDoorCount Türen',
+        style: TextStyle(
+          fontSize: 12,
+          color: Colors.indigo.shade800,
+          fontWeight: FontWeight.w600,
+        ),
+      ));
+    }
+    if (pendingWindowCount > 0) {
+      if (pendingParts.isNotEmpty) {
+        pendingParts.add(
+            const Text('  •  ', style: TextStyle(color: Colors.grey)));
+      }
+      pendingParts.add(Text(
+        '$pendingWindowCount Fenster',
+        style: TextStyle(
+          fontSize: 12,
+          color: Colors.teal.shade800,
+          fontWeight: FontWeight.w600,
+        ),
+      ));
+    }
+    if (pendingRwaCount > 0) {
+      if (pendingParts.isNotEmpty) {
+        pendingParts.add(
+            const Text('  •  ', style: TextStyle(color: Colors.grey)));
+      }
+      pendingParts.add(Text(
+        '$pendingRwaCount RWA-Anlagen',
+        style: TextStyle(
+          fontSize: 12,
+          color: Colors.deepOrange.shade800,
+          fontWeight: FontWeight.w600,
+        ),
+      ));
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -511,7 +641,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     builder: (context) => DoorOptionsManagerPage(
                           initialAssetType: selectedAssetType == 'window'
                               ? 'window'
-                              : 'door',
+                              : selectedAssetType == 'rwa'
+                                  ? 'rwa'
+                                  : 'door',
                         )),
               );
             },
@@ -571,31 +703,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Row(
-                                children: [
-                                  if (pendingDoorCount > 0)
-                                    Text(
-                                      '$pendingDoorCount Türen',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.indigo.shade800,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  if (pendingDoorCount > 0 &&
-                                      pendingWindowCount > 0)
-                                    const Text('  •  ',
-                                        style: TextStyle(color: Colors.grey)),
-                                  if (pendingWindowCount > 0)
-                                    Text(
-                                      '$pendingWindowCount Fenster',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.teal.shade800,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                ],
+                              Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: pendingParts,
                               ),
                             ],
                           ),
@@ -621,7 +731,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     ),
                   ),
 
-                // Search, Asset Type Segment, and Category filters
+                // Search, Object Dropdown Selector, and Category filters
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
@@ -633,7 +743,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                         style: TextStyle(
                             color: Theme.of(context).colorScheme.onSurface),
                         decoration: InputDecoration(
-                          labelText: 'Katalog durchsuchen (Türen & Fenster)',
+                          labelText:
+                              'Katalog durchsuchen (Türen, Fenster & RWA-Anlagen)',
                           hintText: 'Code, Beschreibung oder Kategorie...',
                           prefixIcon: const Icon(Icons.search),
                           suffixIcon: searchController.text.isNotEmpty
@@ -651,40 +762,88 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                       ),
                       const SizedBox(height: 12),
 
-                      // Asset Type Selector (Türen, Fenster, Alle)
-                      SegmentedButton<String>(
-                        segments: [
-                          ButtonSegment<String>(
+                      // Object Selector Drop-down Menu (Türen, Fenster, RWA-Anlagen, Alle)
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('asset_type_filter_$selectedAssetType'),
+                        initialValue: selectedAssetType,
+                        decoration: InputDecoration(
+                          labelText: 'Objekttyp / Fehlerkatalog',
+                          border: const OutlineInputBorder(),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 12),
+                          prefixIcon: Icon(
+                            selectedAssetType == 'door'
+                                ? Icons.door_front_door
+                                : selectedAssetType == 'window'
+                                    ? Icons.window
+                                    : selectedAssetType == 'rwa'
+                                        ? Icons.fire_extinguisher
+                                        : Icons.all_inclusive,
+                            color: selectedAssetType == 'door'
+                                ? Colors.indigo
+                                : selectedAssetType == 'window'
+                                    ? Colors.teal
+                                    : selectedAssetType == 'rwa'
+                                        ? Colors.deepOrange
+                                        : Colors.blueGrey,
+                          ),
+                        ),
+                        items: [
+                          DropdownMenuItem<String>(
                             value: 'door',
-                            icon: const Icon(Icons.door_front_door),
-                            label: Text('Türen (${filteredDoorErrors.length})'),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.door_front_door,
+                                    size: 18, color: Colors.indigo),
+                                const SizedBox(width: 8),
+                                Text(
+                                    'Türen-Fehler (${filteredDoorErrors.length})'),
+                              ],
+                            ),
                           ),
-                          ButtonSegment<String>(
+                          DropdownMenuItem<String>(
                             value: 'window',
-                            icon: const Icon(Icons.window),
-                            label: Text('Fenster (${filteredWindowErrors.length})'),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.window,
+                                    size: 18, color: Colors.teal),
+                                const SizedBox(width: 8),
+                                Text(
+                                    'Fenster-Fehler (${filteredWindowErrors.length})'),
+                              ],
+                            ),
                           ),
-                          ButtonSegment<String>(
+                          DropdownMenuItem<String>(
+                            value: 'rwa',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.fire_extinguisher,
+                                    size: 18, color: Colors.deepOrange),
+                                const SizedBox(width: 8),
+                                Text(
+                                    'RWA-Anlagen-Fehler (${filteredRwaErrors.length})'),
+                              ],
+                            ),
+                          ),
+                          DropdownMenuItem<String>(
                             value: 'all',
-                            icon: const Icon(Icons.all_inclusive),
-                            label: Text(
-                                'Alle (${filteredDoorErrors.length + filteredWindowErrors.length})'),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.all_inclusive,
+                                    size: 18, color: Colors.blueGrey),
+                                const SizedBox(width: 8),
+                                Text('Alle Objekte ($totalFilteredCount)'),
+                              ],
+                            ),
                           ),
                         ],
-                        selected: {selectedAssetType},
-                        onSelectionChanged: (Set<String> newSelection) {
-                          setState(() {
-                            selectedAssetType = newSelection.first;
-                          });
+                        onChanged: (String? newValue) {
+                          if (newValue != null) {
+                            setState(() {
+                              selectedAssetType = newValue;
+                            });
+                          }
                         },
-                        style: SegmentedButton.styleFrom(
-                          selectedBackgroundColor: selectedAssetType == 'door'
-                              ? Colors.indigo
-                              : selectedAssetType == 'window'
-                                  ? Colors.teal
-                                  : Colors.blueGrey,
-                          selectedForegroundColor: Colors.white,
-                        ),
                       ),
                       const SizedBox(height: 12),
 
@@ -709,8 +868,18 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             _filterErrors();
                           },
                         )
+                      else if (selectedAssetType == 'rwa')
+                        _buildCategoryChipList(
+                          categories: rwaCategories,
+                          selectedCategory: selectedRwaCategory,
+                          activeColor: Colors.deepOrange,
+                          onSelected: (cat) {
+                            setState(() => selectedRwaCategory = cat);
+                            _filterErrors();
+                          },
+                        )
                       else
-                        // 'all' mode: Show both separated category rows
+                        // 'all' mode: Show all three separated category rows
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -765,6 +934,32 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                 _filterErrors();
                               },
                             ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                const Icon(Icons.fire_extinguisher,
+                                    size: 14, color: Colors.deepOrange),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Kategorien RWA-Anlagen:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.deepOrange.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            _buildCategoryChipList(
+                              categories: rwaCategories,
+                              selectedCategory: selectedRwaCategory,
+                              activeColor: Colors.deepOrange,
+                              onSelected: (cat) {
+                                setState(() => selectedRwaCategory = cat);
+                                _filterErrors();
+                              },
+                            ),
                           ],
                         ),
                     ],
@@ -794,8 +989,10 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                       fontSize: 18,
                                       fontWeight: FontWeight.bold)),
                               const SizedBox(height: 4),
-                              Text('Passen Sie Ihre Such- oder Filterkriterien an',
-                                  style: TextStyle(color: Colors.grey.shade600)),
+                              Text(
+                                  'Passen Sie Ihre Such- oder Filterkriterien an',
+                                  style:
+                                      TextStyle(color: Colors.grey.shade600)),
                             ],
                           ),
                         )
@@ -813,15 +1010,20 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         onPressed: () => _showEditErrorDialog(),
         tooltip: selectedAssetType == 'window'
             ? 'Neuen Fenster-Fehler im Katalog erstellen'
-            : selectedAssetType == 'door'
-                ? 'Neuen Tür-Fehler im Katalog erstellen'
-                : 'Neuen Fehler im Katalog erstellen',
+            : selectedAssetType == 'rwa'
+                ? 'Neuen RWA-Fehler im Katalog erstellen'
+                : selectedAssetType == 'door'
+                    ? 'Neuen Tür-Fehler im Katalog erstellen'
+                    : 'Neuen Fehler im Katalog erstellen',
         backgroundColor: selectedAssetType == 'window'
             ? Colors.teal
-            : selectedAssetType == 'door'
-                ? Colors.indigo
-                : null,
+            : selectedAssetType == 'rwa'
+                ? Colors.deepOrange
+                : selectedAssetType == 'door'
+                    ? Colors.indigo
+                    : null,
         foregroundColor: (selectedAssetType == 'window' ||
+                selectedAssetType == 'rwa' ||
                 selectedAssetType == 'door')
             ? Colors.white
             : null,
@@ -829,9 +1031,11 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         label: Text(
           selectedAssetType == 'window'
               ? 'Neuer Fenster-Fehler'
-              : selectedAssetType == 'door'
-                  ? 'Neuer Tür-Fehler'
-                  : 'Neuer Fehler',
+              : selectedAssetType == 'rwa'
+                  ? 'Neuer RWA-Fehler'
+                  : selectedAssetType == 'door'
+                      ? 'Neuer Tür-Fehler'
+                      : 'Neuer Fehler',
         ),
       ),
     );
@@ -871,89 +1075,80 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   }
 
   Widget _buildStatisticsSection() {
+    Widget buildDoorCard() => _buildStatCard(
+          title: 'Katalog-Statistik Türen',
+          icon: Icons.door_front_door,
+          themeColor: Colors.indigo,
+          total: filteredDoorErrors.length,
+          pending: pendingDoorCount,
+          critical: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'critical')
+              .length,
+          high: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'high')
+              .length,
+          medium: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'medium')
+              .length,
+          low: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'low')
+              .length,
+        );
+
+    Widget buildWindowCard() => _buildStatCard(
+          title: 'Katalog-Statistik Fenster',
+          icon: Icons.window,
+          themeColor: Colors.teal,
+          total: filteredWindowErrors.length,
+          pending: pendingWindowCount,
+          critical: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'critical')
+              .length,
+          high: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'high')
+              .length,
+          medium: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'medium')
+              .length,
+          low: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'low')
+              .length,
+        );
+
+    Widget buildRwaCard() => _buildStatCard(
+          title: 'Katalog-Statistik RWA-Anlagen',
+          icon: Icons.fire_extinguisher,
+          themeColor: Colors.deepOrange,
+          total: filteredRwaErrors.length,
+          pending: pendingRwaCount,
+          critical: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'critical')
+              .length,
+          high: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'high')
+              .length,
+          medium: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'medium')
+              .length,
+          low: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'low')
+              .length,
+        );
+
     if (selectedAssetType == 'door') {
-      return _buildStatCard(
-        title: 'Katalog-Statistik Türen',
-        icon: Icons.door_front_door,
-        themeColor: Colors.indigo,
-        total: filteredDoorErrors.length,
-        pending: pendingDoorCount,
-        critical: filteredDoorErrors
-            .where((e) => e.severity.toLowerCase() == 'critical')
-            .length,
-        high: filteredDoorErrors
-            .where((e) => e.severity.toLowerCase() == 'high')
-            .length,
-        medium: filteredDoorErrors
-            .where((e) => e.severity.toLowerCase() == 'medium')
-            .length,
-        low: filteredDoorErrors
-            .where((e) => e.severity.toLowerCase() == 'low')
-            .length,
-      );
+      return buildDoorCard();
     } else if (selectedAssetType == 'window') {
-      return _buildStatCard(
-        title: 'Katalog-Statistik Fenster',
-        icon: Icons.window,
-        themeColor: Colors.teal,
-        total: filteredWindowErrors.length,
-        pending: pendingWindowCount,
-        critical: filteredWindowErrors
-            .where((e) => e.severity.toLowerCase() == 'critical')
-            .length,
-        high: filteredWindowErrors
-            .where((e) => e.severity.toLowerCase() == 'high')
-            .length,
-        medium: filteredWindowErrors
-            .where((e) => e.severity.toLowerCase() == 'medium')
-            .length,
-        low: filteredWindowErrors
-            .where((e) => e.severity.toLowerCase() == 'low')
-            .length,
-      );
+      return buildWindowCard();
+    } else if (selectedAssetType == 'rwa') {
+      return buildRwaCard();
     } else {
-      // 'all' mode: Show both side-by-side or stacked
+      // 'all' mode: Show all three side-by-side on wide screens or stacked
       return LayoutBuilder(
         builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 720;
-          final doorCard = _buildStatCard(
-            title: 'Katalog-Statistik Türen',
-            icon: Icons.door_front_door,
-            themeColor: Colors.indigo,
-            total: filteredDoorErrors.length,
-            pending: pendingDoorCount,
-            critical: filteredDoorErrors
-                .where((e) => e.severity.toLowerCase() == 'critical')
-                .length,
-            high: filteredDoorErrors
-                .where((e) => e.severity.toLowerCase() == 'high')
-                .length,
-            medium: filteredDoorErrors
-                .where((e) => e.severity.toLowerCase() == 'medium')
-                .length,
-            low: filteredDoorErrors
-                .where((e) => e.severity.toLowerCase() == 'low')
-                .length,
-          );
-          final windowCard = _buildStatCard(
-            title: 'Katalog-Statistik Fenster',
-            icon: Icons.window,
-            themeColor: Colors.teal,
-            total: filteredWindowErrors.length,
-            pending: pendingWindowCount,
-            critical: filteredWindowErrors
-                .where((e) => e.severity.toLowerCase() == 'critical')
-                .length,
-            high: filteredWindowErrors
-                .where((e) => e.severity.toLowerCase() == 'high')
-                .length,
-            medium: filteredWindowErrors
-                .where((e) => e.severity.toLowerCase() == 'medium')
-                .length,
-            low: filteredWindowErrors
-                .where((e) => e.severity.toLowerCase() == 'low')
-                .length,
-          );
+          final isWide = constraints.maxWidth >= 960;
+          final doorCard = buildDoorCard();
+          final windowCard = buildWindowCard();
+          final rwaCard = buildRwaCard();
 
           if (isWide) {
             return Row(
@@ -962,6 +1157,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                 Expanded(child: doorCard),
                 const SizedBox(width: 12),
                 Expanded(child: windowCard),
+                const SizedBox(width: 12),
+                Expanded(child: rwaCard),
               ],
             );
           } else {
@@ -970,6 +1167,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                 doorCard,
                 const SizedBox(height: 8),
                 windowCard,
+                const SizedBox(height: 8),
+                rwaCard,
               ],
             );
           }
@@ -1013,26 +1212,32 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   child: Icon(icon, size: 18, color: themeColor),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: themeColor,
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: themeColor,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 10),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildStatItem('Gesamt', total, themeColor),
-                _buildStatItem('Offen', pending, Colors.orange),
-                _buildStatItem('Kritisch', critical, Colors.purple),
-                _buildStatItem('Hoch', high, Colors.red),
-                _buildStatItem('Mittel', medium, Colors.orange.shade700),
-                _buildStatItem('Niedrig', low, Colors.green),
+                Expanded(child: _buildStatItem('Gesamt', total, themeColor)),
+                Expanded(child: _buildStatItem('Offen', pending, Colors.orange)),
+                Expanded(
+                    child: _buildStatItem('Kritisch', critical, Colors.purple)),
+                Expanded(child: _buildStatItem('Hoch', high, Colors.red)),
+                Expanded(
+                    child: _buildStatItem(
+                        'Mittel', medium, Colors.orange.shade700)),
+                Expanded(child: _buildStatItem('Niedrig', low, Colors.green)),
               ],
             ),
           ],
@@ -1042,34 +1247,74 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   }
 
   Widget _buildStatItem(String label, int count, Color color) {
-    return Column(
-      children: [
-        Text(
-          count.toString(),
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-            color: color,
-          ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          children: [
+            Text(
+              count.toString(),
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.grey[600],
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            color: Colors.grey[600],
-          ),
-        ),
-      ],
+      ),
     );
   }
 
   Widget _buildErrorCard(ErrorCatalog error) {
-    final isWindow = error.assetType.toLowerCase() == 'window';
-    final accentColor = isWindow ? Colors.teal : Colors.indigo;
-    final assetLabel = isWindow ? 'Fenster' : 'Tür';
-    final assetIcon = isWindow ? Icons.window : Icons.door_front_door;
+    final type = error.assetType.toLowerCase();
+    final isWindow = type == 'window';
+    final isRwa = type == 'rwa';
+    final accentColor = isWindow
+        ? Colors.teal
+        : isRwa
+            ? Colors.deepOrange
+            : Colors.indigo;
+    final badgeBg = isWindow
+        ? Colors.teal.shade50
+        : isRwa
+            ? Colors.deepOrange.shade50
+            : Colors.indigo.shade50;
+    final badgeBorder = isWindow
+        ? Colors.teal.shade200
+        : isRwa
+            ? Colors.deepOrange.shade200
+            : Colors.indigo.shade200;
+    final assetLabel = isWindow
+        ? 'Fenster'
+        : isRwa
+            ? 'RWA-Anlage'
+            : 'Tür';
+    final assetIcon = isWindow
+        ? Icons.window
+        : isRwa
+            ? Icons.fire_extinguisher
+            : Icons.door_front_door;
     final severityColor = _getSeverityColor(error.severity);
+
+    String avatarLabel;
+    if (error.code.contains('.')) {
+      avatarLabel = error.code.split('.').first;
+    } else if (isRwa && error.code.contains('-')) {
+      final parts = error.code.split('-');
+      avatarLabel = parts.length >= 2 && parts[1].isNotEmpty ? parts[1] : 'RWA';
+    } else {
+      avatarLabel = error.code;
+    }
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -1092,38 +1337,40 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                 const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             leading: CircleAvatar(
               backgroundColor: severityColor,
-              child: Text(
-                error.code.contains('.')
-                    ? error.code.split('.').first
-                    : error.code,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    avatarLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
             ),
             title: Row(
               children: [
-                Text(
-                  error.code,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 16),
+                Flexible(
+                  child: Text(
+                    error.code,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
                 ),
                 const SizedBox(width: 8),
-                // Visual badge for Tür vs Fenster
+                // Visual badge for Tür vs Fenster vs RWA-Anlage
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
-                    color:
-                        isWindow ? Colors.teal.shade50 : Colors.indigo.shade50,
+                    color: badgeBg,
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: isWindow
-                          ? Colors.teal.shade200
-                          : Colors.indigo.shade200,
-                    ),
+                    border: Border.all(color: badgeBorder),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,

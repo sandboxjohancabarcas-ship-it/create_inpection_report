@@ -7,14 +7,19 @@ import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/customer_normalizer.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/local_database_service.dart';
+import 'package:wartungstool/services/rwa_excel_importer.dart';
 import 'package:wartungstool/services/window_options_service.dart';
 
 class ExcelImportResult {
   final int sheetsProcessed;
   final int doorsImported;
   final int windowsImported;
+  final int rwaSystemsImported;
   final int errorsLinked;
   final String assetType;
+  final String objectAddress;
+  final String jobNumber;
+  final String inspectionDate;
   final List<String> warnings;
   final List<String> logs;
 
@@ -33,16 +38,17 @@ class ExcelImportResult {
 
   /// Metadata extracted during inspection migration
   final String clientName;
-  final String objectAddress;
-  final String jobNumber;
-  final String inspectionDate;
 
   ExcelImportResult({
     required this.sheetsProcessed,
     this.doorsImported = 0,
     this.windowsImported = 0,
+    this.rwaSystemsImported = 0,
     required this.errorsLinked,
     this.assetType = 'door',
+    this.objectAddress = '',
+    this.jobNumber = '',
+    this.inspectionDate = '',
     required this.warnings,
     this.logs = const [],
     this.doorConflicts = const [],
@@ -50,15 +56,15 @@ class ExcelImportResult {
     this.doorChanges = const [],
     this.newCatalogProposals = const [],
     this.clientName = '',
-    this.objectAddress = '',
-    this.jobNumber = '',
-    this.inspectionDate = '',
   });
 
   bool get hasDoorConflicts => doorConflicts.isNotEmpty;
   bool get hasCatalogConflicts => catalogConflicts.isNotEmpty;
-  int get totalItemsImported =>
-      assetType == 'window' ? windowsImported : doorsImported;
+  int get totalItemsImported {
+    if (assetType == 'window') return windowsImported;
+    if (assetType == 'rwa') return rwaSystemsImported;
+    return doorsImported;
+  }
 }
 
 class ExcelDataImporter {
@@ -118,7 +124,55 @@ class ExcelDataImporter {
     logs.add(
         'Gefundene Arbeitsblätter (${allSheets.length}): ${allSheets.join(', ')}');
 
-    // Auto-detect asset type: Windows vs Doors
+    // Auto-detect asset type: RWA vs Windows vs Doors
+    bool isRwaFile = fileName.toLowerCase().contains('rwa');
+    if (!isRwaFile) {
+      for (final sName in decoder.tables.keys) {
+        if (sName.toLowerCase().contains('rwa')) {
+          isRwaFile = true;
+          break;
+        }
+        final table = decoder.tables[sName]!;
+        for (int r = 0; r < table.maxRows && r < 5; r++) {
+          final row = table.rows[r];
+          for (final cell in row) {
+            final str = cell?.toString().trim().toLowerCase() ?? '';
+            if (str.contains('rwa-system') || str == 'rwa-system:') {
+              isRwaFile = true;
+              break;
+            }
+          }
+          if (isRwaFile) break;
+        }
+        if (isRwaFile) break;
+      }
+    }
+
+    if (isRwaFile) {
+      logs.add('Erkanntes Prüfobjekt: RWA (assetType: rwa)');
+      final rwaRes = await RwaExcelImporter.importFromFile(
+        excelFile,
+        jobNumber: fileNameJobNumber,
+      );
+      logs.addAll(rwaRes.logs);
+      warnings.addAll(rwaRes.warnings);
+      final resolvedJobNumber =
+          rwaRes.jobNumber.isNotEmpty ? rwaRes.jobNumber : fileNameJobNumber;
+      return ExcelImportResult(
+        sheetsProcessed: rwaRes.sheetsProcessed,
+        rwaSystemsImported: rwaRes.rwaSystemsImported,
+        errorsLinked: rwaRes.errorsLinked,
+        assetType: 'rwa',
+        clientName: rwaRes.clientName,
+        objectAddress: rwaRes.objectAddress,
+        jobNumber: resolvedJobNumber,
+        inspectionDate: rwaRes.inspectionDate,
+        warnings: warnings,
+        logs: logs,
+        doorChanges: rwaRes.doorChanges,
+      );
+    }
+
     bool isWindowFile = fileName.toLowerCase().contains('fenster');
     if (!isWindowFile) {
       for (final sName in decoder.tables.keys) {
@@ -1151,7 +1205,9 @@ class ExcelDataImporter {
       catalogConflicts: allCatalogConflicts,
       clientName: doorSheetsToProcess.firstOrNull?['meta']?['clientName'] ?? '',
       objectAddress: canonicalObjectAddress,
-      jobNumber: doorSheetsToProcess.firstOrNull?['meta']?['jobNumber'] ?? '',
+      jobNumber: fileNameJobNumber.isNotEmpty
+          ? fileNameJobNumber
+          : (doorSheetsToProcess.firstOrNull?['meta']?['jobNumber'] ?? ''),
       inspectionDate: doorSheetsToProcess.firstOrNull?['meta']?['date'] ?? '',
     );
   }
@@ -2638,7 +2694,7 @@ class ExcelDataImporter {
       newCatalogProposals: newCatalogProposals,
       clientName: fallbackClient,
       objectAddress: canonicalObjectAddress,
-      jobNumber: fallbackJobNum,
+      jobNumber: fileNameJobNumber.isNotEmpty ? fileNameJobNumber : fallbackJobNum,
       inspectionDate: windowSheetsToProcess.firstOrNull?['dateStr'] ?? '',
     );
   }
