@@ -7,6 +7,7 @@ import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/customer_normalizer.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/local_database_service.dart';
+import 'package:wartungstool/services/gate_excel_importer.dart';
 import 'package:wartungstool/services/rwa_excel_importer.dart';
 import 'package:wartungstool/services/window_options_service.dart';
 
@@ -15,6 +16,7 @@ class ExcelImportResult {
   final int doorsImported;
   final int windowsImported;
   final int rwaSystemsImported;
+  final int gatesImported;
   final int errorsLinked;
   final String assetType;
   final String objectAddress;
@@ -44,6 +46,7 @@ class ExcelImportResult {
     this.doorsImported = 0,
     this.windowsImported = 0,
     this.rwaSystemsImported = 0,
+    this.gatesImported = 0,
     required this.errorsLinked,
     this.assetType = 'door',
     this.objectAddress = '',
@@ -63,6 +66,7 @@ class ExcelImportResult {
   int get totalItemsImported {
     if (assetType == 'window') return windowsImported;
     if (assetType == 'rwa') return rwaSystemsImported;
+    if (assetType == 'gate') return gatesImported;
     return doorsImported;
   }
 }
@@ -81,6 +85,8 @@ class ExcelDataImporter {
   static Future<ExcelImportResult> importFromFile(
     File excelFile, {
     List<ConflictResolution>? resolutions,
+    Future<bool> Function(GateMismatchedSheetInfo info)? onMismatchedGateSheet,
+    bool importMismatchedGateSheetsByDefault = false,
   }) async {
     final logs = <String>[];
     final warnings = <String>[];
@@ -170,6 +176,34 @@ class ExcelDataImporter {
         warnings: warnings,
         logs: logs,
         doorChanges: rwaRes.doorChanges,
+      );
+    }
+
+    final bool isGateFile = GateExcelImporter.isGateWorkbook(fileName, decoder);
+    if (isGateFile) {
+      logs.add('Erkanntes Prüfobjekt: Tor (assetType: gate)');
+      final gateRes = await GateExcelImporter.importFromFile(
+        excelFile,
+        jobNumber: fileNameJobNumber,
+        onMismatchedSheet: onMismatchedGateSheet,
+        importMismatchedSheetsByDefault: importMismatchedGateSheetsByDefault,
+      );
+      logs.addAll(gateRes.logs);
+      warnings.addAll(gateRes.warnings);
+      final resolvedJobNumber =
+          gateRes.jobNumber.isNotEmpty ? gateRes.jobNumber : fileNameJobNumber;
+      return ExcelImportResult(
+        sheetsProcessed: gateRes.sheetsProcessed,
+        gatesImported: gateRes.gateSystemsImported,
+        errorsLinked: gateRes.errorsLinked,
+        assetType: 'gate',
+        clientName: gateRes.clientName,
+        objectAddress: gateRes.objectAddress,
+        jobNumber: resolvedJobNumber,
+        inspectionDate: gateRes.inspectionDate,
+        warnings: warnings,
+        logs: logs,
+        doorChanges: gateRes.doorChanges,
       );
     }
 

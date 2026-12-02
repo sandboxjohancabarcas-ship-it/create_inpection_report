@@ -1,0 +1,202 @@
+{
+  "TOR-TB-001": {
+    "description": "Torblatt / Sektionen massiv korrodiert oder durchgerostet",
+    "category": "Torblatt / Sektionen",
+    "severity": "high",
+    "recommendation": "Torblatt bzw. betroffene Sektionen instandsetzen oder erneuern",
+    "normReference": "ASR A1.7 / DIN EN 13241",
+    "assetType": "gate"
+  },
+  "TOR-TB-002": {
+    "description": "Scharniere / Verbindungen korrodiert, Schrauben abgerissen oder lose",
+    "category": "Torblatt / Sektionen",
+    "severity": "high",
+    "recommendation": "Korrodierte Scharniere und abgerissene Schrauben ersetzen, Befestigungen nachziehen",
+    "normReference": "ASR A1.7 / DIN EN 13241",
+    "assetType": "gate"
+  },
+  "TOR-TB-003": {
+    "description": "Schlupftür schließt nicht zuverlässig selbsttätig / Verriegelung defekt",
+    "category": "Torblatt / Sektionen",
+    "severity": "high",
+    "recommendation": "Schlupftürschließer und Verriegelung instandsetzen bzw. erneuern",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-ME-001": {
+    "description": "Laufrollen / Auflager / Laufschiene verschlissen (Schleifgeräusche)",
+    "category": "Mechanik / Führung",
+    "severity": "medium",
+    "recommendation": "Rollapparate, Auflager und Laufschiene prüfen, reinigen und verschlissene Teile ersetzen",
+    "normReference": "ASR A1.7 / DIN EN 13241",
+    "assetType": "gate"
+  },
+  "TOR-ME-002": {
+    "description": "Führungsschienen korrodiert / Rost im unteren Bereich",
+    "category": "Mechanik / Führung",
+    "severity": "medium",
+    "recommendation": "Führungsschienen entrosten, Korrosionsschutz auftragen oder Schienenabschnitte ersetzen",
+    "normReference": "DIN EN 13241",
+    "assetType": "gate"
+  },
+  "TOR-ME-003": {
+    "description": "Zargenbereiche inkl. Bodenplatte korrodiert",
+    "category": "Mechanik / Führung",
+    "severity": "medium",
+    "recommendation": "Zargenbereiche und Bodenplatten sanieren bzw. erneuern",
+    "normReference": "DIN EN 13241",
+    "assetType": "gate"
+  },
+  "TOR-ME-004": {
+    "description": "Führungsschienen mechanisch beschädigt / verbeult",
+    "category": "Mechanik / Führung",
+    "severity": "medium",
+    "recommendation": "Verbeulte Führungsschienen ausrichten oder austauschen",
+    "normReference": "ASR A1.7 / DIN EN 13241",
+    "assetType": "gate"
+  },
+  "TOR-AN-001": {
+    "description": "Zahnstange / Getriebe stark korrodiert oder verschlissen",
+    "category": "Antrieb / Getriebe",
+    "severity": "medium",
+    "recommendation": "Zahnstange und Getriebe reinigen, schmieren bzw. verschlissene Bauteile erneuern",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-AN-002": {
+    "description": "Bremswirkung mangelhaft oder durch Steuerungsfehler nicht prüfbar",
+    "category": "Antrieb / Getriebe",
+    "severity": "high",
+    "recommendation": "Steuerungsfehler beheben und Antriebsbremse anschließend prüfen / instandsetzen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-AN-003": {
+    "description": "Torsionsfederwelle / Konsole mit Korrosionsansatz",
+    "category": "Antrieb / Getriebe",
+    "severity": "low",
+    "recommendation": "Korrosionsansatz beobachten, konservieren und bei Fortschreiten instandsetzen",
+    "normReference": "ASR A1.7",
+    "assetType": "gate"
+  },
+  "TOR-EL-001": {
+    "description": "Kabelführung lose / unsachgemäß befestigt",
+    "category": "Elektrik / Verkabelung",
+    "severity": "high",
+    "recommendation": "Kabelführung fachgerecht und dauerhaft befestigen",
+    "normReference": "DIN VDE 0100 / ASR A1.7",
+    "assetType": "gate"
+  },
+  "TOR-EL-002": {
+    "description": "Elektrische Zuleitung liegt ungeschützt offen",
+    "category": "Elektrik / Verkabelung",
+    "severity": "critical",
+    "recommendation": "Offene Zuleitung unverzüglich berührungssicher in Schutzrohr/Kanal verlegen",
+    "normReference": "DIN VDE 0100 / ASR A1.7",
+    "assetType": "gate"
+  },
+  "TOR-EL-003": {
+    "description": "Steuerung provisorisch / nicht normgerecht montiert",
+    "category": "Elektrik / Verkabelung",
+    "severity": "high",
+    "recommendation": "Steuerungsgehäuse fest und normgerecht an tragfähigem Untergrund montieren",
+    "normReference": "DIN VDE 0100 / ASR A1.7",
+    "assetType": "gate"
+  },
+  "TOR-ST-001": {
+    "description": "Torsteuerung nicht auffindbar / nicht vorhanden",
+    "category": "Steuerung",
+    "severity": "high",
+    "recommendation": "Zugänglichkeit der Torsteuerung klären und normgerechte Prüfung nachholen",
+    "normReference": "ASR A1.7",
+    "assetType": "gate"
+  },
+  "TOR-ST-002": {
+    "description": "Endlage (oberer / unterer Endschalter) verstellt",
+    "category": "Steuerung",
+    "severity": "medium",
+    "recommendation": "Endschalter und Endlagen neu justieren und Funktion prüfen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-ST-003": {
+    "description": "Stopp-Funktion defekt / Tor läuft unkontrolliert weiter",
+    "category": "Steuerung",
+    "severity": "critical",
+    "recommendation": "Tor sofort außer Betrieb nehmen, Steuerung und Taster instandsetzen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-ST-004": {
+    "description": "Steuerung unzulässig manipuliert / durch Fremdrelais verändert (kein Totmann)",
+    "category": "Steuerung",
+    "severity": "critical",
+    "recommendation": "Manipulation entfernen, zulässige Original-Steuerung/Totmannbetrieb wiederherstellen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-SI-001": {
+    "description": "Lichtschranke fehlt oder ohne Funktion",
+    "category": "Sicherheitseinrichtungen",
+    "severity": "high",
+    "recommendation": "Lichtschranke nachrüsten bzw. instandsetzen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-SI-002": {
+    "description": "Schließkantensicherung / Kontaktleiste beschädigt, gerissen oder ohne Überwachung",
+    "category": "Sicherheitseinrichtungen",
+    "severity": "critical",
+    "recommendation": "Schließkantensicherung / Kontaktleiste erneuern und Sicherheitsüberwachung prüfen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-SI-003": {
+    "description": "Notentriegelung nicht normgerecht bedienbar (nur über Kupplung trennbar)",
+    "category": "Sicherheitseinrichtungen",
+    "severity": "medium",
+    "recommendation": "Normgerechte, leicht zugängliche Notentriegelung herstellen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-SI-004": {
+    "description": "Torbereich vom Bedienplatz nicht vollständig einsehbar",
+    "category": "Sicherheitseinrichtungen",
+    "severity": "high",
+    "recommendation": "Bedienplatz verlegen oder zusätzliche Sicherheitseinrichtungen (Lichtvorhang/Spiegel) nachrüsten",
+    "normReference": "ASR A1.7",
+    "assetType": "gate"
+  },
+  "TOR-SI-005": {
+    "description": "Fehlende Absicherung / Überwachung in Öffnungsrichtung",
+    "category": "Sicherheitseinrichtungen",
+    "severity": "high",
+    "recommendation": "Gefahrenstellen in Öffnungsrichtung gemäß DIN EN 12453 absichern",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-SI-006": {
+    "description": "Selbsttätiger Wiederanlauf nach Entriegelung des Not-Aus-Tasters",
+    "category": "Sicherheitseinrichtungen",
+    "severity": "critical",
+    "recommendation": "Not-Aus-Schaltkreis sofort instandsetzen (Wiederanlaufsperre gemäß EN ISO 13850 herstellen)",
+    "normReference": "DIN EN ISO 13850 / ASR A1.7",
+    "assetType": "gate"
+  },
+  "TOR-SI-007": {
+    "description": "Kraftmessung nach ASR A1.7 nicht durchführbar / nicht bestanden",
+    "category": "Sicherheitseinrichtungen",
+    "severity": "critical",
+    "recommendation": "Ursache (Steuerung/Sicherheitseinrichtung) beheben und Kraftmessung nach ASR A1.7 wiederholen",
+    "normReference": "ASR A1.7 / DIN EN 12453",
+    "assetType": "gate"
+  },
+  "TOR-GEN-001": {
+    "description": "Sonstiger Mangel an der Toranlage (siehe Anmerkung)",
+    "category": "Allgemein",
+    "severity": "medium",
+    "recommendation": "Mangel gemäß Anmerkung fachgerecht beheben",
+    "normReference": "ASR A1.7 / DIN EN 13241",
+    "assetType": "gate"
+  }
+}

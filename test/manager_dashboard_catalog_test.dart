@@ -49,6 +49,14 @@ void main() {
       assetType: 'rwa',
       status: 'Approved',
     ));
+    await DatabaseService.insertErrorCatalog(ErrorCatalog(
+      code: 'TOR-ST-004',
+      description: 'Steuerung verändert – kein Totmannbetrieb',
+      category: 'Steuerung',
+      severity: 'critical',
+      assetType: 'gate',
+      status: 'Approved',
+    ));
   });
 
   tearDown(() async {
@@ -121,11 +129,17 @@ void main() {
     // Open dropdown and select Alle Objekte
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Alle Objekte (4)').last);
+    await tester.tap(find.text('Alle Objekte (5)').last);
     await tester.pumpAndSettle();
 
     expect(find.text('1.01'), findsOneWidget);
     expect(find.text('9.01'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('RWA-AK-001'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('RWA-AK-001'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('RWA-FT-001'),
       200,
@@ -133,13 +147,14 @@ void main() {
     );
     expect(find.text('RWA-FT-001'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('RWA-AK-001'),
+      find.text('TOR-ST-004'),
       200,
       scrollable: find.byType(Scrollable).last,
     );
-    expect(find.text('RWA-AK-001'), findsOneWidget);
+    expect(find.text('TOR-ST-004'), findsOneWidget);
     expect(find.text('Katalog-Statistik Türen'), findsOneWidget);
     expect(find.text('Katalog-Statistik Fenster'), findsOneWidget);
     expect(find.text('Katalog-Statistik RWA-Anlagen'), findsOneWidget);
+    expect(find.text('Katalog-Statistik Tore'), findsOneWidget);
   });
 }

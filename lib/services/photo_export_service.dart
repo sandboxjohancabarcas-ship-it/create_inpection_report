@@ -64,8 +64,13 @@ class PhotoExportService {
             : 'Auftrag_$inspectionId';
     final safeJob = PhotoNameHelper.sanitizeForFilename(jobStr);
 
-    final isWindow =
-        (inspection?['assetType']?.toString().toLowerCase() == 'window');
+    final assetTypeLower =
+        inspection?['assetType']?.toString().toLowerCase() ?? '';
+    final isWindow = assetTypeLower == 'window';
+    final isGate = assetTypeLower == 'gate' ||
+        assetTypeLower == 'tor' ||
+        assetTypeLower == 'tore';
+    final isRwa = assetTypeLower == 'rwa';
 
     // 2. Prepare target directory
     final String targetDir;
@@ -125,7 +130,87 @@ class PhotoExportService {
       }
     }
 
-    if (isWindow) {
+    if (isGate) {
+      final List<GateSystem> gates = isManagerMode
+          ? await DatabaseService.getGateSystemsByInspectionId(inspectionId)
+          : await LocalDatabaseService.getGateSystemsByInspectionId(
+              inspectionId);
+      final Map<int, GateSystem> gateMap = {
+        for (final g in gates)
+          if (g.id != null) g.id!: g,
+      };
+      final junctions = isManagerMode
+          ? await DatabaseService.getInspectionGatesByInspectionId(inspectionId)
+          : await LocalDatabaseService.getInspectionGatesByInspectionId(
+              inspectionId);
+
+      for (final j in junctions) {
+        final jId = j['id'] as int?;
+        final gId = j['gateSystemId'] as int?;
+        if (jId == null || gId == null) continue;
+        final gate = gateMap[gId];
+        final alias = gate?.displayAlias ?? 'Tor_$gId';
+        final safeAlias = PhotoNameHelper.sanitizeForFilename(alias);
+
+        final errors = isManagerMode
+            ? await DatabaseService.getInspectionGateErrors(jId)
+            : await LocalDatabaseService.getInspectionGateErrors(jId);
+        for (final err in errors) {
+          final safeCode = PhotoNameHelper.sanitizeForFilename(
+              err.errorCode.isNotEmpty ? err.errorCode : 'Mangel');
+          final photos = err.attachments
+              .split(',')
+              .where((s) => s.trim().isNotEmpty)
+              .toList();
+          for (int idx = 0; idx < photos.length; idx++) {
+            await savePhotoBytes(
+              rawData: photos[idx],
+              baseFileName: '${safeAlias}_Fehler_${safeCode}_${idx + 1}.jpg',
+            );
+          }
+        }
+      }
+    } else if (isRwa) {
+      final List<RwaSystem> rwas = isManagerMode
+          ? await DatabaseService.getRwaSystemsByInspectionId(inspectionId)
+          : await LocalDatabaseService.getRwaSystemsByInspectionId(
+              inspectionId);
+      final Map<int, RwaSystem> rwaMap = {
+        for (final r in rwas)
+          if (r.id != null) r.id!: r,
+      };
+      final junctions = isManagerMode
+          ? await DatabaseService.getInspectionRwasByInspectionId(inspectionId)
+          : await LocalDatabaseService.getInspectionRwasByInspectionId(
+              inspectionId);
+
+      for (final j in junctions) {
+        final jId = j['id'] as int?;
+        final rId = j['rwaSystemId'] as int?;
+        if (jId == null || rId == null) continue;
+        final rwa = rwaMap[rId];
+        final alias = rwa?.displayAlias ?? 'RWA_$rId';
+        final safeAlias = PhotoNameHelper.sanitizeForFilename(alias);
+
+        final errors = isManagerMode
+            ? await DatabaseService.getInspectionRwaErrors(jId)
+            : await LocalDatabaseService.getInspectionRwaErrors(jId);
+        for (final err in errors) {
+          final safeCode = PhotoNameHelper.sanitizeForFilename(
+              err.errorCode.isNotEmpty ? err.errorCode : 'Mangel');
+          final photos = err.attachments
+              .split(',')
+              .where((s) => s.trim().isNotEmpty)
+              .toList();
+          for (int idx = 0; idx < photos.length; idx++) {
+            await savePhotoBytes(
+              rawData: photos[idx],
+              baseFileName: '${safeAlias}_Fehler_${safeCode}_${idx + 1}.jpg',
+            );
+          }
+        }
+      }
+    } else if (isWindow) {
       // Fetch windows for the inspection
       final List<Window> windows = isManagerMode
           ? await DatabaseService.getWindowsByInspectionIds([inspectionId])

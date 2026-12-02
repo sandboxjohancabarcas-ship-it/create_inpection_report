@@ -15,6 +15,7 @@ class InspectionSummaryCard extends StatelessWidget {
   final int? doorCount;
   final String? assetType;
   final int? windowCount;
+  final int? gateCount;
   final dynamic isLocked;
   final VoidCallback? onEdit;
   final VoidCallback? onTap;
@@ -36,6 +37,7 @@ class InspectionSummaryCard extends StatelessWidget {
     this.doorCount,
     this.assetType,
     this.windowCount,
+    this.gateCount,
     this.isLocked,
     this.craftnoteSyncStatus,
     this.onEdit,
@@ -53,8 +55,15 @@ class InspectionSummaryCard extends StatelessWidget {
     final bool isReparatur = orderType == 'Reparatur';
     final bool isErledigt = orderType == 'Erledigt';
     final bool isRwa = assetType?.toLowerCase() == 'rwa';
-    final bool isWindow = assetType?.toLowerCase() == 'window' ||
-        (windowCount != null && windowCount! > 0 && (doorCount == null || doorCount == 0));
+    final bool isGate = assetType?.toLowerCase() == 'gate' ||
+        assetType?.toLowerCase() == 'tor' ||
+        assetType?.toLowerCase() == 'tore';
+    final bool isWindow = !isRwa &&
+        !isGate &&
+        (assetType?.toLowerCase() == 'window' ||
+            (windowCount != null &&
+                windowCount! > 0 &&
+                (doorCount == null || doorCount == 0)));
 
     final Color badgeBg = isErledigt
         ? Colors.green.shade50
@@ -78,16 +87,20 @@ class InspectionSummaryCard extends StatelessWidget {
               ? Icons.check_circle_outline
               : (isReparatur
                   ? Icons.handyman_outlined
-                  : (isRwa
-                      ? Icons.fire_extinguisher
-                      : (isWindow ? Icons.window : Icons.business))),
+                  : (isGate
+                      ? Icons.garage
+                      : (isRwa
+                          ? Icons.fire_extinguisher
+                          : (isWindow ? Icons.window : Icons.business)))),
           color: isErledigt
               ? Colors.green.shade700
               : (isReparatur
                   ? Colors.orange.shade800
-                  : (isRwa
-                      ? Colors.deepOrange.shade700
-                      : (isWindow ? Colors.teal.shade700 : Colors.blue))),
+                  : (isGate
+                      ? Colors.brown.shade700
+                      : (isRwa
+                          ? Colors.deepOrange.shade700
+                          : (isWindow ? Colors.teal.shade700 : Colors.blue)))),
         ),
         title: Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -95,6 +108,34 @@ class InspectionSummaryCard extends StatelessWidget {
           runSpacing: 4,
           children: [
             Text(clientName, style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (isGate)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.brown.shade50,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.brown.shade300),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.garage,
+                      size: 11,
+                      color: Colors.brown.shade900,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      'Tore',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.brown.shade900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (isRwa)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -282,9 +323,11 @@ class InspectionSummaryCard extends StatelessWidget {
               )
             else
               Text('Prüfdatum: $formattedDate'),
-            if (isWindow && windowCount != null)
+            if (isGate && gateCount != null)
+              Text('Tore gesamt: $gateCount')
+            else if (isWindow && windowCount != null)
               Text('Fenster gesamt: $windowCount')
-            else if (doorCount != null)
+            else if (!isRwa && !isGate && doorCount != null)
               Text('Türen gesamt: $doorCount'),
           ],
         ),

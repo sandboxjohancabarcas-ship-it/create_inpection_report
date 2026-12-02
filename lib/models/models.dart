@@ -13,3 +13,7 @@ export 'rwa_system.dart';
 export 'inspection_rwa.dart';
 export 'rwa_inspection_setting.dart';
 export 'inspection_rwa_error.dart';
+export 'gate_system.dart';
+export 'inspection_gate.dart';
+export 'gate_inspection_setting.dart';
+export 'inspection_gate_error.dart';

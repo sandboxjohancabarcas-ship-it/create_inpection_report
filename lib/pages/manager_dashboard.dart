@@ -17,28 +17,33 @@ class ManagerDashboard extends StatefulWidget {
 }
 
 class _ManagerDashboardState extends State<ManagerDashboard> {
-  // Navigation: 'door', 'window', 'rwa', 'all'
+  // Navigation: 'door', 'window', 'rwa', 'gate', 'all'
   String selectedAssetType = 'door';
 
   List<ErrorCatalog> doorErrors = [];
   List<ErrorCatalog> windowErrors = [];
   List<ErrorCatalog> rwaErrors = [];
+  List<ErrorCatalog> gateErrors = [];
   List<ErrorCatalog> filteredDoorErrors = [];
   List<ErrorCatalog> filteredWindowErrors = [];
   List<ErrorCatalog> filteredRwaErrors = [];
+  List<ErrorCatalog> filteredGateErrors = [];
 
   List<String> doorCategories = ['Alle'];
   List<String> windowCategories = ['Alle'];
   List<String> rwaCategories = ['Alle'];
+  List<String> gateCategories = ['Alle'];
   String selectedDoorCategory = 'Alle';
   String selectedWindowCategory = 'Alle';
   String selectedRwaCategory = 'Alle';
+  String selectedGateCategory = 'Alle';
 
   int pendingDoorCount = 0;
   int pendingWindowCount = 0;
   int pendingRwaCount = 0;
+  int pendingGateCount = 0;
   int get totalPendingCount =>
-      pendingDoorCount + pendingWindowCount + pendingRwaCount;
+      pendingDoorCount + pendingWindowCount + pendingRwaCount + pendingGateCount;
 
   bool isLoading = true;
   final searchController = TextEditingController();
@@ -66,11 +71,23 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         await DatabaseService.checkAndInitializeCatalog();
         approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
         pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
-      } else if (!approved.any((e) => e.assetType.toLowerCase() == 'rwa') &&
-          !pending.any((e) => e.assetType.toLowerCase() == 'rwa')) {
-        await DatabaseService.checkAndInitializeRwaCatalog();
-        approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
-        pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
+      } else {
+        bool reloaded = false;
+        if (!approved.any((e) => e.assetType.toLowerCase() == 'rwa') &&
+            !pending.any((e) => e.assetType.toLowerCase() == 'rwa')) {
+          await DatabaseService.checkAndInitializeRwaCatalog();
+          reloaded = true;
+        }
+        if (!approved.any((e) => e.assetType.toLowerCase() == 'gate') &&
+            !pending.any((e) => e.assetType.toLowerCase() == 'gate')) {
+          await DatabaseService.checkAndInitializeGateCatalog();
+          reloaded = true;
+        }
+        if (reloaded) {
+          approved =
+              await DatabaseService.getAllErrorCatalog(status: 'Approved');
+          pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
+        }
       }
 
       final dbDoorCats =
@@ -79,34 +96,42 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           await DatabaseService.getErrorCatalogCategories(assetType: 'window');
       final dbRwaCats =
           await DatabaseService.getErrorCatalogCategories(assetType: 'rwa');
+      final dbGateCats =
+          await DatabaseService.getErrorCatalogCategories(assetType: 'gate');
 
       final doors = approved.where((e) {
         final t = e.assetType.toLowerCase();
-        return t != 'window' && t != 'rwa';
+        return t != 'window' && t != 'rwa' && t != 'gate';
       }).toList();
       final windows = approved
           .where((e) => e.assetType.toLowerCase() == 'window')
           .toList();
       final rwas =
           approved.where((e) => e.assetType.toLowerCase() == 'rwa').toList();
+      final gates =
+          approved.where((e) => e.assetType.toLowerCase() == 'gate').toList();
 
       final pDoors = pending.where((e) {
         final t = e.assetType.toLowerCase();
-        return t != 'window' && t != 'rwa';
+        return t != 'window' && t != 'rwa' && t != 'gate';
       }).length;
       final pWindows = pending
           .where((e) => e.assetType.toLowerCase() == 'window')
           .length;
       final pRwas =
           pending.where((e) => e.assetType.toLowerCase() == 'rwa').length;
+      final pGates =
+          pending.where((e) => e.assetType.toLowerCase() == 'gate').length;
 
       setState(() {
         doorErrors = doors;
         windowErrors = windows;
         rwaErrors = rwas;
+        gateErrors = gates;
         doorCategories = ['Alle', ...dbDoorCats];
         windowCategories = ['Alle', ...dbWindowCats];
         rwaCategories = ['Alle', ...dbRwaCats];
+        gateCategories = ['Alle', ...dbGateCats];
 
         if (!doorCategories.contains(selectedDoorCategory)) {
           selectedDoorCategory = 'Alle';
@@ -117,10 +142,14 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         if (!rwaCategories.contains(selectedRwaCategory)) {
           selectedRwaCategory = 'Alle';
         }
+        if (!gateCategories.contains(selectedGateCategory)) {
+          selectedGateCategory = 'Alle';
+        }
 
         pendingDoorCount = pDoors;
         pendingWindowCount = pWindows;
         pendingRwaCount = pRwas;
+        pendingGateCount = pGates;
         isLoading = false;
       });
 
@@ -168,6 +197,16 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             error.category.toLowerCase().contains(query);
         return matchesCategory && matchesSearch;
       }).toList();
+
+      filteredGateErrors = gateErrors.where((error) {
+        final matchesCategory = selectedGateCategory == 'Alle' ||
+            error.category == selectedGateCategory;
+        final matchesSearch = query.isEmpty ||
+            error.description.toLowerCase().contains(query) ||
+            error.code.toLowerCase().contains(query) ||
+            error.category.toLowerCase().contains(query);
+        return matchesCategory && matchesSearch;
+      }).toList();
     });
   }
 
@@ -177,10 +216,13 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             ? 'window'
             : selectedAssetType == 'rwa'
                 ? 'rwa'
-                : 'door');
+                : selectedAssetType == 'gate'
+                    ? 'gate'
+                    : 'door');
     if (dialogAssetType != 'door' &&
         dialogAssetType != 'window' &&
-        dialogAssetType != 'rwa') {
+        dialogAssetType != 'rwa' &&
+        dialogAssetType != 'gate') {
       dialogAssetType = 'door';
     }
     final codeController = TextEditingController(text: error?.code ?? '');
@@ -208,7 +250,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               ? windowCategories.where((c) => c != 'Alle').toList()
               : dialogAssetType == 'rwa'
                   ? rwaCategories.where((c) => c != 'Alle').toList()
-                  : doorCategories.where((c) => c != 'Alle').toList();
+                  : dialogAssetType == 'gate'
+                      ? gateCategories.where((c) => c != 'Alle').toList()
+                      : doorCategories.where((c) => c != 'Alle').toList();
 
           return AlertDialog(
             title: Text(
@@ -260,6 +304,17 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             ],
                           ),
                         ),
+                        DropdownMenuItem<String>(
+                          value: 'gate',
+                          child: Row(
+                            children: [
+                              Icon(Icons.garage,
+                                  size: 18, color: Colors.brown),
+                              SizedBox(width: 8),
+                              Text('Tor'),
+                            ],
+                          ),
+                        ),
                       ],
                       onChanged: (val) {
                         if (val != null) {
@@ -276,7 +331,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                         labelText: 'Fehlercode',
                         hintText: dialogAssetType == 'rwa'
                             ? 'z.B. RWA-FT-001'
-                            : 'z.B. 1.01 oder 9.05',
+                            : dialogAssetType == 'gate'
+                                ? 'z.B. TOR-AN-001'
+                                : 'z.B. 1.01 oder 9.05',
                         border: const OutlineInputBorder(),
                       ),
                     ),
@@ -406,7 +463,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         ? 'Fenster-'
         : type == 'rwa'
             ? 'RWA-'
-            : 'Tür-';
+            : type == 'gate'
+                ? 'Tor-'
+                : 'Tür-';
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -550,15 +609,19 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             ? filteredWindowErrors
             : selectedAssetType == 'rwa'
                 ? filteredRwaErrors
-                : ([
-                    ...filteredDoorErrors,
-                    ...filteredWindowErrors,
-                    ...filteredRwaErrors,
-                  ]..sort((a, b) => a.code.compareTo(b.code)));
+                : selectedAssetType == 'gate'
+                    ? filteredGateErrors
+                    : ([
+                        ...filteredDoorErrors,
+                        ...filteredWindowErrors,
+                        ...filteredRwaErrors,
+                        ...filteredGateErrors,
+                      ]..sort((a, b) => a.code.compareTo(b.code)));
 
     final totalFilteredCount = filteredDoorErrors.length +
         filteredWindowErrors.length +
-        filteredRwaErrors.length;
+        filteredRwaErrors.length +
+        filteredGateErrors.length;
 
     final pendingParts = <Widget>[];
     if (pendingDoorCount > 0) {
@@ -595,6 +658,20 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         style: TextStyle(
           fontSize: 12,
           color: Colors.deepOrange.shade800,
+          fontWeight: FontWeight.w600,
+        ),
+      ));
+    }
+    if (pendingGateCount > 0) {
+      if (pendingParts.isNotEmpty) {
+        pendingParts.add(
+            const Text('  •  ', style: TextStyle(color: Colors.grey)));
+      }
+      pendingParts.add(Text(
+        '$pendingGateCount Tore',
+        style: TextStyle(
+          fontSize: 12,
+          color: Colors.brown.shade800,
           fontWeight: FontWeight.w600,
         ),
       ));
@@ -643,7 +720,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                               ? 'window'
                               : selectedAssetType == 'rwa'
                                   ? 'rwa'
-                                  : 'door',
+                                  : selectedAssetType == 'gate'
+                                      ? 'gate'
+                                      : 'door',
                         )),
               );
             },
@@ -744,7 +823,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             color: Theme.of(context).colorScheme.onSurface),
                         decoration: InputDecoration(
                           labelText:
-                              'Katalog durchsuchen (Türen, Fenster & RWA-Anlagen)',
+                              'Katalog durchsuchen (Türen, Fenster, RWA & Tore)',
                           hintText: 'Code, Beschreibung oder Kategorie...',
                           prefixIcon: const Icon(Icons.search),
                           suffixIcon: searchController.text.isNotEmpty
@@ -762,7 +841,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                       ),
                       const SizedBox(height: 12),
 
-                      // Object Selector Drop-down Menu (Türen, Fenster, RWA-Anlagen, Alle)
+                      // Object Selector Drop-down Menu (Türen, Fenster, RWA-Anlagen, Tore, Alle)
                       DropdownButtonFormField<String>(
                         key: ValueKey('asset_type_filter_$selectedAssetType'),
                         initialValue: selectedAssetType,
@@ -778,14 +857,18 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                     ? Icons.window
                                     : selectedAssetType == 'rwa'
                                         ? Icons.fire_extinguisher
-                                        : Icons.all_inclusive,
+                                        : selectedAssetType == 'gate'
+                                            ? Icons.garage
+                                            : Icons.all_inclusive,
                             color: selectedAssetType == 'door'
                                 ? Colors.indigo
                                 : selectedAssetType == 'window'
                                     ? Colors.teal
                                     : selectedAssetType == 'rwa'
                                         ? Colors.deepOrange
-                                        : Colors.blueGrey,
+                                        : selectedAssetType == 'gate'
+                                            ? Colors.brown
+                                            : Colors.blueGrey,
                           ),
                         ),
                         items: [
@@ -822,6 +905,18 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                 const SizedBox(width: 8),
                                 Text(
                                     'RWA-Anlagen-Fehler (${filteredRwaErrors.length})'),
+                              ],
+                            ),
+                          ),
+                          DropdownMenuItem<String>(
+                            value: 'gate',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.garage,
+                                    size: 18, color: Colors.brown),
+                                const SizedBox(width: 8),
+                                Text(
+                                    'Tore-Fehler (${filteredGateErrors.length})'),
                               ],
                             ),
                           ),
@@ -878,8 +973,18 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             _filterErrors();
                           },
                         )
+                      else if (selectedAssetType == 'gate')
+                        _buildCategoryChipList(
+                          categories: gateCategories,
+                          selectedCategory: selectedGateCategory,
+                          activeColor: Colors.brown,
+                          onSelected: (cat) {
+                            setState(() => selectedGateCategory = cat);
+                            _filterErrors();
+                          },
+                        )
                       else
-                        // 'all' mode: Show all three separated category rows
+                        // 'all' mode: Show all four separated category rows
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -960,6 +1065,32 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                 _filterErrors();
                               },
                             ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                const Icon(Icons.garage,
+                                    size: 14, color: Colors.brown),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Kategorien Tore:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.brown.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            _buildCategoryChipList(
+                              categories: gateCategories,
+                              selectedCategory: selectedGateCategory,
+                              activeColor: Colors.brown,
+                              onSelected: (cat) {
+                                setState(() => selectedGateCategory = cat);
+                                _filterErrors();
+                              },
+                            ),
                           ],
                         ),
                     ],
@@ -1012,18 +1143,23 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             ? 'Neuen Fenster-Fehler im Katalog erstellen'
             : selectedAssetType == 'rwa'
                 ? 'Neuen RWA-Fehler im Katalog erstellen'
-                : selectedAssetType == 'door'
-                    ? 'Neuen Tür-Fehler im Katalog erstellen'
-                    : 'Neuen Fehler im Katalog erstellen',
+                : selectedAssetType == 'gate'
+                    ? 'Neuen Tor-Fehler im Katalog erstellen'
+                    : selectedAssetType == 'door'
+                        ? 'Neuen Tür-Fehler im Katalog erstellen'
+                        : 'Neuen Fehler im Katalog erstellen',
         backgroundColor: selectedAssetType == 'window'
             ? Colors.teal
             : selectedAssetType == 'rwa'
                 ? Colors.deepOrange
-                : selectedAssetType == 'door'
-                    ? Colors.indigo
-                    : null,
+                : selectedAssetType == 'gate'
+                    ? Colors.brown
+                    : selectedAssetType == 'door'
+                        ? Colors.indigo
+                        : null,
         foregroundColor: (selectedAssetType == 'window' ||
                 selectedAssetType == 'rwa' ||
+                selectedAssetType == 'gate' ||
                 selectedAssetType == 'door')
             ? Colors.white
             : null,
@@ -1033,9 +1169,11 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               ? 'Neuer Fenster-Fehler'
               : selectedAssetType == 'rwa'
                   ? 'Neuer RWA-Fehler'
-                  : selectedAssetType == 'door'
-                      ? 'Neuer Tür-Fehler'
-                      : 'Neuer Fehler',
+                  : selectedAssetType == 'gate'
+                      ? 'Neuer Tor-Fehler'
+                      : selectedAssetType == 'door'
+                          ? 'Neuer Tür-Fehler'
+                          : 'Neuer Fehler',
         ),
       ),
     );
@@ -1135,30 +1273,64 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               .length,
         );
 
+    Widget buildGateCard() => _buildStatCard(
+          title: 'Katalog-Statistik Tore',
+          icon: Icons.garage,
+          themeColor: Colors.brown,
+          total: filteredGateErrors.length,
+          pending: pendingGateCount,
+          critical: filteredGateErrors
+              .where((e) => e.severity.toLowerCase() == 'critical')
+              .length,
+          high: filteredGateErrors
+              .where((e) => e.severity.toLowerCase() == 'high')
+              .length,
+          medium: filteredGateErrors
+              .where((e) => e.severity.toLowerCase() == 'medium')
+              .length,
+          low: filteredGateErrors
+              .where((e) => e.severity.toLowerCase() == 'low')
+              .length,
+        );
+
     if (selectedAssetType == 'door') {
       return buildDoorCard();
     } else if (selectedAssetType == 'window') {
       return buildWindowCard();
     } else if (selectedAssetType == 'rwa') {
       return buildRwaCard();
+    } else if (selectedAssetType == 'gate') {
+      return buildGateCard();
     } else {
-      // 'all' mode: Show all three side-by-side on wide screens or stacked
+      // 'all' mode: Show 2x2 grid on wide screens or stacked
       return LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 960;
           final doorCard = buildDoorCard();
           final windowCard = buildWindowCard();
           final rwaCard = buildRwaCard();
+          final gateCard = buildGateCard();
 
           if (isWide) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            return Column(
               children: [
-                Expanded(child: doorCard),
-                const SizedBox(width: 12),
-                Expanded(child: windowCard),
-                const SizedBox(width: 12),
-                Expanded(child: rwaCard),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: doorCard),
+                    const SizedBox(width: 12),
+                    Expanded(child: windowCard),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: rwaCard),
+                    const SizedBox(width: 12),
+                    Expanded(child: gateCard),
+                  ],
+                ),
               ],
             );
           } else {
@@ -1169,6 +1341,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                 windowCard,
                 const SizedBox(height: 8),
                 rwaCard,
+                const SizedBox(height: 8),
+                gateCard,
               ],
             );
           }
@@ -1279,39 +1453,52 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     final type = error.assetType.toLowerCase();
     final isWindow = type == 'window';
     final isRwa = type == 'rwa';
+    final isGate = type == 'gate';
     final accentColor = isWindow
         ? Colors.teal
         : isRwa
             ? Colors.deepOrange
-            : Colors.indigo;
+            : isGate
+                ? Colors.brown
+                : Colors.indigo;
     final badgeBg = isWindow
         ? Colors.teal.shade50
         : isRwa
             ? Colors.deepOrange.shade50
-            : Colors.indigo.shade50;
+            : isGate
+                ? Colors.brown.shade50
+                : Colors.indigo.shade50;
     final badgeBorder = isWindow
         ? Colors.teal.shade200
         : isRwa
             ? Colors.deepOrange.shade200
-            : Colors.indigo.shade200;
+            : isGate
+                ? Colors.brown.shade200
+                : Colors.indigo.shade200;
     final assetLabel = isWindow
         ? 'Fenster'
         : isRwa
             ? 'RWA-Anlage'
-            : 'Tür';
+            : isGate
+                ? 'Tor'
+                : 'Tür';
     final assetIcon = isWindow
         ? Icons.window
         : isRwa
             ? Icons.fire_extinguisher
-            : Icons.door_front_door;
+            : isGate
+                ? Icons.garage
+                : Icons.door_front_door;
     final severityColor = _getSeverityColor(error.severity);
 
     String avatarLabel;
     if (error.code.contains('.')) {
       avatarLabel = error.code.split('.').first;
-    } else if (isRwa && error.code.contains('-')) {
+    } else if ((isRwa || isGate) && error.code.contains('-')) {
       final parts = error.code.split('-');
-      avatarLabel = parts.length >= 2 && parts[1].isNotEmpty ? parts[1] : 'RWA';
+      avatarLabel = parts.length >= 2 && parts[1].isNotEmpty
+          ? parts[1]
+          : (isGate ? 'TOR' : 'RWA');
     } else {
       avatarLabel = error.code;
     }

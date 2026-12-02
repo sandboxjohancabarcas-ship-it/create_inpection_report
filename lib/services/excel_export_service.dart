@@ -6,6 +6,7 @@ import 'package:excel/excel.dart';
 import 'package:path/path.dart' as p;
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
+import 'package:wartungstool/services/gate_options_service.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
 
 class ExcelExportService {
@@ -284,7 +285,17 @@ class ExcelExportService {
     }
 
     final insp = data['inspection'] as Map<String, dynamic>;
-    final isRwa = (insp['assetType']?.toString().toLowerCase() == 'rwa') ||
+    final assetTypeLower = insp['assetType']?.toString().toLowerCase() ?? '';
+    final isGate = assetTypeLower == 'gate' ||
+        assetTypeLower == 'tor' ||
+        assetTypeLower == 'tore' ||
+        (data['gateSystems'] != null &&
+            (data['gateSystems'] as List).isNotEmpty);
+    if (isGate) {
+      return exportSingleGateInspection(inspectionId, outputPath, data: data);
+    }
+
+    final isRwa = (assetTypeLower == 'rwa') ||
         (data['rwaSystems'] != null && (data['rwaSystems'] as List).isNotEmpty);
     if (isRwa) {
       return exportSingleRwaInspection(inspectionId, outputPath, data: data);
@@ -2142,6 +2153,1039 @@ class ExcelExportService {
     }
 
     final finalBytes = _injectRwaPrintSetupAndLogo(
+      rawBytes,
+      sheetSpecs: sheetSpecs,
+    );
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(finalBytes);
+    return file;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TORE (GATE SYSTEMS) EXCEL EXPORT — 3 Reference Templates
+  // 1. Checkliste für Wartung - Schiebetore
+  // 2. Checkliste für Wartung - Roll- und Rollgittertore
+  // 3. Checkliste für Wartung - Sektionaltore
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  static String _gateHeaderTitleForTemplate(String templateType) {
+    switch (templateType.trim().toLowerCase()) {
+      case GateSystem.templateRolltor:
+        return 'Checkliste für Wartung - Roll- und Rollgittertore';
+      case GateSystem.templateSektionaltor:
+        return 'Checkliste für Wartung - Sektionaltore';
+      case GateSystem.templateSchiebetor:
+      default:
+        return 'Checkliste für Wartung - Schiebetore';
+    }
+  }
+
+  /// Populates a single worksheet for a GateSystem matching the exact layout,
+  /// borders, shading (#D9D9D9), fonts (Arial 12pt/10pt), merges, and column widths
+  /// of the corresponding reference Tore template.
+  static int _populateGateSheet(
+    Sheet sheet,
+    Map<String, dynamic> insp,
+    Map<String, dynamic> gate,
+  ) {
+    final String templateType = GateSystem.resolveTemplateType(
+      templateType: _cleanText(gate['templateType']),
+      gateCategory: _cleanText(gate['gateCategory']),
+    );
+    final bool isRolltor = templateType == GateSystem.templateRolltor;
+    final bool isSektionaltor = templateType == GateSystem.templateSektionaltor;
+
+    final greyFill = ExcelColor.fromHexString('#D9D9D9');
+    final whiteFill = ExcelColor.fromHexString('#FFFFFF');
+    final blackColor = ExcelColor.fromHexString('#000000');
+    final redColor = ExcelColor.fromHexString('#CC0000');
+
+    final thinBorder =
+        Border(borderStyle: BorderStyle.Thin, borderColorHex: blackColor);
+    final medBorder =
+        Border(borderStyle: BorderStyle.Medium, borderColorHex: blackColor);
+
+    // Row 1: Objekt
+    final objLabelStyle = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 12,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: medBorder,
+      leftBorder: medBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final objValLeft = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 12,
+      bold: false,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: medBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+    );
+    final objValMid = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 12,
+      backgroundColorHex: whiteFill,
+      topBorder: medBorder,
+      bottomBorder: thinBorder,
+    );
+    final objValRight = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 12,
+      backgroundColorHex: whiteFill,
+      topBorder: medBorder,
+      bottomBorder: thinBorder,
+      rightBorder: medBorder,
+    );
+
+    // Row 2: Hersteller / Typ / Baujahr / Herstell-Nr.: (or Daten:)
+    final propLabelLeft = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: isSektionaltor ? 12 : 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: thinBorder,
+      leftBorder: medBorder,
+      bottomBorder: medBorder,
+      rightBorder: isSektionaltor ? thinBorder : null,
+    );
+    final propLabelRight = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      backgroundColorHex: whiteFill,
+      topBorder: thinBorder,
+      bottomBorder: medBorder,
+      rightBorder: thinBorder,
+    );
+    final propValLeft = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: !isSektionaltor,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: medBorder,
+    );
+    final propValMid = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: whiteFill,
+      topBorder: thinBorder,
+      bottomBorder: medBorder,
+    );
+    final propValRight = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: whiteFill,
+      topBorder: thinBorder,
+      bottomBorder: medBorder,
+      rightBorder: medBorder,
+    );
+
+    // Row 3: Table Header ("Einrichtung" | "Ergebnis" | "Anmerkungen")
+    final tblHdrA = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: greyFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: medBorder,
+      leftBorder: medBorder,
+      bottomBorder: thinBorder,
+    );
+    final tblHdrB = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      backgroundColorHex: greyFill,
+      topBorder: medBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final tblHdrC = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: greyFill,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: medBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final tblHdrD = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: greyFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: medBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: medBorder,
+    );
+
+    // Category sub-header row (shaded #D9D9D9 across A:B, framed C and D)
+    final catHdrA = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: greyFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: thinBorder,
+      leftBorder: medBorder,
+      bottomBorder: thinBorder,
+    );
+    final catHdrB = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: greyFill,
+      topBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final catHdrC = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: greyFill,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final catHdrD = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: greyFill,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: medBorder,
+    );
+
+    // Checklist data row styles
+    final itemNameA = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: false,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: thinBorder,
+      leftBorder: medBorder,
+      bottomBorder: thinBorder,
+    );
+    final itemNameBoldA = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: thinBorder,
+      leftBorder: medBorder,
+      bottomBorder: thinBorder,
+    );
+    final itemNameB = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: whiteFill,
+      topBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final resOkStyle = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: false,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final resDefectStyle = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: redColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final noteOkStyle = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: false,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: medBorder,
+    );
+    final noteDefectStyle = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: false,
+      fontColorHex: redColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+      rightBorder: medBorder,
+    );
+
+    // Footer styles ("Prüfdatum:" | "Unterschrift Prüfer:")
+    final ftrLblA = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: greyFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: medBorder,
+      leftBorder: medBorder,
+      bottomBorder: thinBorder,
+    );
+    final ftrLblB = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: greyFill,
+      topBorder: medBorder,
+      bottomBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final ftrLblC = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      bold: true,
+      fontColorHex: blackColor,
+      backgroundColorHex: greyFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: medBorder,
+      leftBorder: thinBorder,
+      bottomBorder: thinBorder,
+    );
+    final ftrLblD = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 10,
+      backgroundColorHex: greyFill,
+      topBorder: medBorder,
+      bottomBorder: thinBorder,
+      rightBorder: medBorder,
+    );
+
+    final ftrValA = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 11,
+      bold: false,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: thinBorder,
+      leftBorder: medBorder,
+      bottomBorder: medBorder,
+    );
+    final ftrValB = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 11,
+      backgroundColorHex: whiteFill,
+      topBorder: thinBorder,
+      bottomBorder: medBorder,
+      rightBorder: thinBorder,
+    );
+    final ftrValC = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 11,
+      bold: false,
+      fontColorHex: blackColor,
+      backgroundColorHex: whiteFill,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: thinBorder,
+      leftBorder: thinBorder,
+      bottomBorder: medBorder,
+    );
+    final ftrValD = CellStyle(
+      fontFamily: 'Arial',
+      fontSize: 11,
+      backgroundColorHex: whiteFill,
+      topBorder: thinBorder,
+      bottomBorder: medBorder,
+      rightBorder: medBorder,
+    );
+
+    int estimateLines(String text, int charsPerLine) {
+      if (text.isEmpty) return 1;
+      int total = 0;
+      for (final line in text.split('\n')) {
+        total += max(1, (line.length / charsPerLine).ceil());
+      }
+      return total;
+    }
+
+    int rowIdx = 0;
+
+    // ── Row 1 (index 0): Objekt: | B1:D1 merged ────────────────────────────
+    final addr = _cleanText(gate['objectAddress']).isNotEmpty
+        ? _cleanText(gate['objectAddress'])
+        : _cleanText(insp['objectAddress']);
+    final loc = _cleanText(gate['location']);
+    final gateNo = _cleanText(gate['gateNumber']);
+    final objParts = <String>[
+      if (addr.isNotEmpty) addr,
+      if (loc.isNotEmpty && !addr.toLowerCase().contains(loc.toLowerCase()))
+        loc,
+      if (gateNo.isNotEmpty &&
+          !loc.toLowerCase().contains(gateNo.toLowerCase()) &&
+          !addr.toLowerCase().contains(gateNo.toLowerCase()))
+        gateNo,
+    ];
+    final fullObjekt = objParts.join(', ');
+
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+      ..value = TextCellValue('Objekt:')
+      ..cellStyle = objLabelStyle;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+      ..value = TextCellValue(fullObjekt)
+      ..cellStyle = objValLeft;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+      ..value = TextCellValue('')
+      ..cellStyle = objValMid;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+      ..value = TextCellValue('')
+      ..cellStyle = objValRight;
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+      CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx),
+    );
+    sheet.setRowHeight(
+        rowIdx, max(isSektionaltor ? 22.5 : 26.0, estimateLines(fullObjekt, 52) * 18.0));
+    rowIdx++;
+
+    // ── Row 2 (index 1): Hersteller / Typ / Baujahr / Herstell-Nr. or Daten: ─
+    final mfg = _cleanText(gate['manufacturer']);
+    final gType = _cleanText(gate['gateType']);
+    final gCat = _cleanText(gate['gateCategory']);
+    final year = _cleanText(gate['manufactureYear']);
+    final serial = _cleanText(gate['serialNumber']);
+    final ctrl = _cleanText(gate['controlType']);
+
+    if (isSektionaltor) {
+      final line1 = '- Hersteller / Typ: ${[mfg, gType].where((s) => s.isNotEmpty).join(' ')}'.trimRight();
+      final line2 =
+          '- Herstell - Nr. / Baujahr: ${[serial, year].where((s) => s.isNotEmpty).join('   ')}'.trimRight();
+      final datenText = '$line1\n$line2';
+
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+        ..value = TextCellValue('Daten:')
+        ..cellStyle = propLabelLeft;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+        ..value = TextCellValue(datenText)
+        ..cellStyle = propValLeft;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = propValMid;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = propValRight;
+      sheet.merge(
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+        CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx),
+      );
+      sheet.setRowHeight(rowIdx, 32.0);
+    } else {
+      final specParts = <String>[
+        if (mfg.isNotEmpty) mfg,
+        if (gType.isNotEmpty) gType else if (gCat.isNotEmpty) gCat,
+        if (serial.isNotEmpty) serial,
+        if (year.isNotEmpty) 'Bj $year',
+        if (ctrl.isNotEmpty &&
+            !gType.toLowerCase().contains(ctrl.toLowerCase()))
+          ctrl,
+      ];
+      final specSummary = specParts.join(' ');
+
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+        ..value = TextCellValue('Hersteller / Typ / Baujahr / Herstell-Nr.:')
+        ..cellStyle = propLabelLeft;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = propLabelRight;
+      sheet.merge(
+        CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx),
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+      );
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+        ..value = TextCellValue(specSummary)
+        ..cellStyle = propValLeft;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = propValRight;
+      sheet.merge(
+        CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx),
+        CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx),
+      );
+      sheet.setRowHeight(rowIdx, 30.0);
+    }
+    rowIdx++;
+
+    // ── Row 3 (index 2): Table Header ───────────────────────────────────────
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+      ..value = TextCellValue('Einrichtung')
+      ..cellStyle = tblHdrA;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+      ..value = TextCellValue('')
+      ..cellStyle = tblHdrB;
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx),
+      CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+    );
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+      ..value = TextCellValue('Ergebnis')
+      ..cellStyle = tblHdrC;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+      ..value = TextCellValue('Anmerkungen')
+      ..cellStyle = tblHdrD;
+    sheet.setRowHeight(rowIdx, 17.0);
+    rowIdx++;
+
+    // ── Rows 4..N: Checklist Categories & Items ─────────────────────────────
+    final rawSettings = List<Map<String, dynamic>>.from(
+        gate['settings'] as List<dynamic>? ?? []);
+    final errors =
+        List<Map<String, dynamic>>.from(gate['errors'] as List<dynamic>? ?? []);
+
+    // Fallback to default template items if no settings stored yet
+    final List<Map<String, dynamic>> settings = rawSettings.isNotEmpty
+        ? rawSettings
+        : [
+            for (final sec in GateOptionsService.getChecklistSections(templateType))
+              for (final item in sec.items)
+                <String, dynamic>{
+                  'categoryName': sec.category,
+                  'settingName': item,
+                  'result': 'OK',
+                  'rawResult': 'i.O.',
+                  'annotation': '',
+                },
+          ];
+
+    final double baseItemHeight =
+        isSektionaltor ? 16.25 : (isRolltor ? 18.25 : 21.6);
+    String lastCategory = '';
+
+    for (final s in settings) {
+      final catName = _cleanText(s['categoryName']);
+      final sName = _cleanText(s['settingName']);
+      final res = _cleanText(s['result']).toUpperCase();
+      final storedRaw = _cleanText(s['rawResult']);
+
+      // Emit category header row for Schiebetor & Sektionaltor (Rolltor is flat in reference)
+      if (!isRolltor && catName.isNotEmpty && catName != lastCategory) {
+        lastCategory = catName;
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+          ..value = TextCellValue(catName)
+          ..cellStyle = catHdrA;
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+          ..value = TextCellValue('')
+          ..cellStyle = catHdrB;
+        sheet.merge(
+          CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx),
+          CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+        );
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+          ..value = TextCellValue('')
+          ..cellStyle = catHdrC;
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+          ..value = TextCellValue('')
+          ..cellStyle = catHdrD;
+        sheet.setRowHeight(rowIdx, baseItemHeight);
+        rowIdx++;
+      }
+
+      final displayRes = storedRaw.isNotEmpty
+          ? storedRaw
+          : GateInspectionSetting.defaultRawResultFor(res);
+      var annotation = _cleanText(s['annotation']);
+
+      final matchingErrors = errors
+          .where((e) =>
+              _cleanText(e['settingName']).toLowerCase() == sName.toLowerCase())
+          .toList();
+      if (matchingErrors.isNotEmpty) {
+        final errNotes = matchingErrors
+            .map((e) {
+              final note = _cleanText(e['notes']);
+              final desc = _cleanText(e['errorDesc']);
+              return note.isNotEmpty ? note : desc;
+            })
+            .where((t) => t.isNotEmpty)
+            .join('; ');
+        if (errNotes.isNotEmpty && !annotation.contains(errNotes)) {
+          annotation =
+              annotation.isNotEmpty ? '$annotation ($errNotes)' : errNotes;
+        }
+      }
+
+      final isDefect = res == GateInspectionSetting.resultDefect ||
+          matchingErrors.isNotEmpty;
+      final isBoldItem = sName.toLowerCase().startsWith('kraftmessung') ||
+          sName.toLowerCase() == 'kennzeichnungsschild';
+
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+        ..value = TextCellValue(sName)
+        ..cellStyle = isBoldItem ? itemNameBoldA : itemNameA;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = itemNameB;
+      sheet.merge(
+        CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx),
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+      );
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+        ..value = TextCellValue(displayRes)
+        ..cellStyle = isDefect ? resDefectStyle : resOkStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+        ..value = TextCellValue(annotation)
+        ..cellStyle = isDefect ? noteDefectStyle : noteOkStyle;
+
+      final lines = max(
+        estimateLines(sName, 36),
+        estimateLines(annotation, 38),
+      );
+      sheet.setRowHeight(rowIdx, max(baseItemHeight, lines * 14.5));
+      rowIdx++;
+    }
+
+    // ── Footer Label Row: "Prüfdatum:" (A:B) | "Unterschrift Prüfer:" (C:D) ─
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+      ..value = TextCellValue('Prüfdatum:')
+      ..cellStyle = ftrLblA;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+      ..value = TextCellValue('')
+      ..cellStyle = ftrLblB;
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx),
+      CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+    );
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+      ..value = TextCellValue('Unterschrift Prüfer:')
+      ..cellStyle = ftrLblC;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+      ..value = TextCellValue('')
+      ..cellStyle = ftrLblD;
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx),
+      CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx),
+    );
+    sheet.setRowHeight(rowIdx, 14.5);
+    rowIdx++;
+
+    // ── Footer Value Row: Date (A:B) | Inspector (C:D) ──────────────────────
+    final formattedDate = _formatDateValue(insp['date']);
+    final inspector = _cleanText(insp['inspectorName']).isNotEmpty
+        ? _cleanText(insp['inspectorName'])
+        : _cleanText(insp['clientName']);
+
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+      ..value = TextCellValue(formattedDate)
+      ..cellStyle = ftrValA;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+      ..value = TextCellValue('')
+      ..cellStyle = ftrValB;
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx),
+      CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx),
+    );
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+      ..value = TextCellValue(inspector)
+      ..cellStyle = ftrValC;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx))
+      ..value = TextCellValue('')
+      ..cellStyle = ftrValD;
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx),
+      CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIdx),
+    );
+    sheet.setRowHeight(rowIdx, 35.5);
+    rowIdx++;
+
+    // Exact reference column widths per template
+    if (isRolltor) {
+      sheet.setColumnWidth(0, 10.82);
+      sheet.setColumnWidth(1, 27.54);
+      sheet.setColumnWidth(2, 8.36);
+      sheet.setColumnWidth(3, 41.0);
+    } else if (isSektionaltor) {
+      sheet.setColumnWidth(0, 10.82);
+      sheet.setColumnWidth(1, 27.54);
+      sheet.setColumnWidth(2, 8.20);
+      sheet.setColumnWidth(3, 35.55);
+    } else {
+      sheet.setColumnWidth(0, 10.85);
+      sheet.setColumnWidth(1, 31.60);
+      sheet.setColumnWidth(2, 8.90);
+      sheet.setColumnWidth(3, 37.0);
+    }
+
+    return rowIdx;
+  }
+
+  /// Post-processes a Gate (Tore) Excel workbook archive to apply exact A4 portrait
+  /// print setup, margins, print area ($A$1:$D$<lastRow>), styles flags, per-sheet
+  /// template header title, and company logo (&R&G).
+  static List<int> _injectGatePrintSetupAndLogo(
+    List<int> xlsxBytes, {
+    required List<Map<String, dynamic>> sheetSpecs,
+  }) {
+    try {
+      final archive = ZipDecoder().decodeBytes(xlsxBytes);
+      final newArchive = Archive();
+
+      final logoBytes = _getLogoBytes();
+      final hasLogo = logoBytes != null && logoBytes.isNotEmpty;
+
+      final Map<String, Map<String, dynamic>> sheetFileMap = {};
+      for (int i = 0; i < sheetSpecs.length; i++) {
+        sheetFileMap['xl/worksheets/sheet${i + 1}.xml'] = {
+          'localSheetId': i,
+          'sheetName': sheetSpecs[i]['sheetName'] as String,
+          'lastRow': sheetSpecs[i]['lastRow'] as int,
+          'headerTitle': sheetSpecs[i]['headerTitle'] as String,
+        };
+      }
+
+      for (final file in archive.files) {
+        if (!file.isFile) continue;
+        final name = file.name;
+
+        if (name.startsWith('xl/drawings/drawing')) continue;
+
+        if (name == '[Content_Types].xml') {
+          var xmlStr = utf8.decode(file.content as List<int>);
+          xmlStr = xmlStr.replaceAll(
+            RegExp(r'<Override[^>]*PartName="/xl/drawings/drawing[^"]*"[^>]*/>'),
+            '',
+          );
+          if (hasLogo && !xmlStr.contains('Extension="vml"')) {
+            xmlStr = xmlStr.replaceFirst(
+              '</Types>',
+              '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
+              '<Default Extension="png" ContentType="image/png"/></Types>',
+            );
+          }
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (name == 'xl/styles.xml') {
+          var xmlStr = utf8.decode(file.content as List<int>);
+          xmlStr = xmlStr.replaceAllMapped(
+            RegExp(r'<xf\b([^>]*?)(/?)>'),
+            (m) {
+              var attrs = m.group(1)!;
+              final slash = m.group(2)!;
+              if (RegExp(r'borderId="([1-9]\d*)"').hasMatch(attrs) &&
+                  !attrs.contains('applyBorder=')) {
+                attrs += ' applyBorder="1"';
+              }
+              if (RegExp(r'fontId="([1-9]\d*)"').hasMatch(attrs) &&
+                  !attrs.contains('applyFont=')) {
+                attrs += ' applyFont="1"';
+              }
+              if (RegExp(r'fillId="([1-9]\d*)"').hasMatch(attrs) &&
+                  !attrs.contains('applyFill=')) {
+                attrs += ' applyFill="1"';
+              }
+              return '<xf$attrs$slash>';
+            },
+          );
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (sheetFileMap.containsKey(name)) {
+          final spec = sheetFileMap[name]!;
+          final title = spec['headerTitle'] as String;
+          var xmlStr = utf8.decode(file.content as List<int>);
+
+          xmlStr = xmlStr.replaceAll(RegExp(r'<drawing[^>]*/>'), '');
+          xmlStr = xmlStr.replaceAll(RegExp(r'<pageMargins[^>]*/>'), '');
+          xmlStr = xmlStr.replaceAll(
+              RegExp(r'<headerFooter[\s\S]*?</headerFooter>'), '');
+          xmlStr = xmlStr.replaceAll(RegExp(r'<legacyDrawingHF[^>]*/>'), '');
+          xmlStr = xmlStr.replaceAll(RegExp(r'<pageSetup[^>]*/>'), '');
+
+          const sheetPrXml = '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>';
+          if (xmlStr.contains('<sheetPr>')) {
+            xmlStr = xmlStr.replaceFirst(
+                '<sheetPr>', '<sheetPr><pageSetUpPr fitToPage="1"/>');
+          } else if (xmlStr.contains('<sheetPr/>')) {
+            xmlStr = xmlStr.replaceFirst('<sheetPr/>', sheetPrXml);
+          } else if (xmlStr.contains('<dimension')) {
+            xmlStr = xmlStr.replaceFirst('<dimension', '$sheetPrXml<dimension');
+          } else {
+            xmlStr = xmlStr.replaceFirstMapped(
+              RegExp(r'<worksheet\b[^>]*>'),
+              (m) => '${m.group(0)}$sheetPrXml',
+            );
+          }
+
+          final headerText = hasLogo
+              ? '&amp;L&amp;&quot;Arial,Fett&quot;&amp;12$title&amp;R&amp;G'
+              : '&amp;L&amp;&quot;Arial,Fett&quot;&amp;12$title';
+
+          final printSetupXml =
+              '<pageMargins left="0.98425196850393704" right="0.39370078740157483" '
+              'top="0.86614173228346458" bottom="0.39370078740157483" '
+              'header="0.31496062992125984" footer="0.15748031496062992"/>'
+              '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/>'
+              '<headerFooter scaleWithDoc="0"><oddHeader>$headerText</oddHeader></headerFooter>'
+              '${hasLogo ? '<legacyDrawingHF r:id="rId1"/>' : ''}';
+
+          xmlStr =
+              xmlStr.replaceFirst('</worksheet>', '$printSetupXml</worksheet>');
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (name == 'xl/workbook.xml') {
+          var xmlStr = utf8.decode(file.content as List<int>);
+          final definedNamesBuf = StringBuffer();
+          for (int i = 0; i < sheetSpecs.length; i++) {
+            final sName =
+                (sheetSpecs[i]['sheetName'] as String).replaceAll("'", "''");
+            final lastRow = sheetSpecs[i]['lastRow'] as int;
+            definedNamesBuf.write(
+                '<definedName name="_xlnm.Print_Area" localSheetId="$i">\'$sName\'!\$A\$1:\$D\$$lastRow</definedName>');
+          }
+          final definedNamesXml = definedNamesBuf.toString();
+          if (definedNamesXml.isNotEmpty) {
+            final wrapped = '<definedNames>$definedNamesXml</definedNames>';
+            if (xmlStr.contains('<definedNames/>')) {
+              xmlStr = xmlStr.replaceFirst('<definedNames/>', wrapped);
+            } else if (xmlStr.contains('<definedNames>')) {
+              xmlStr = xmlStr.replaceFirst(
+                  '<definedNames>', '<definedNames>$definedNamesXml');
+            } else if (xmlStr.contains('<calcPr')) {
+              xmlStr = xmlStr.replaceFirst('<calcPr', '$wrapped<calcPr');
+            } else {
+              xmlStr =
+                  xmlStr.replaceFirst('</workbook>', '$wrapped</workbook>');
+            }
+          }
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (name.startsWith('xl/worksheets/_rels/sheet') &&
+            name.endsWith('.xml.rels')) {
+          if (hasLogo) {
+            final relsXml =
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>'
+                '</Relationships>';
+            final bytes = utf8.encode(relsXml);
+            newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+          }
+        } else {
+          newArchive.addFile(file);
+        }
+      }
+
+      if (hasLogo) {
+        for (int i = 0; i < sheetSpecs.length; i++) {
+          final relsPath = 'xl/worksheets/_rels/sheet${i + 1}.xml.rels';
+          if (newArchive.findFile(relsPath) == null) {
+            final relsXml =
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>'
+                '</Relationships>';
+            final bytes = utf8.encode(relsXml);
+            newArchive.addFile(ArchiveFile(relsPath, bytes.length, bytes));
+          }
+        }
+
+        newArchive.addFile(
+            ArchiveFile('xl/media/image1.png', logoBytes.length, logoBytes));
+
+        final vmlXml = '<xml xmlns:v="urn:schemas-microsoft-com:vml"\n'
+            ' xmlns:o="urn:schemas-microsoft-com:office:office"\n'
+            ' xmlns:x="urn:schemas-microsoft-com:office:excel">\n'
+            ' <o:shapelayout v:ext="edit">\n'
+            '  <o:idmap v:ext="edit" data="1"/>\n'
+            ' </o:shapelayout><v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75"\n'
+            '  o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">\n'
+            '  <v:stroke joinstyle="miter"/>\n'
+            '  <v:formulas>\n'
+            '   <v:f eqn="if lineDrawn pixelLineWidth 0"/>\n'
+            '   <v:f eqn="sum @0 1 0"/>\n'
+            '   <v:f eqn="sum 0 0 @1"/>\n'
+            '   <v:f eqn="prod @2 1 2"/>\n'
+            '   <v:f eqn="prod @3 21600 pixelWidth"/>\n'
+            '   <v:f eqn="prod @3 21600 pixelHeight"/>\n'
+            '   <v:f eqn="sum @0 0 1"/>\n'
+            '   <v:f eqn="prod @6 1 2"/>\n'
+            '   <v:f eqn="prod @7 21600 pixelWidth"/>\n'
+            '   <v:f eqn="sum @8 21600 0"/>\n'
+            '   <v:f eqn="prod @7 21600 pixelHeight"/>\n'
+            '   <v:f eqn="sum @10 21600 0"/>\n'
+            '  </v:formulas>\n'
+            '  <v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/>\n'
+            '  <o:lock v:ext="edit" aspectratio="t"/>\n'
+            ' </v:shapetype><v:shape id="RH" o:spid="_x0000_s1025" type="#_x0000_t75"\n'
+            '  style=\'position:absolute;margin-left:0;margin-top:0;width:144pt;height:31.2pt;\n'
+            '  z-index:1\'>\n'
+            '  <v:imagedata o:relid="rId1" o:title="GottsbergLogo"/>\n'
+            '  <o:lock v:ext="edit" rotation="t"/>\n'
+            ' </v:shape></xml>';
+        final vmlBytes = utf8.encode(vmlXml);
+        newArchive.addFile(
+            ArchiveFile('xl/drawings/vmlDrawing1.vml', vmlBytes.length, vmlBytes));
+
+        final vmlRelsXml =
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>'
+            '</Relationships>';
+        final vmlRelsBytes = utf8.encode(vmlRelsXml);
+        newArchive.addFile(ArchiveFile('xl/drawings/_rels/vmlDrawing1.vml.rels',
+            vmlRelsBytes.length, vmlRelsBytes));
+      }
+
+      final encoded = ZipEncoder().encode(newArchive);
+      return encoded ?? xlsxBytes;
+    } catch (e) {
+      print('Warning: Failed to inject Gate print setup/logo: $e');
+      return xlsxBytes;
+    }
+  }
+
+  /// Exports a single Gate (Tore) inspection job to an Excel workbook matching the
+  /// exact customer reference template for each gate (Schiebetor, Rolltor, Sektionaltor).
+  static Future<File> exportSingleGateInspection(
+    int inspectionId,
+    String outputPath, {
+    Map<String, dynamic>? data,
+  }) async {
+    await GateOptionsService.ensureLoaded();
+    final exportData =
+        data ?? await DatabaseService.getSingleInspectionExportData(inspectionId);
+    if (exportData.isEmpty) {
+      throw Exception('Inspektionsdaten nicht gefunden.');
+    }
+
+    final excel = Excel.createExcel();
+    final insp = exportData['inspection'] as Map<String, dynamic>;
+    final rawGates = List<Map<String, dynamic>>.from(
+        exportData['gateSystems'] as List<dynamic>? ?? []);
+    final gateSystems = rawGates.isNotEmpty
+        ? rawGates
+        : <Map<String, dynamic>>[
+            {
+              'objectAddress': insp['objectAddress'] ?? '',
+              'templateType': GateSystem.templateSchiebetor,
+            }
+          ];
+
+    final String dateStr = _cleanText(insp['date']);
+    final String defaultSheetYear = dateStr.isNotEmpty
+        ? dateStr.split('-').first
+        : DateTime.now().year.toString();
+
+    final defaultSheetName = excel.getDefaultSheet() ?? 'Sheet1';
+    final List<Map<String, dynamic>> sheetSpecs = [];
+    final Set<String> usedSheetNames = {};
+
+    for (int i = 0; i < gateSystems.length; i++) {
+      final gate = gateSystems[i];
+      final gateNo = _cleanText(gate['gateNumber'])
+          .replaceAll(RegExp(r'[\[\]\*\?\/\\:]'), '')
+          .trim();
+      String sheetName = gateSystems.length == 1
+          ? defaultSheetYear
+          : (gateNo.isNotEmpty
+              ? '${defaultSheetYear}_$gateNo'
+              : '${defaultSheetYear}_${i + 1}');
+      if (sheetName.length > 31) {
+        sheetName = sheetName.substring(0, 31);
+      }
+      int dup = 2;
+      while (usedSheetNames.contains(sheetName)) {
+        final suffix = '_$dup';
+        sheetName =
+            '${sheetName.substring(0, min(sheetName.length, 31 - suffix.length))}$suffix';
+        dup++;
+      }
+      usedSheetNames.add(sheetName);
+
+      if (i == 0 && excel.sheets.containsKey(defaultSheetName)) {
+        excel.rename(defaultSheetName, sheetName);
+      }
+      final sheet = excel[sheetName];
+      final lastRow = _populateGateSheet(sheet, insp, gate);
+      final templateType = GateSystem.resolveTemplateType(
+        templateType: _cleanText(gate['templateType']),
+        gateCategory: _cleanText(gate['gateCategory']),
+      );
+      sheetSpecs.add({
+        'sheetName': sheetName,
+        'lastRow': lastRow,
+        'headerTitle': _gateHeaderTitleForTemplate(templateType),
+      });
+    }
+
+    final rawBytes = excel.save();
+    if (rawBytes == null) {
+      throw Exception('Fehler beim Generieren der Excel-Datei.');
+    }
+
+    final finalBytes = _injectGatePrintSetupAndLogo(
       rawBytes,
       sheetSpecs: sheetSpecs,
     );

@@ -84,7 +84,11 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     final initialLower = widget.initialAssetType.trim().toLowerCase();
     _assetType = (initialLower == 'window')
         ? 'window'
-        : (initialLower == 'rwa' ? 'rwa' : 'door');
+        : (initialLower == 'rwa'
+            ? 'rwa'
+            : (initialLower == 'gate' || initialLower == 'tor'
+                ? 'gate'
+                : 'door'));
     _clonePreviousDoors = widget.initialProjectNumber != null ||
         widget.sourceInspectionId != null;
     if (widget.isInspectorMode) {
@@ -126,7 +130,13 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
               if (baseInsp['assetType'] != null &&
                   baseInsp['assetType'].toString().isNotEmpty) {
                 final aType = baseInsp['assetType'].toString().toLowerCase();
-                _assetType = aType == 'window' ? 'window' : (aType == 'rwa' ? 'rwa' : 'door');
+                _assetType = aType == 'window'
+                    ? 'window'
+                    : (aType == 'rwa'
+                        ? 'rwa'
+                        : (aType == 'gate' || aType == 'tor'
+                            ? 'gate'
+                            : 'door'));
               }
               _hasExistingInspection = true;
               _clonePreviousDoors = true;
@@ -259,7 +269,9 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
         Navigator.of(context).pop(true);
         final assetTitle = _assetType == 'window'
             ? 'Fenster'
-            : (_assetType == 'rwa' ? 'RWA-Systeme' : 'Türen');
+            : (_assetType == 'rwa'
+                ? 'RWA-Systeme'
+                : (_assetType == 'gate' ? 'Tore' : 'Türen'));
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -296,8 +308,14 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     final isInspectorInherited =
         widget.isInspectorMode && _hasExistingInspection;
     final bool isWindow = _assetType == 'window';
-    final String assetLabel = isWindow ? 'Fenster' : 'Türen';
-    final String singularAsset = isWindow ? 'Fenster' : 'Tür';
+    final bool isRwa = _assetType == 'rwa';
+    final bool isGate = _assetType == 'gate';
+    final String assetLabel = isWindow
+        ? 'Fenster'
+        : (isRwa ? 'RWA-Anlagen' : (isGate ? 'Tore' : 'Türen'));
+    final String singularAsset = isWindow
+        ? 'Fenster'
+        : (isRwa ? 'RWA-Anlage' : (isGate ? 'Tor' : 'Tür'));
 
     return AlertDialog(
       title: Row(
@@ -305,12 +323,20 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
           Icon(
             isWindow
                 ? Icons.window
-                : (_orderType == 'Reparatur'
-                    ? Icons.handyman_outlined
-                    : Icons.domain_add),
+                : (isRwa
+                    ? Icons.fire_extinguisher
+                    : (isGate
+                        ? Icons.garage
+                        : (_orderType == 'Reparatur'
+                            ? Icons.handyman_outlined
+                            : Icons.domain_add))),
             color: _orderType == 'Reparatur'
                 ? Colors.orange.shade700
-                : (isWindow ? Colors.teal : Colors.blueAccent),
+                : (isWindow
+                    ? Colors.teal
+                    : (isRwa
+                        ? Colors.deepOrange
+                        : (isGate ? Colors.brown : Colors.blueAccent))),
             size: 28,
           ),
           const SizedBox(width: 10),
@@ -376,6 +402,11 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
                       value: 'rwa',
                       icon: Icon(Icons.fire_extinguisher, color: Colors.deepOrange),
                       label: Text('RWA'),
+                    ),
+                    ButtonSegment<String>(
+                      value: 'gate',
+                      icon: Icon(Icons.garage, color: Colors.brown),
+                      label: Text('Tore'),
                     ),
                   ],
                   selected: {_assetType},

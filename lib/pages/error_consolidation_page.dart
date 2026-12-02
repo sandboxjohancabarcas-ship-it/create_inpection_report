@@ -409,37 +409,48 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      // Tür vs Fenster vs RWA badge
+                      // Tür vs Fenster vs RWA vs Tor badge
                       Builder(
                         builder: (context) {
                           final type = item.assetType.toLowerCase();
                           final isWin = type == 'window';
                           final isRwa = type == 'rwa';
+                          final isGate = type == 'gate' || type == 'tor';
                           final bg = isWin
                               ? Colors.teal.shade50
                               : isRwa
                                   ? Colors.deepOrange.shade50
-                                  : Colors.indigo.shade50;
+                                  : isGate
+                                      ? Colors.brown.shade50
+                                      : Colors.indigo.shade50;
                           final borderCol = isWin
                               ? Colors.teal.shade200
                               : isRwa
                                   ? Colors.deepOrange.shade200
-                                  : Colors.indigo.shade200;
+                                  : isGate
+                                      ? Colors.brown.shade200
+                                      : Colors.indigo.shade200;
                           final fg = isWin
                               ? Colors.teal.shade800
                               : isRwa
                                   ? Colors.deepOrange.shade800
-                                  : Colors.indigo.shade800;
+                                  : isGate
+                                      ? Colors.brown.shade800
+                                      : Colors.indigo.shade800;
                           final icon = isWin
                               ? Icons.window
                               : isRwa
                                   ? Icons.fire_extinguisher
-                                  : Icons.door_front_door;
+                                  : isGate
+                                      ? Icons.garage
+                                      : Icons.door_front_door;
                           final label = isWin
                               ? 'Fenster'
                               : isRwa
                                   ? 'RWA-Anlage'
-                                  : 'Tür';
+                                  : isGate
+                                      ? 'Tor'
+                                      : 'Tür';
                           return Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 6, vertical: 2),

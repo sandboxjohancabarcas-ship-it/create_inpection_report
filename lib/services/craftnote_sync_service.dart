@@ -602,10 +602,12 @@ class CraftnoteSyncService {
           }
         } catch (_) {}
 
+        final assetLabel =
+            AssetTypeHelper.getLabel(report.effectiveAssetType, plural: true);
         return CraftnoteImportResult(
           success: true,
           message:
-              'Prüfergebnis erfolgreich aus Craftnote importiert (${report.newDoorsCount} Türen neu, ${report.updatedDoorsCount} aktualisiert).',
+              'Prüfergebnis erfolgreich aus Craftnote importiert (${report.newItemsCount} $assetLabel neu, ${report.updatedItemsCount} aktualisiert).',
           report: report,
         );
       } else {

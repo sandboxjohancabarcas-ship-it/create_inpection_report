@@ -229,6 +229,55 @@ class ImportReportDialog extends StatelessWidget {
               const SizedBox(height: 10),
             ],
 
+            // Warning Banner for Migration Warnings (e.g., mismatched historical sheets)
+            if (report.warnings.isNotEmpty) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.orange.shade300, width: 1.5),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.info_outline,
+                            color: Colors.orange.shade900, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Migrations-Hinweise (${report.warnings.length})',
+                            style: TextStyle(
+                              color: Colors.orange.shade900,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 75),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          report.warnings.map((w) => '• $w').join('\n'),
+                          style: TextStyle(
+                              color: Colors.brown.shade900,
+                              fontSize: 11,
+                              height: 1.3),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+
             // Tabbed / Section Details
             DefaultTabController(
               length: tabCount,

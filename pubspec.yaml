@@ -84,6 +84,8 @@ flutter:
     - window_options.json
     - rwa_error_catalog.json
     - rwa_options.json
+    - gate_error_catalog.json
+    - gate_options.json
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

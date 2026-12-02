@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import '../services/door_options_service.dart';
 import '../services/window_options_service.dart';
 import '../services/rwa_options_service.dart';
+import '../services/gate_options_service.dart';
 
 /// Page for Managers to view, search, create, edit, and delete dropdown options (CRUD)
-/// for Doors, Windows, and RWA-Anlagen with full visual and data separation.
+/// for Doors, Windows, RWA-Anlagen, and Tore with full visual and data separation.
 class DoorOptionsManagerPage extends StatefulWidget {
   final String initialAssetType;
 
@@ -62,46 +63,71 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     'dampers': 'Dämpfer',
   };
 
-  late String _selectedAssetType; // 'door', 'window', or 'rwa'
+  static const Map<String, String> _gateCategories = {
+    'gateCategories': 'Tor-Kategorie',
+    'manufacturers': 'Hersteller',
+    'gateTypes': 'Tortyp / Modell',
+    'manufactureYears': 'Baujahr',
+    'driveTypes': 'Antriebsart',
+    'controlTypes': 'Steuerungstyp',
+    'safetyEquipment': 'Sicherheitseinrichtung',
+    'optionalEquipment': 'Optionale Ausstattung',
+  };
+
+  late String _selectedAssetType; // 'door', 'window', 'rwa', or 'gate'
   String _selectedDoorCategoryKey = 'doorType';
   String _selectedWindowCategoryKey = 'windowType';
   String _selectedRwaCategoryKey = 'systemType';
+  String _selectedGateCategoryKey = 'gateCategories';
 
   bool get _isWindow => _selectedAssetType == 'window';
   bool get _isRwa => _selectedAssetType == 'rwa';
+  bool get _isGate => _selectedAssetType == 'gate';
   Color get _themeColor => _isWindow
       ? Colors.teal
       : _isRwa
           ? Colors.deepOrange
-          : Colors.indigo;
+          : _isGate
+              ? Colors.brown
+              : Colors.indigo;
   IconData get _assetIcon => _isWindow
       ? Icons.window
       : _isRwa
           ? Icons.fire_extinguisher
-          : Icons.door_front_door;
+          : _isGate
+              ? Icons.garage
+              : Icons.door_front_door;
   String get _assetName => _isWindow
       ? 'Fenster'
       : _isRwa
           ? 'RWA-Anlage'
-          : 'Tür';
+          : _isGate
+              ? 'Tor'
+              : 'Tür';
 
   Map<String, String> get _activeCategories => _isWindow
       ? _windowCategories
       : _isRwa
           ? _rwaCategories
-          : _doorCategories;
+          : _isGate
+              ? _gateCategories
+              : _doorCategories;
 
   String get _selectedCategoryKey => _isWindow
       ? _selectedWindowCategoryKey
       : _isRwa
           ? _selectedRwaCategoryKey
-          : _selectedDoorCategoryKey;
+          : _isGate
+              ? _selectedGateCategoryKey
+              : _selectedDoorCategoryKey;
 
   set _selectedCategoryKey(String key) {
     if (_isWindow) {
       _selectedWindowCategoryKey = key;
     } else if (_isRwa) {
       _selectedRwaCategoryKey = key;
+    } else if (_isGate) {
+      _selectedGateCategoryKey = key;
     } else {
       _selectedDoorCategoryKey = key;
     }
@@ -120,7 +146,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
         ? 'window'
         : initType == 'rwa'
             ? 'rwa'
-            : 'door';
+            : (initType == 'gate' || initType == 'tor')
+                ? 'gate'
+                : 'door';
     _loadOptions();
   }
 
@@ -135,6 +163,7 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     await DoorOptionsService.ensureLoaded();
     await WindowOptionsService.ensureLoaded();
     await RwaOptionsService.ensureLoaded();
+    await GateOptionsService.ensureLoaded();
     setState(() => _isLoading = false);
     _refreshList();
   }
@@ -144,7 +173,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
         ? WindowOptionsService.getOptions(_selectedCategoryKey)
         : _isRwa
             ? RwaOptionsService.getOptions(_selectedCategoryKey)
-            : DoorOptionsService.getOptions(_selectedCategoryKey);
+            : _isGate
+                ? GateOptionsService.getOptions(_selectedCategoryKey)
+                : DoorOptionsService.getOptions(_selectedCategoryKey);
 
     final List<String> parsed = rawOptions.map((e) {
       if (e is Map) {
@@ -219,7 +250,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                     ? 'z.B. DKR oder 1200x1550'
                     : _isRwa
                         ? 'z.B. Essmann TRZ Plus 2A oder CO2'
-                        : 'z.B. T30-1 RS',
+                        : _isGate
+                            ? 'z.B. Hörmann oder Sektionaltor'
+                            : 'z.B. T30-1 RS',
                 border: const OutlineInputBorder(),
               ),
             ),
@@ -254,6 +287,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
       } else if (_isRwa) {
         RwaOptionsService.addOption(_selectedCategoryKey, result);
         await RwaOptionsService.saveOptions();
+      } else if (_isGate) {
+        GateOptionsService.addOption(_selectedCategoryKey, result);
+        await GateOptionsService.saveOptions();
       } else {
         DoorOptionsService.addOption(_selectedCategoryKey, result);
         await DoorOptionsService.saveOptions();
@@ -354,14 +390,19 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
           : _isRwa
               ? RwaOptionsService.updateOption(
                   _selectedCategoryKey, rawVal, result)
-              : DoorOptionsService.updateOption(
-                  _selectedCategoryKey, rawVal, result);
+              : _isGate
+                  ? GateOptionsService.updateOption(
+                      _selectedCategoryKey, rawVal, result)
+                  : DoorOptionsService.updateOption(
+                      _selectedCategoryKey, rawVal, result);
 
       if (updated) {
         if (_isWindow) {
           await WindowOptionsService.saveOptions();
         } else if (_isRwa) {
           await RwaOptionsService.saveOptions();
+        } else if (_isGate) {
+          await GateOptionsService.saveOptions();
         } else {
           await DoorOptionsService.saveOptions();
         }
@@ -420,13 +461,19 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
           ? WindowOptionsService.removeOption(_selectedCategoryKey, rawVal)
           : _isRwa
               ? RwaOptionsService.removeOption(_selectedCategoryKey, rawVal)
-              : DoorOptionsService.removeOption(_selectedCategoryKey, rawVal);
+              : _isGate
+                  ? GateOptionsService.removeOption(
+                      _selectedCategoryKey, rawVal)
+                  : DoorOptionsService.removeOption(
+                      _selectedCategoryKey, rawVal);
 
       if (removed) {
         if (_isWindow) {
           await WindowOptionsService.saveOptions();
         } else if (_isRwa) {
           await RwaOptionsService.saveOptions();
+        } else if (_isGate) {
+          await GateOptionsService.saveOptions();
         } else {
           await DoorOptionsService.saveOptions();
         }
@@ -459,7 +506,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                   ? 'Fenster-Stammdaten'
                   : _isRwa
                       ? 'RWA-Anlagen-Stammdaten'
-                      : 'Türen-Stammdaten',
+                      : _isGate
+                          ? 'Tore-Stammdaten'
+                          : 'Türen-Stammdaten',
               style: const TextStyle(fontSize: 12, color: Colors.white70),
             ),
           ],
@@ -474,7 +523,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
             ? 'Neue Fenster-Option'
             : _isRwa
                 ? 'Neue RWA-Option'
-                : 'Neue Tür-Option'),
+                : _isGate
+                    ? 'Neue Tor-Option'
+                    : 'Neue Tür-Option'),
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -483,7 +534,7 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Asset Type SegmentedButton (Doors vs Windows vs RWA-Anlagen)
+                  // Asset Type SegmentedButton (Doors vs Windows vs RWA-Anlagen vs Tore)
                   Center(
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -505,6 +556,11 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                             icon: const Icon(Icons.fire_extinguisher),
                             label: Text(
                                 'RWA-Anlagen (${_rwaCategories.length})'),
+                          ),
+                          ButtonSegment<String>(
+                            value: 'gate',
+                            icon: const Icon(Icons.garage),
+                            label: Text('Tore (${_gateCategories.length})'),
                           ),
                         ],
                         selected: {_selectedAssetType},

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wartungstool/pages/door_options_manager_page.dart';
 import 'package:wartungstool/services/door_options_service.dart';
+import 'package:wartungstool/services/gate_options_service.dart';
 import 'package:wartungstool/services/rwa_options_service.dart';
 import 'package:wartungstool/services/window_options_service.dart';
 
@@ -22,6 +23,7 @@ void main() {
       }
     });
     RwaOptionsService.setTestMode(true);
+    GateOptionsService.setTestMode(true);
   });
 
   group('RwaOptionsService CRUD', () {

@@ -18,7 +18,7 @@ import '../utils/file_export_helper.dart';
 class DatabaseService {
   /// Canonical Master Database Schema Version (Single Source of Truth).
   /// Increment this ONLY when modifying schema tables/columns and adding onUpgrade handlers.
-  static const int currentDatabaseVersion = 30;
+  static const int currentDatabaseVersion = 31;
 
   static Database? _db;
 
@@ -190,7 +190,8 @@ class DatabaseService {
             requestDate TEXT,
             sourceInspectionDoorId INTEGER,
             sourceInspectionWindowId INTEGER,
-            sourceInspectionRwaId INTEGER
+            sourceInspectionRwaId INTEGER,
+            sourceInspectionGateId INTEGER
           );
         ''');
 
@@ -314,6 +315,90 @@ class DatabaseService {
         ''');
         await db.execute(
             'CREATE INDEX idx_insp_rwa_err_rwa ON inspection_rwa_errors (inspectionRwaId)');
+
+        // Tore (Gate Systems) tables
+        await db.execute('''
+          CREATE TABLE gate_systems (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gateAlias TEXT UNIQUE,
+            provisionalAlias TEXT,
+            projectNumber TEXT,
+            gateNumber TEXT,
+            gateCategory TEXT,
+            templateType TEXT DEFAULT 'schiebetor',
+            objectAddress TEXT,
+            location TEXT,
+            manufacturer TEXT,
+            gateType TEXT,
+            manufactureYear TEXT,
+            serialNumber TEXT,
+            driveType TEXT,
+            controlType TEXT,
+            safetyEquipment TEXT,
+            optionalEquipment TEXT,
+            gateFunctionOK INTEGER DEFAULT 1,
+            notes TEXT DEFAULT ''
+          );
+        ''');
+        await db.execute(
+            'CREATE INDEX idx_gate_systems_alias ON gate_systems (gateAlias)');
+        await db.execute(
+            'CREATE INDEX idx_gate_systems_provisional_alias ON gate_systems (provisionalAlias)');
+        await db.execute(
+            'CREATE INDEX idx_gate_systems_project ON gate_systems (projectNumber)');
+
+        await db.execute('''
+          CREATE TABLE inspection_gate (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            inspectionId INTEGER,
+            gateSystemId INTEGER,
+            status TEXT,
+            notes TEXT,
+            attachments TEXT,
+            syncStatus TEXT,
+            FOREIGN KEY (inspectionId) REFERENCES inspections (inspectionId),
+            FOREIGN KEY (gateSystemId) REFERENCES gate_systems (id)
+          );
+        ''');
+        await db.execute(
+            'CREATE INDEX idx_insp_gate_insp ON inspection_gate (inspectionId)');
+        await db.execute(
+            'CREATE INDEX idx_insp_gate_sys ON inspection_gate (gateSystemId)');
+
+        await db.execute('''
+          CREATE TABLE inspection_gate_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            inspectionGateId INTEGER,
+            categoryName TEXT DEFAULT '',
+            settingName TEXT,
+            result TEXT,
+            rawResult TEXT,
+            annotation TEXT,
+            sortOrder INTEGER DEFAULT 0,
+            FOREIGN KEY (inspectionGateId) REFERENCES inspection_gate (id)
+          );
+        ''');
+        await db.execute(
+            'CREATE INDEX idx_insp_gate_set_gate ON inspection_gate_settings (inspectionGateId)');
+
+        await db.execute('''
+          CREATE TABLE inspection_gate_errors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            inspectionGateId INTEGER,
+            settingName TEXT,
+            errorId INTEGER,
+            errorCode TEXT NOT NULL DEFAULT '',
+            quantity INTEGER,
+            severity TEXT,
+            notes TEXT,
+            resolutionStatus TEXT,
+            attachments TEXT DEFAULT '',
+            FOREIGN KEY (inspectionGateId) REFERENCES inspection_gate (id),
+            FOREIGN KEY (errorId) REFERENCES error_catalog (errorId)
+          );
+        ''');
+        await db.execute(
+            'CREATE INDEX idx_insp_gate_err_gate ON inspection_gate_errors (inspectionGateId)');
 
         // ErrorRequests table removed - functionality moved to error_catalog
       },
@@ -763,6 +848,103 @@ class DatabaseService {
                 '[DatabaseService] Main DB upgraded to v30: RWA-Systeme tables added.');
           } catch (e) {
             print('Main DB migration warning (v30 tables/columns): $e');
+          }
+        }
+
+        if (oldVersion < 31) {
+          try {
+            await db.execute('''
+              CREATE TABLE IF NOT EXISTS gate_systems (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                gateAlias TEXT UNIQUE,
+                provisionalAlias TEXT,
+                projectNumber TEXT,
+                gateNumber TEXT,
+                gateCategory TEXT,
+                templateType TEXT DEFAULT 'schiebetor',
+                objectAddress TEXT,
+                location TEXT,
+                manufacturer TEXT,
+                gateType TEXT,
+                manufactureYear TEXT,
+                serialNumber TEXT,
+                driveType TEXT,
+                controlType TEXT,
+                safetyEquipment TEXT,
+                optionalEquipment TEXT,
+                gateFunctionOK INTEGER DEFAULT 1,
+                notes TEXT DEFAULT ''
+              );
+            ''');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_gate_systems_alias ON gate_systems (gateAlias)');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_gate_systems_provisional_alias ON gate_systems (provisionalAlias)');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_gate_systems_project ON gate_systems (projectNumber)');
+
+            await db.execute('''
+              CREATE TABLE IF NOT EXISTS inspection_gate (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inspectionId INTEGER,
+                gateSystemId INTEGER,
+                status TEXT,
+                notes TEXT,
+                attachments TEXT,
+                syncStatus TEXT,
+                FOREIGN KEY (inspectionId) REFERENCES inspections (inspectionId),
+                FOREIGN KEY (gateSystemId) REFERENCES gate_systems (id)
+              );
+            ''');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_insp_gate_insp ON inspection_gate (inspectionId)');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_insp_gate_sys ON inspection_gate (gateSystemId)');
+
+            await db.execute('''
+              CREATE TABLE IF NOT EXISTS inspection_gate_settings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inspectionGateId INTEGER,
+                categoryName TEXT DEFAULT '',
+                settingName TEXT,
+                result TEXT,
+                rawResult TEXT,
+                annotation TEXT,
+                sortOrder INTEGER DEFAULT 0,
+                FOREIGN KEY (inspectionGateId) REFERENCES inspection_gate (id)
+              );
+            ''');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_insp_gate_set_gate ON inspection_gate_settings (inspectionGateId)');
+
+            await db.execute('''
+              CREATE TABLE IF NOT EXISTS inspection_gate_errors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inspectionGateId INTEGER,
+                settingName TEXT,
+                errorId INTEGER,
+                errorCode TEXT NOT NULL DEFAULT '',
+                quantity INTEGER,
+                severity TEXT,
+                notes TEXT,
+                resolutionStatus TEXT,
+                attachments TEXT DEFAULT '',
+                FOREIGN KEY (inspectionGateId) REFERENCES inspection_gate (id),
+                FOREIGN KEY (errorId) REFERENCES error_catalog (errorId)
+              );
+            ''');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_insp_gate_err_gate ON inspection_gate_errors (inspectionGateId)');
+
+            try {
+              await db.execute(
+                  "ALTER TABLE error_catalog ADD COLUMN sourceInspectionGateId INTEGER");
+            } catch (_) {}
+
+            print(
+                '[DatabaseService] Main DB upgraded to v31: Tore (gate_systems) tables added.');
+          } catch (e) {
+            print('Main DB migration warning (v31 tables/columns): $e');
           }
         }
       },
@@ -1992,6 +2174,391 @@ class DatabaseService {
     return rows;
   }
 
+  // ==========================================
+  // Tore (Gate Systems)
+  // ==========================================
+
+  static Future<int> insertGateSystem(GateSystem gate) async {
+    final db = await getDb();
+    final data = gate.toMap()..remove('id');
+    return await db.insert(
+      'gate_systems',
+      data,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<void> updateGateSystem(GateSystem gate) async {
+    final db = await getDb();
+    if (gate.id == null) return;
+    await db.update(
+      'gate_systems',
+      gate.toMap()..remove('id'),
+      where: 'id = ?',
+      whereArgs: [gate.id],
+    );
+  }
+
+  static Future<void> deleteGateSystem(int id) async {
+    final db = await getDb();
+    await db.delete(
+      'inspection_gate_errors',
+      where:
+          'inspectionGateId IN (SELECT id FROM inspection_gate WHERE gateSystemId = ?)',
+      whereArgs: [id],
+    );
+    await db.delete(
+      'inspection_gate_settings',
+      where:
+          'inspectionGateId IN (SELECT id FROM inspection_gate WHERE gateSystemId = ?)',
+      whereArgs: [id],
+    );
+    await db
+        .delete('inspection_gate', where: 'gateSystemId = ?', whereArgs: [id]);
+    await db.delete('gate_systems', where: 'id = ?', whereArgs: [id]);
+  }
+
+  static Future<GateSystem?> getGateSystemById(int id) async {
+    final db = await getDb();
+    final maps = await db.query(
+      'gate_systems',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (maps.isEmpty) return null;
+    return GateSystem.fromMap(maps.first);
+  }
+
+  static Future<GateSystem?> getGateSystemByAlias(String alias) async {
+    final db = await getDb();
+    final clean = alias.trim();
+    if (clean.isEmpty) return null;
+    final maps = await db.query(
+      'gate_systems',
+      where: 'gateAlias = ? OR provisionalAlias = ?',
+      whereArgs: [clean, clean],
+      limit: 1,
+    );
+    if (maps.isEmpty) return null;
+    return GateSystem.fromMap(maps.first);
+  }
+
+  static Future<GateSystem?> findGateSystemByBarcode(String barcode,
+      {String? projectNumber}) async {
+    final db = await getDb();
+    final clean = barcode.trim();
+    if (clean.isEmpty) return null;
+
+    final exact = await db.query(
+      'gate_systems',
+      where: 'gateAlias = ? OR provisionalAlias = ?',
+      whereArgs: [clean, clean],
+      limit: 1,
+    );
+    if (exact.isNotEmpty) return GateSystem.fromMap(exact.first);
+
+    if (projectNumber != null && projectNumber.trim().isNotEmpty) {
+      final inProj = await db.query(
+        'gate_systems',
+        where:
+            'projectNumber = ? AND (gateAlias LIKE ? OR provisionalAlias LIKE ? OR gateNumber LIKE ?)',
+        whereArgs: [projectNumber.trim(), '%$clean%', '%$clean%', '%$clean%'],
+        limit: 1,
+      );
+      if (inProj.isNotEmpty) return GateSystem.fromMap(inProj.first);
+    }
+    return null;
+  }
+
+  static Future<int> updateGateSystemAlias(int gateId, String newAlias) async {
+    final db = await getDb();
+    final cleanAlias = newAlias.trim();
+
+    if (cleanAlias.isNotEmpty) {
+      final conflict = await db.query(
+        'gate_systems',
+        columns: ['id'],
+        where: 'gateAlias = ? AND id != ?',
+        whereArgs: [cleanAlias, gateId],
+        limit: 1,
+      );
+      if (conflict.isNotEmpty) {
+        throw Exception(
+            'Alias "$cleanAlias" ist bereits an ein anderes Tor vergeben.');
+      }
+    }
+
+    return await db.update(
+      'gate_systems',
+      {'gateAlias': cleanAlias.isEmpty ? null : cleanAlias},
+      where: 'id = ?',
+      whereArgs: [gateId],
+    );
+  }
+
+  static Future<int> insertInspectionGate(Map<String, dynamic> data) async {
+    final db = await getDb();
+    final inspectionId = data['inspectionId'];
+    final gateSystemId = data['gateSystemId'];
+
+    if (inspectionId != null && gateSystemId != null) {
+      final existing = await db.query(
+        'inspection_gate',
+        columns: ['id'],
+        where: 'inspectionId = ? AND gateSystemId = ?',
+        whereArgs: [inspectionId, gateSystemId],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final existingId = existing.first['id'] as int;
+        await db.update(
+          'inspection_gate',
+          data,
+          where: 'id = ?',
+          whereArgs: [existingId],
+        );
+        return existingId;
+      }
+    }
+
+    return await db.insert(
+      'inspection_gate',
+      data,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getInspectionGatesByInspectionId(
+      int inspectionId) async {
+    final db = await getDb();
+    return await db.query(
+      'inspection_gate',
+      where: 'inspectionId = ?',
+      whereArgs: [inspectionId],
+    );
+  }
+
+  static Future<void> updateInspectionGateStatus({
+    required int inspectionId,
+    required int gateSystemId,
+    required String status,
+    String? notes,
+  }) async {
+    final db = await getDb();
+    final existing = await db.query(
+      'inspection_gate',
+      columns: ['id'],
+      where: 'inspectionId = ? AND gateSystemId = ?',
+      whereArgs: [inspectionId, gateSystemId],
+      limit: 1,
+    );
+
+    final values = <String, dynamic>{
+      'status': status,
+      if (notes != null) 'notes': notes,
+    };
+
+    if (existing.isNotEmpty) {
+      await db.update(
+        'inspection_gate',
+        values,
+        where: 'inspectionId = ? AND gateSystemId = ?',
+        whereArgs: [inspectionId, gateSystemId],
+      );
+    } else {
+      values['inspectionId'] = inspectionId;
+      values['gateSystemId'] = gateSystemId;
+      await db.insert('inspection_gate', values);
+    }
+  }
+
+  static Future<List<GateSystem>> getGateSystemsByInspectionId(
+      int inspectionId) async {
+    final db = await getDb();
+    final rows = await db.rawQuery('''
+      SELECT g.*
+      FROM gate_systems g
+      INNER JOIN inspection_gate ig ON g.id = ig.gateSystemId
+      WHERE ig.inspectionId = ?
+      ORDER BY g.id ASC
+    ''', [inspectionId]);
+    return rows.map((r) => GateSystem.fromMap(r)).toList();
+  }
+
+  static Future<int> insertGateInspectionSetting(
+      GateInspectionSetting setting) async {
+    final db = await getDb();
+    return await db.insert(
+      'inspection_gate_settings',
+      setting.toMap()..remove('id'),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<List<GateInspectionSetting>> getGateInspectionSettings(
+      int inspectionGateId) async {
+    final db = await getDb();
+    final rows = await db.query(
+      'inspection_gate_settings',
+      where: 'inspectionGateId = ?',
+      whereArgs: [inspectionGateId],
+      orderBy: 'sortOrder ASC, id ASC',
+    );
+    return rows.map((r) => GateInspectionSetting.fromMap(r)).toList();
+  }
+
+  static Future<void> saveGateInspectionSettings(
+      int inspectionGateId, List<GateInspectionSetting> settings) async {
+    final db = await getDb();
+    await db.transaction((txn) async {
+      await txn.delete(
+        'inspection_gate_settings',
+        where: 'inspectionGateId = ?',
+        whereArgs: [inspectionGateId],
+      );
+      for (int i = 0; i < settings.length; i++) {
+        final s = settings[i];
+        await txn.insert(
+          'inspection_gate_settings',
+          s
+              .copyWith(
+                inspectionGateId: inspectionGateId,
+                sortOrder: s.sortOrder > 0 ? s.sortOrder : i,
+              )
+              .toMap()
+            ..remove('id'),
+        );
+      }
+    });
+  }
+
+  static Future<int> insertInspectionGateError(
+      InspectionGateError error) async {
+    final db = await getDb();
+    int? resolvedErrorId = error.errorId;
+    if (resolvedErrorId == null && error.errorCode.isNotEmpty) {
+      final matches = await db.query(
+        'error_catalog',
+        columns: ['errorId'],
+        where: 'code = ?',
+        whereArgs: [error.errorCode],
+        limit: 1,
+      );
+      if (matches.isNotEmpty) {
+        resolvedErrorId = matches.first['errorId'] as int;
+      }
+    }
+
+    final data = error.toMap();
+    data.remove('id');
+    data['errorId'] = resolvedErrorId;
+
+    return await db.insert(
+      'inspection_gate_errors',
+      data,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<List<InspectionGateError>> getInspectionGateErrors(
+      int inspectionGateId) async {
+    final db = await getDb();
+    final rows = await db.query(
+      'inspection_gate_errors',
+      where: 'inspectionGateId = ?',
+      whereArgs: [inspectionGateId],
+    );
+    return rows.map((r) => InspectionGateError.fromMap(r)).toList();
+  }
+
+  static Future<void> deleteInspectionGateError(int id) async {
+    final db = await getDb();
+    await db.delete('inspection_gate_errors', where: 'id = ?', whereArgs: [id]);
+  }
+
+  static Future<List<Map<String, dynamic>>> searchMasterGatesDetailed({
+    String query = '',
+    String clientFilter = '',
+    String projectFilter = '',
+  }) async {
+    final db = await getDb();
+    final cleanQuery = query.trim();
+    final cleanClient = clientFilter.trim();
+    final cleanProject = projectFilter.trim();
+
+    String whereClause = '1=1';
+    List<dynamic> whereArgs = [];
+
+    if (cleanProject.isNotEmpty && cleanProject != 'Alle') {
+      whereClause += ' AND (i.projectNumber = ? OR i.objectAddress = ?)';
+      whereArgs.addAll([cleanProject, cleanProject]);
+    }
+
+    if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
+      whereClause += ' AND i.clientName = ?';
+      whereArgs.add(cleanClient);
+    }
+
+    if (cleanQuery.isNotEmpty) {
+      whereClause += ''' AND (
+        g.gateAlias LIKE ?
+        OR g.provisionalAlias LIKE ?
+        OR g.gateNumber LIKE ?
+        OR g.gateCategory LIKE ?
+        OR g.manufacturer LIKE ?
+        OR g.gateType LIKE ?
+        OR g.serialNumber LIKE ?
+        OR g.location LIKE ?
+        OR g.objectAddress LIKE ?
+      )''';
+      final wildcard = '%$cleanQuery%';
+      whereArgs.addAll([
+        wildcard,
+        wildcard,
+        wildcard,
+        wildcard,
+        wildcard,
+        wildcard,
+        wildcard,
+        wildcard,
+        wildcard,
+      ]);
+    }
+
+    final rows = await db.rawQuery('''
+      SELECT
+        g.*,
+        i.inspectionId,
+        i.clientName,
+        i.date as inspectionDate,
+        i.jobNumber,
+        ig.id as inspectionGateId,
+        ig.status as inspectionStatus,
+        (
+          SELECT COUNT(*)
+          FROM inspection_gate_errors ige
+          INNER JOIN inspection_gate ig2 ON ige.inspectionGateId = ig2.id
+          WHERE ig2.gateSystemId = g.id
+            AND LOWER(COALESCE(ige.resolutionStatus, 'open')) NOT IN ('resolved', 'beholfen', 'gelöst')
+        ) AS openErrorCount,
+        (
+          SELECT COUNT(*)
+          FROM inspection_gate_errors ige
+          INNER JOIN inspection_gate ig2 ON ige.inspectionGateId = ig2.id
+          WHERE ig2.gateSystemId = g.id
+        ) AS totalErrorCount
+      FROM gate_systems g
+      LEFT JOIN inspection_gate ig ON g.id = ig.gateSystemId
+      LEFT JOIN inspections i ON ig.inspectionId = i.inspectionId
+      WHERE $whereClause
+      GROUP BY g.id
+      ORDER BY g.id ASC
+    ''', whereArgs);
+
+    return rows;
+  }
+
   /// Performs an automated database integrity audit and self-repair.
   /// Detects and removes orphaned records, fixes missing door aliases, and checks catalog consistency.
   static Future<IntegrityReport> verifyIntegrity() async {
@@ -2466,12 +3033,84 @@ class DatabaseService {
 
     final newInspectionId = await insertInspection(inspectionData);
 
-    // 5. Clone doors / windows and propagate open errors
+    // 5. Clone doors / windows / gates and propagate open errors
     if (cloneDoors && baseInspection != null) {
       final prevInspId = baseInspection['inspectionId'] as int;
       final bool isWindow = cleanAssetType == 'window';
+      final bool isGate = cleanAssetType == 'gate';
 
-      if (isWindow) {
+      if (isGate) {
+        final prevJunctions =
+            await getInspectionGatesByInspectionId(prevInspId);
+
+        bool isResolved(InspectionGateError e) {
+          final res = e.resolutionStatus.trim().toLowerCase();
+          return res == 'resolved' ||
+              res == 'gelöst' ||
+              res == 'geloest' ||
+              res == 'beholfen' ||
+              res == 'erledigt';
+        }
+
+        for (final j in prevJunctions) {
+          final gateSystemId = j['gateSystemId'] as int;
+          final prevJunctionId = j['id'] as int;
+          final gateErrors = await getInspectionGateErrors(prevJunctionId);
+          final openErrors = gateErrors.where((e) => !isResolved(e)).toList();
+
+          String gateNote = '';
+          if (openErrors.isNotEmpty) {
+            gateNote = j['notes']?.toString() ?? '';
+          }
+
+          final newJunctionId = await insertInspectionGate({
+            'inspectionId': newInspectionId,
+            'gateSystemId': gateSystemId,
+            'status': 'Pending',
+            'notes': gateNote,
+            'attachments': null,
+          });
+
+          // Clone checklist settings template (reset results for new inspection unless open error)
+          final prevSettings = await getGateInspectionSettings(prevJunctionId);
+          if (prevSettings.isNotEmpty) {
+            final clonedSettings = prevSettings
+                .map((s) => GateInspectionSetting(
+                      inspectionGateId: newJunctionId,
+                      categoryName: s.categoryName,
+                      settingName: s.settingName,
+                      result: s.result == GateInspectionSetting.resultNotPresent ||
+                              s.result == GateInspectionSetting.resultNotRequired
+                          ? s.result
+                          : '',
+                      rawResult: s.result == GateInspectionSetting.resultNotPresent ||
+                              s.result == GateInspectionSetting.resultNotRequired
+                          ? s.rawResult
+                          : '',
+                      annotation: '',
+                      sortOrder: s.sortOrder,
+                    ))
+                .toList();
+            await saveGateInspectionSettings(newJunctionId, clonedSettings);
+          }
+
+          for (final err in openErrors) {
+            final errorObj = InspectionGateError(
+              id: null,
+              inspectionGateId: newJunctionId,
+              settingName: err.settingName,
+              errorId: err.errorId,
+              errorCode: err.errorCode,
+              quantity: err.quantity,
+              severity: err.severity,
+              notes: err.notes,
+              resolutionStatus: 'Open',
+              attachments: err.attachments,
+            );
+            await insertInspectionGateError(errorObj);
+          }
+        }
+      } else if (isWindow) {
         final prevJunctions =
             await getInspectionWindowsByInspectionId(prevInspId);
 
@@ -3066,7 +3705,9 @@ class DatabaseService {
     return await db.rawQuery('''
       SELECT i.*, 
         COUNT(DISTINCT id.doorId) as doorCount,
-        COUNT(DISTINCT iw.windowId) as windowCount
+        COUNT(DISTINCT iw.windowId) as windowCount,
+        (SELECT COUNT(DISTINCT ir.rwaSystemId) FROM inspection_rwa ir WHERE ir.inspectionId = i.inspectionId) as rwaCount,
+        (SELECT COUNT(DISTINCT ig.gateSystemId) FROM inspection_gate ig WHERE ig.inspectionId = i.inspectionId) as gateCount
       FROM inspections i
       LEFT JOIN inspection_doors id ON i.inspectionId = id.inspectionId
       LEFT JOIN doors d ON id.doorId = d.id
@@ -4235,6 +4876,8 @@ class DatabaseService {
     int updatedDoorsCount = 0;
     int newRwaCount = 0;
     int updatedRwaCount = 0;
+    int newGateCount = 0;
+    int updatedGateCount = 0;
     int newInspectionsCount = 0;
     int updatedInspectionsCount = 0;
     int totalErrorsImported = 0;
@@ -4933,6 +5576,196 @@ class DatabaseService {
           }
         }
 
+        // 8. Merge Gate Systems (Tore) & Inspections if present in package
+        if (packageTables.contains('gate_systems')) {
+          final pGateSystems = await packageDb.query('gate_systems');
+          final pGateJunctions = packageTables.contains('inspection_gate')
+              ? await packageDb.query('inspection_gate')
+              : <Map<String, dynamic>>[];
+          final pGateSettings = packageTables.contains('inspection_gate_settings')
+              ? await packageDb.query('inspection_gate_settings')
+              : <Map<String, dynamic>>[];
+          final pGateErrors = packageTables.contains('inspection_gate_errors')
+              ? await packageDb.query('inspection_gate_errors')
+              : <Map<String, dynamic>>[];
+
+          final masterGateColumns = await _getTableColumns(txn, 'gate_systems');
+          final Map<int, int> gateIdMap = {};
+
+          for (final row in pGateSystems) {
+            final packageGateId = row['id'] as int;
+            final alias = row['gateAlias'] as String?;
+            final provAlias = row['provisionalAlias'] as String?;
+
+            List<Map<String, dynamic>> existingGate = [];
+            if (alias != null && alias.isNotEmpty) {
+              existingGate = await txn.query('gate_systems',
+                  where: 'gateAlias = ?', whereArgs: [alias], limit: 1);
+            }
+            if (existingGate.isEmpty &&
+                provAlias != null &&
+                provAlias.isNotEmpty) {
+              existingGate = await txn.query('gate_systems',
+                  where: 'provisionalAlias = ?',
+                  whereArgs: [provAlias],
+                  limit: 1);
+            }
+
+            final data = Map<String, dynamic>.from(row)..remove('id');
+            data.removeWhere((key, _) => !masterGateColumns.contains(key));
+
+            int mGateId;
+            if (existingGate.isNotEmpty) {
+              mGateId = existingGate.first['id'] as int;
+              await txn.update('gate_systems', data,
+                  where: 'id = ?', whereArgs: [mGateId]);
+              updatedGateCount++;
+            } else {
+              mGateId = await txn.insert('gate_systems', data);
+              newGateCount++;
+            }
+            gateIdMap[packageGateId] = mGateId;
+
+            final gateAlias = alias ?? provAlias ?? 'TOR-$packageGateId';
+            final gateNum = row['gateNumber'] as String? ?? '';
+            final gateLabel = [
+              if (row['gateCategory'] != null &&
+                  row['gateCategory'].toString().isNotEmpty)
+                row['gateCategory'].toString(),
+              if (row['location'] != null &&
+                  row['location'].toString().isNotEmpty)
+                row['location'].toString(),
+            ].join(' – ');
+
+            final pJuncForGate = pGateJunctions
+                .where((j) => j['gateSystemId'] == packageGateId)
+                .toList();
+            final juncStatus = pJuncForGate.isNotEmpty
+                ? (pJuncForGate.first['status'] as String? ?? 'Geprüft')
+                : 'Geprüft';
+            final juncIdsForGate =
+                pJuncForGate.map((j) => j['id']).toSet();
+            final gateErrCount = pGateErrors
+                .where((e) => juncIdsForGate.contains(e['inspectionGateId']))
+                .length;
+
+            doorChanges.add(DoorChangeItem(
+              doorAlias: gateAlias,
+              doorNumber: gateNum.isNotEmpty ? gateNum : gateAlias,
+              roomDesignation: gateLabel.isNotEmpty ? gateLabel : 'Tor',
+              floor: row['location'] as String? ?? '',
+              changeType: existingGate.isNotEmpty ? 'updated' : 'new',
+              status: juncStatus,
+              errorCount: gateErrCount,
+              assetType: 'gate',
+            ));
+          }
+
+          final masterGateJunctionCols =
+              await _getTableColumns(txn, 'inspection_gate');
+          final Map<int, int> gateJunctionIdMap = {};
+
+          for (final row in pGateJunctions) {
+            final packageJId = row['id'] as int;
+            final pGateId = row['gateSystemId'] as int?;
+            final mGateId = gateIdMap[pGateId];
+            final mInspId = inspectionIdMap[row['inspectionId']];
+            if (mGateId == null || mInspId == null) continue;
+
+            final data = Map<String, dynamic>.from(row)
+              ..['gateSystemId'] = mGateId
+              ..['inspectionId'] = mInspId
+              ..remove('id');
+            data.removeWhere((key, _) => !masterGateJunctionCols.contains(key));
+
+            final existingJ = await txn.query('inspection_gate',
+                where: 'inspectionId = ? AND gateSystemId = ?',
+                whereArgs: [mInspId, mGateId],
+                limit: 1);
+            int mJId;
+            if (existingJ.isNotEmpty) {
+              mJId = existingJ.first['id'] as int;
+              await txn.update('inspection_gate', data,
+                  where: 'id = ?', whereArgs: [mJId]);
+            } else {
+              mJId = await txn.insert('inspection_gate', data);
+            }
+            gateJunctionIdMap[packageJId] = mJId;
+          }
+
+          final masterGateSettingCols =
+              await _getTableColumns(txn, 'inspection_gate_settings');
+          for (final row in pGateSettings) {
+            final mJId = gateJunctionIdMap[row['inspectionGateId']];
+            if (mJId == null) continue;
+
+            final data = Map<String, dynamic>.from(row)
+              ..['inspectionGateId'] = mJId
+              ..remove('id');
+            data.removeWhere((key, _) => !masterGateSettingCols.contains(key));
+
+            final sName = row['settingName'] as String? ?? '';
+            final cName = row['categoryName'] as String? ?? '';
+            final existingS = await txn.query('inspection_gate_settings',
+                where:
+                    'inspectionGateId = ? AND settingName = ? AND COALESCE(categoryName, \'\') = ?',
+                whereArgs: [mJId, sName, cName],
+                limit: 1);
+            if (existingS.isNotEmpty) {
+              await txn.update('inspection_gate_settings', data,
+                  where: 'id = ?', whereArgs: [existingS.first['id']]);
+            } else {
+              await txn.insert('inspection_gate_settings', data);
+            }
+          }
+
+          final masterGateErrorCols =
+              await _getTableColumns(txn, 'inspection_gate_errors');
+          for (final row in pGateErrors) {
+            final mJId = gateJunctionIdMap[row['inspectionGateId']];
+            if (mJId == null) continue;
+
+            final data = Map<String, dynamic>.from(row)
+              ..['inspectionGateId'] = mJId
+              ..remove('id');
+            data.removeWhere((key, _) => !masterGateErrorCols.contains(key));
+
+            final code = row['errorCode'] as String? ?? '';
+            final sName = row['settingName'] as String? ?? '';
+            if (code.isNotEmpty) {
+              final catMatch = await txn.query('error_catalog',
+                  columns: ['errorId'],
+                  where: 'code = ?',
+                  whereArgs: [code],
+                  limit: 1);
+              if (catMatch.isNotEmpty) {
+                data['errorId'] = catMatch.first['errorId'] as int;
+              }
+            }
+
+            final att = row['attachments'] as String? ?? '';
+            if (att.trim().isNotEmpty) {
+              totalAttachmentsImported += att
+                  .split(RegExp(r'[,;|]'))
+                  .where((e) => e.trim().isNotEmpty)
+                  .length;
+            }
+            totalErrorsImported++;
+
+            final existingErr = await txn.query('inspection_gate_errors',
+                where:
+                    'inspectionGateId = ? AND settingName = ? AND errorCode = ?',
+                whereArgs: [mJId, sName, code],
+                limit: 1);
+            if (existingErr.isNotEmpty) {
+              await txn.update('inspection_gate_errors', data,
+                  where: 'id = ?', whereArgs: [existingErr.first['id']]);
+            } else {
+              await txn.insert('inspection_gate_errors', data);
+            }
+          }
+        }
+
         // Auto-consolidate multiple records of the same jobNumber if multiple phases exist
         final Set<String> allImportedJobs = {};
         for (final row in pInspections) {
@@ -4952,10 +5785,13 @@ class DatabaseService {
           }
         }
 
-        String packageAssetType = 'door';
         if (pInspections.isNotEmpty && pInspections.first['assetType'] != null) {
           packageAssetType =
               pInspections.first['assetType'].toString().toLowerCase();
+        } else if (newGateCount + updatedGateCount > 0 &&
+            newDoorsCount + updatedDoorsCount == 0 &&
+            newRwaCount + updatedRwaCount == 0) {
+          packageAssetType = 'gate';
         } else if (newRwaCount + updatedRwaCount > 0 &&
             newDoorsCount + updatedDoorsCount == 0) {
           packageAssetType = 'rwa';
@@ -4980,6 +5816,8 @@ class DatabaseService {
           updatedDoorsCount: updatedDoorsCount,
           newRwaCount: newRwaCount,
           updatedRwaCount: updatedRwaCount,
+          newGateCount: newGateCount,
+          updatedGateCount: updatedGateCount,
           defectsRecordedCount: totalErrorsImported,
           attachmentsCount: totalAttachmentsImported,
           doorChanges: doorChanges,
@@ -4995,6 +5833,8 @@ class DatabaseService {
         updatedDoorsCount: updatedDoorsCount,
         newRwaCount: newRwaCount,
         updatedRwaCount: updatedRwaCount,
+        newGateCount: newGateCount,
+        updatedGateCount: updatedGateCount,
         newInspectionsCount: newInspectionsCount,
         updatedInspectionsCount: updatedInspectionsCount,
         totalErrorsImported: totalErrorsImported,
@@ -5308,18 +6148,54 @@ class DatabaseService {
         DELETE FROM inspection_door_errors 
         WHERE inspectionDoorId IN (SELECT id FROM inspection_doors WHERE inspectionId IN ($idString))
       ''');
+      await txn.execute('''
+        DELETE FROM inspection_window_errors
+        WHERE inspectionWindowId IN (SELECT id FROM inspection_windows WHERE inspectionId IN ($idString))
+      ''');
+      await txn.execute('''
+        DELETE FROM inspection_rwa_errors
+        WHERE inspectionRwaId IN (SELECT id FROM inspection_rwa WHERE inspectionId IN ($idString))
+      ''');
+      await txn.execute('''
+        DELETE FROM inspection_rwa_settings
+        WHERE inspectionRwaId IN (SELECT id FROM inspection_rwa WHERE inspectionId IN ($idString))
+      ''');
+      await txn.execute('''
+        DELETE FROM inspection_gate_errors
+        WHERE inspectionGateId IN (SELECT id FROM inspection_gate WHERE inspectionId IN ($idString))
+      ''');
+      await txn.execute('''
+        DELETE FROM inspection_gate_settings
+        WHERE inspectionGateId IN (SELECT id FROM inspection_gate WHERE inspectionId IN ($idString))
+      ''');
 
-      // 2. Delete door-inspection junctions
+      // 2. Delete junctions
       await txn.delete('inspection_doors',
           where: 'inspectionId IN ($idString)');
+      await txn.delete('inspection_windows',
+          where: 'inspectionId IN ($idString)');
+      await txn.delete('inspection_rwa', where: 'inspectionId IN ($idString)');
+      await txn.delete('inspection_gate', where: 'inspectionId IN ($idString)');
 
       // 3. Delete the job records themselves
       await txn.delete('inspections', where: 'inspectionId IN ($idString)');
 
-      // 4. Clean up orphaned doors that no longer belong to any remaining inspection
+      // 4. Clean up orphaned assets that no longer belong to any remaining inspection
       await txn.execute('''
         DELETE FROM doors 
         WHERE id NOT IN (SELECT DISTINCT doorId FROM inspection_doors WHERE doorId IS NOT NULL)
+      ''');
+      await txn.execute('''
+        DELETE FROM windows
+        WHERE id NOT IN (SELECT DISTINCT windowId FROM inspection_windows WHERE windowId IS NOT NULL)
+      ''');
+      await txn.execute('''
+        DELETE FROM rwa_systems
+        WHERE id NOT IN (SELECT DISTINCT rwaSystemId FROM inspection_rwa WHERE rwaSystemId IS NOT NULL)
+      ''');
+      await txn.execute('''
+        DELETE FROM gate_systems
+        WHERE id NOT IN (SELECT DISTINCT gateSystemId FROM inspection_gate WHERE gateSystemId IS NOT NULL)
       ''');
     });
   }
@@ -5330,8 +6206,19 @@ class DatabaseService {
     await db.transaction((txn) async {
       await txn.delete('inspection_door_errors');
       await txn.delete('inspection_doors');
+      await txn.delete('inspection_window_errors');
+      await txn.delete('inspection_windows');
+      await txn.delete('inspection_rwa_errors');
+      await txn.delete('inspection_rwa_settings');
+      await txn.delete('inspection_rwa');
+      await txn.delete('inspection_gate_errors');
+      await txn.delete('inspection_gate_settings');
+      await txn.delete('inspection_gate');
       await txn.delete('inspections');
       await txn.delete('doors');
+      await txn.delete('windows');
+      await txn.delete('rwa_systems');
+      await txn.delete('gate_systems');
     });
   }
 
@@ -5616,6 +6503,8 @@ class DatabaseService {
     await checkAndInitializeWindowCatalog(force: force);
     // Also initialize/seed RWA error catalog
     await checkAndInitializeRwaCatalog(force: force);
+    // Also initialize/seed Gate (Tore) error catalog
+    await checkAndInitializeGateCatalog(force: force);
   }
 
   /// Startup module to check and initialize the Window Error Catalog.
@@ -5822,6 +6711,92 @@ class DatabaseService {
           '[Catalog] RWA Error Catalog initialized with ${errors.length} items.');
     } catch (e) {
       print('[Catalog] Error during RWA catalog initialization: $e');
+    }
+  }
+
+  /// Startup module to check and initialize the Gate (Tore) Error Catalog.
+  static Future<void> checkAndInitializeGateCatalog({bool force = false}) async {
+    final db = await getDb();
+    final countRows = await db.rawQuery(
+        "SELECT COUNT(*) as count FROM error_catalog WHERE LOWER(COALESCE(assetType, 'door')) = 'gate'");
+    final count = Sqflite.firstIntValue(countRows) ?? 0;
+
+    if (!force && count > 0) {
+      print('[Catalog] Gate catalog already initialized ($count entries).');
+      return;
+    }
+
+    final dbPath = await getDatabasesPath();
+    final externalDir = Directory(join(dirname(dbPath), 'WartungsTool'));
+    List<ErrorCatalog> errors = [];
+
+    // 1. External gate_error_catalog.json
+    final jsonFile = File(join(externalDir.path, 'gate_error_catalog.json'));
+    if (await jsonFile.exists()) {
+      try {
+        final content = await jsonFile.readAsString();
+        errors = _parseJsonCatalog(content, defaultAssetType: 'gate');
+      } catch (e) {
+        print('[Catalog] Gate JSON Read/Parse Error: $e');
+      }
+    }
+
+    // 2. Project root gate_error_catalog.json
+    if (errors.isEmpty) {
+      final projectFile =
+          File(join(Directory.current.path, 'gate_error_catalog.json'));
+      if (await projectFile.exists()) {
+        try {
+          final content = await projectFile.readAsString();
+          errors = _parseJsonCatalog(content, defaultAssetType: 'gate');
+        } catch (e) {
+          print('[Catalog] Project Root Gate JSON Read/Parse Error: $e');
+        }
+      }
+    }
+
+    // 3. Fallback to bundled asset
+    if (errors.isEmpty) {
+      try {
+        final content = await rootBundle.loadString('gate_error_catalog.json');
+        errors = _parseJsonCatalog(content, defaultAssetType: 'gate');
+      } catch (_) {}
+    }
+
+    if (errors.isEmpty) return;
+
+    try {
+      await db.transaction((txn) async {
+        for (final error in errors) {
+          final existing = await txn.query(
+            'error_catalog',
+            columns: ['errorId'],
+            where: 'code = ?',
+            whereArgs: [error.code],
+            limit: 1,
+          );
+          if (existing.isNotEmpty) {
+            if (force) {
+              await txn.update(
+                'error_catalog',
+                error.toMap()..remove('errorId'),
+                where: 'code = ?',
+                whereArgs: [error.code],
+              );
+            }
+          } else {
+            await txn.insert(
+              'error_catalog',
+              error.toMap()..remove('errorId'),
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
+        }
+      });
+      print(
+          '[Catalog] Gate Error Catalog initialized with ${errors.length} items.');
+    } catch (e) {
+      print('[Catalog] Error during Gate catalog initialization: $e');
     }
   }
 
@@ -6392,8 +7367,52 @@ class DatabaseService {
     if (inspRows.isEmpty) return {};
 
     final insp = inspRows.first;
-    final isWindow = (insp['assetType']?.toString().toLowerCase() == 'window');
-    final isRwa = (insp['assetType']?.toString().toLowerCase() == 'rwa');
+    final assetTypeLower = insp['assetType']?.toString().toLowerCase() ?? '';
+    final isWindow = assetTypeLower == 'window';
+    final isRwa = assetTypeLower == 'rwa';
+    final isGate = assetTypeLower == 'gate' ||
+        assetTypeLower == 'tor' ||
+        assetTypeLower == 'tore';
+
+    if (isGate) {
+      final List<Map<String, dynamic>> gateRows = await db.rawQuery('''
+        SELECT g.*, ig.id as junctionId, ig.status as junctionStatus, ig.notes as junctionNotes
+        FROM gate_systems g
+        INNER JOIN inspection_gate ig ON g.id = ig.gateSystemId
+        WHERE ig.inspectionId = ?
+        ORDER BY g.id ASC
+      ''', [inspectionId]);
+
+      final List<Map<String, dynamic>> processedGates = [];
+      for (final g in gateRows) {
+        final junctionId = g['junctionId'] as int;
+        final settings = await db.query(
+          'inspection_gate_settings',
+          where: 'inspectionGateId = ?',
+          whereArgs: [junctionId],
+          orderBy: 'sortOrder ASC, id ASC',
+        );
+        final errors = await db.rawQuery('''
+          SELECT ige.*, ec.code as errorCode, ec.description as errorDesc, ec.category as errorCat
+          FROM inspection_gate_errors ige
+          LEFT JOIN error_catalog ec ON ige.errorCode = ec.code OR ige.errorId = ec.errorId
+          WHERE ige.inspectionGateId = ?
+        ''', [junctionId]);
+
+        final gateData = Map<String, dynamic>.from(g);
+        gateData['settings'] = settings;
+        gateData['errors'] = errors;
+        processedGates.add(gateData);
+      }
+
+      return {
+        'inspection': insp,
+        'gateSystems': processedGates,
+        'rwaSystems': const <Map<String, dynamic>>[],
+        'windows': const <Map<String, dynamic>>[],
+        'doors': const <Map<String, dynamic>>[],
+      };
+    }
 
     if (isRwa) {
       final List<Map<String, dynamic>> rwaRows = await db.rawQuery('''

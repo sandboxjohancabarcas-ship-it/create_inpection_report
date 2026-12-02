@@ -18,6 +18,7 @@ import '../services/craftnote_sync_service.dart';
 import 'inspection_doors_page.dart';
 import 'inspection_windows_page.dart';
 import 'inspection_rwa_page.dart';
+import 'inspection_gate_page.dart';
 import 'package:intl/intl.dart';
 
 class DoorListPage extends StatefulWidget {
@@ -817,7 +818,12 @@ class _DoorListPageState extends State<DoorListPage> {
                               if (isSelectionMode) {
                                 _toggleSelection(id);
                               } else {
-                                final isRwa = insp['assetType']?.toString().toLowerCase() == 'rwa';
+                                final aType =
+                                    insp['assetType']?.toString().toLowerCase();
+                                final isRwa = aType == 'rwa';
+                                final isGate = aType == 'gate' ||
+                                    aType == 'tor' ||
+                                    aType == 'tore';
                                 if (isWindow) {
                                   await Navigator.push(
                                     context,
@@ -837,6 +843,17 @@ class _DoorListPageState extends State<DoorListPage> {
                                       builder: (_) => InspectionRwaListPage(
                                         inspectionId: id,
                                         title: insp['clientName'] ?? 'RWA-Anlagen',
+                                        isManagerMode: false,
+                                      ),
+                                    ),
+                                  );
+                                } else if (isGate) {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => InspectionGateListPage(
+                                        inspectionId: id,
+                                        title: insp['clientName'] ?? 'Tore',
                                         isManagerMode: false,
                                       ),
                                     ),

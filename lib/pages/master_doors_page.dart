@@ -23,6 +23,7 @@ import '../widgets/export_center_dialog.dart';
 import 'inspection_doors_page.dart';
 import 'inspection_windows_page.dart';
 import 'inspection_rwa_page.dart';
+import 'inspection_gate_page.dart';
 import 'new_door_page.dart';
 import 'door_history_page.dart';
 import '../utils/date_format_helper.dart';
@@ -1444,11 +1445,24 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           (sum, item) => sum + ((item['windowCount'] as num?)?.toInt() ?? 0),
         );
         final totalRwa = projectInspections.where((item) => item['assetType']?.toString().toLowerCase() == 'rwa').length;
+        final totalGates = projectInspections.fold<int>(
+          0,
+          (sum, item) => sum + ((item['gateCount'] as num?)?.toInt() ?? 0),
+        );
+        final totalGateJobs = projectInspections.where((item) {
+          final t = item['assetType']?.toString().toLowerCase();
+          return t == 'gate' || t == 'tor' || t == 'tore';
+        }).length;
 
         final List<String> countsSummary = [];
         if (totalDoors > 0) countsSummary.add('$totalDoors Tür(en)');
         if (totalWindows > 0) countsSummary.add('$totalWindows Fenster');
         if (totalRwa > 0) countsSummary.add('$totalRwa RWA');
+        if (totalGates > 0) {
+          countsSummary.add('$totalGates Tor(e)');
+        } else if (totalGateJobs > 0) {
+          countsSummary.add('$totalGateJobs Tore');
+        }
         final String countsStr = countsSummary.isNotEmpty ? ' • ${countsSummary.join(', ')} gesamt' : '';
 
         final clients = projectInspections
@@ -1776,7 +1790,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                 ? '${(job['windowCount'] as num?)?.toInt() ?? 0} Fenster erfasst'
                                 : (job['assetType']?.toString().toLowerCase() == 'rwa')
                                     ? 'RWA-System erfasst'
-                                    : '${(job['doorCount'] as num?)?.toInt() ?? 0} Türen erfasst',
+                                    : (job['assetType']?.toString().toLowerCase() == 'gate' ||
+                                            job['assetType']?.toString().toLowerCase() == 'tor')
+                                        ? '${(job['gateCount'] as num?)?.toInt() ?? 0} Tore erfasst'
+                                        : '${(job['doorCount'] as num?)?.toInt() ?? 0} Türen erfasst',
                             style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w500,
@@ -1787,7 +1804,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                     ? Colors.teal.shade800
                                     : (job['assetType']?.toString().toLowerCase() == 'rwa')
                                         ? Colors.deepOrange.shade800
-                                        : Colors.blue.shade800),
+                                        : (job['assetType']?.toString().toLowerCase() == 'gate' ||
+                                                job['assetType']?.toString().toLowerCase() == 'tor')
+                                            ? Colors.brown.shade800
+                                            : Colors.blue.shade800),
                           ),
                         ],
                       ),
@@ -1890,6 +1910,32 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                               builder: (_) => InspectionRwaListPage(
                                 inspectionId: id,
                                 title: rwaTitle,
+                                isManagerMode: true,
+                              ),
+                            ),
+                          );
+                        } else if (aType == 'gate' ||
+                            aType == 'tor' ||
+                            aType == 'tore') {
+                          final titlePrefix =
+                              (job['projectNumber']?.toString().trim().isNotEmpty ??
+                                      false)
+                                  ? job['projectNumber'].toString().trim()
+                                  : (job['clientName']?.toString().trim() ?? '');
+                          final gateTitle = titlePrefix.isNotEmpty &&
+                                  jobNumberStr.isNotEmpty
+                              ? '$titlePrefix - $jobNumberStr'
+                              : (jobNumberStr.isNotEmpty
+                                  ? jobNumberStr
+                                  : (titlePrefix.isNotEmpty
+                                      ? titlePrefix
+                                      : 'Tore'));
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => InspectionGateListPage(
+                                inspectionId: id,
+                                title: gateTitle,
                                 isManagerMode: true,
                               ),
                             ),

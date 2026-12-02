@@ -1,0 +1,242 @@
+{
+  "gateCategories": {
+    "options": [
+      "Schiebetor",
+      "Automatik-Schiebetor",
+      "Kühlraumschiebetor",
+      "Rolltor",
+      "Roll- und Rollgittertor",
+      "Schnelllauftor",
+      "Sektionaltor"
+    ],
+    "default": "Schiebetor"
+  },
+  "manufacturers": {
+    "options": [
+      "EMS",
+      "Gawron",
+      "Teckentrup",
+      "EFAFLEX",
+      "Günther",
+      "BeluTec",
+      "Hörmann",
+      "Novoferm"
+    ],
+    "default": ""
+  },
+  "gateTypes": {
+    "options": [
+      "Kühlraumschiebetor Automatik",
+      "Schiebetor, Automatiktor",
+      "Thermo Teck",
+      "SST-L Premium",
+      "BT404"
+    ],
+    "default": ""
+  },
+  "manufactureYears": {
+    "options": [
+      "1992",
+      "2009",
+      "2013",
+      "2014",
+      "2020",
+      "2025"
+    ],
+    "default": ""
+  },
+  "driveTypes": {
+    "options": [
+      "Wellenantrieb",
+      "Zahnriemen",
+      "Gurtband",
+      "Antriebskette",
+      "Federpaket mit Gurtband in Seitenprofilen"
+    ],
+    "default": ""
+  },
+  "controlTypes": {
+    "options": [
+      "Steuerung CS 300",
+      "Automatik",
+      "Totmannsteuerung",
+      "Nicht auffindbar"
+    ],
+    "default": ""
+  },
+  "safetyEquipment": {
+    "options": [
+      "Kontaktleisten",
+      "DW-System Schließkanten",
+      "3D Lichtvorhang",
+      "Lichtschranken",
+      "Keine Druckleiste vorhanden"
+    ],
+    "default": ""
+  },
+  "optionalEquipment": {
+    "options": [
+      "Energiekette",
+      "Tandemrollen",
+      "Ampel",
+      "Schlupftür"
+    ],
+    "default": ""
+  },
+  "checklists": {
+    "schiebetor": [
+      {
+        "category": "Reinigung der Toranlagen",
+        "items": [
+          "Laufflächen in der Laufschiene, Rollapparate",
+          "Fußboden im gesamten Torbereich",
+          "Zahnstange und Getriebe"
+        ]
+      },
+      {
+        "category": "Antrieb und Elektrik",
+        "items": [
+          "Motor Sichtprüfung",
+          "Kabel und Steckverbindung prüfen",
+          "Steuerung"
+        ]
+      },
+      {
+        "category": "Funktionsprüfung",
+        "items": [
+          "Torblatt auf Beschädigung prüfen",
+          "unteren Spalt im gesamten Torbereich prüfen",
+          "Schließvorgang prüfen, ggf. Gewicht einstellen",
+          "Schließgeschwindigkeit prüfen",
+          "ggf. einstellen (>0,08 und <0,2 m/s)",
+          "Radialdämpfer prüfen ggf. einstellen",
+          "untere Führungsrolle prüfen",
+          "Prüfung ggf. Nachziehen aller Befestigungen"
+        ]
+      },
+      {
+        "category": "Sicherheitseinrichtung",
+        "items": [
+          "Lichtschranken",
+          "Kontaktleisten",
+          "Notentriegelung"
+        ]
+      },
+      {
+        "category": "Optionale Ausstattung / Sonstiges",
+        "items": [
+          "Optionale Ausstattung / Sonstiges",
+          "Kennzeichnungsschild"
+        ]
+      }
+    ],
+    "rolltor": [
+      {
+        "category": "Torpanzer & Führung",
+        "items": [
+          "Lamellen, Profile, Gitter",
+          "Seitenarretierung innen",
+          "Befestigung des Panzers an der Welle",
+          "Befestigung und Zustand der Konsolen",
+          "Führungsschienen",
+          "Führungsschienen-Gleitprofil",
+          "Wickelwelle, Lagerung",
+          "Sturmhaken, Sturmrollen",
+          "Schlupftür, Verriegelung mit Antrieb"
+        ]
+      },
+      {
+        "category": "Antrieb & Elektrik",
+        "items": [
+          "Befestigung von Antrieb und Konsole",
+          "Dichtheit des Getriebes",
+          "Schmiermittelstand",
+          "Bremswirkung",
+          "Zustand der Elektrik",
+          "Antriebskette",
+          "Kettenradschutz"
+        ]
+      },
+      {
+        "category": "Steuerung",
+        "items": [
+          "Endschalter",
+          "Notendschalter",
+          "Motorschutzschalter",
+          "Drucktaster, Schlüsselschalter",
+          "Fernsteuerung mit Notabschaltung"
+        ]
+      },
+      {
+        "category": "Sicherheitseinrichtungen & Kraftmessung",
+        "items": [
+          "Kontaktleisten, DW-System Schließkanten",
+          "Einzugssicherung",
+          "Kraftbegrenzung Hubbewegung",
+          "Totmannsteuerung",
+          "Fangvorrichtung",
+          "Befestigungen",
+          "Sperrorgane (Klinken)",
+          "Reibbeläge",
+          "Federwelle",
+          "Kraftmessung ASR 1.7"
+        ]
+      }
+    ],
+    "sektionaltor": [
+      {
+        "category": "Sektionen / Flügel",
+        "items": [
+          "Sektionen, Füllung",
+          "Versatz der Sektionen",
+          "Verbindungen Scharniere",
+          "Dichtungen",
+          "Aufhängung der Flügel",
+          "Laufrollen, Rollapparate, Konsolen",
+          "Führungsschienen",
+          "Schlupftür, Verriegelung",
+          "Dichtprofil-Bodensektion",
+          "Dichtprofil-Topsektion"
+        ]
+      },
+      {
+        "category": "Antrieb",
+        "items": [
+          "Befestigung von Antrieb und Konsole",
+          "Dichtheit des Getriebes",
+          "Bremswirkung",
+          "Zustand der Elektrik, Spiralkabel",
+          "Antriebskette, Kettenschutz",
+          "Rutschkupplung",
+          "Torsionsfederwelle und Konsole",
+          "Tragseile"
+        ]
+      },
+      {
+        "category": "Steuerung",
+        "items": [
+          "Endschalter",
+          "Notendschalter",
+          "Motorschutzschalter",
+          "Drucktaster, Schlüsselschalter",
+          "Notabschaltung"
+        ]
+      },
+      {
+        "category": "Sicherheitseinrichtungen",
+        "items": [
+          "Kontaktleisten, DW-System Schließkanten",
+          "Einzugssicherung Lichtschranke",
+          "Kraftbegrenzung Hubbewegung",
+          "Totmannsteuerung",
+          "Lichtschranken",
+          "Ampel",
+          "Fangvorrichtung, Federbruchsicherung",
+          "Sperrorgane (Klinken, Rasten)",
+          "Schlaffseilschalter",
+          "Kraftmessung nach ASR A1.7"
+        ]
+      }
+    ]
+  }
+}

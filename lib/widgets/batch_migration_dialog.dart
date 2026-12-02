@@ -7,6 +7,7 @@ import 'package:wartungstool/models/import_report.dart';
 import 'package:wartungstool/pages/door_conflict_review_page.dart';
 import 'package:wartungstool/pages/error_conflict_review_page.dart';
 import 'package:wartungstool/services/batch_migration_service.dart';
+import 'package:wartungstool/services/gate_excel_importer.dart';
 import 'package:wartungstool/utils/error_log_export_helper.dart';
 import 'package:wartungstool/widgets/import_report_dialog.dart';
 
@@ -146,15 +147,102 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
     int updatedWindowsCount = 0;
     int newRwaCount = 0;
     int updatedRwaCount = 0;
+    int newGateCount = 0;
+    int updatedGateCount = 0;
     int newInspectionsCount = 0;
     int updatedInspectionsCount = 0;
     int totalErrorsImported = 0;
     int totalAttachmentsImported = 0;
     final List<DoorChangeItem> allDoorChanges = [];
     final List<String> allNewCatalogProposals = [];
+    final List<String> allWarnings = [];
     final List<InspectionFileReportItem> allFileReports = [];
     final List<String> processedNames = [];
     final List<String> skippedNames = [];
+
+    Future<bool> askUserAboutMismatchedSheet(
+        GateMismatchedSheetInfo info) async {
+      if (!mounted) return false;
+      final decision = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.warning_amber_rounded,
+                  color: Colors.orange.shade800, size: 26),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Abweichende Objektadresse erkannt',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 500,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'In der Datei "${info.fileName}" enthält das ältere Tabellenblatt "${info.sheetName}" eine andere Objektadresse als das Hauptblatt "${info.primarySheetName}":',
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.orange.shade300),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Hauptblatt (${info.primarySheetName}):',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 12)),
+                      Text(info.primaryObjectAddress,
+                          style: const TextStyle(fontSize: 13)),
+                      const SizedBox(height: 8),
+                      Text('Älteres Blatt (${info.sheetName}):',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                              color: Colors.orange.shade900)),
+                      Text(info.sheetObjectAddress,
+                          style: const TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Möchten Sie dieses ältere Blatt trotzdem als eigenen Datensatz importieren oder überspringen?',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Überspringen'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange.shade700,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Trotzdem importieren'),
+            ),
+          ],
+        ),
+      );
+      return decision ?? false;
+    }
 
     try {
       for (int i = 0; i < files.length; i++) {
@@ -170,7 +258,10 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
 
         // 1. Process this individual file
         SingleFileMigrationResult fileResult =
-            await BatchMigrationService.migrateSingleFile(file);
+            await BatchMigrationService.migrateSingleFile(
+          file,
+          onMismatchedGateSheet: askUserAboutMismatchedSheet,
+        );
 
         if (fileResult.isSkipped) {
           skippedNames.add(fileResult.errorMessage != null
@@ -227,6 +318,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
           updatedWindowsCount += fileResult.importReport!.updatedWindowsCount;
           newRwaCount += fileResult.importReport!.newRwaCount;
           updatedRwaCount += fileResult.importReport!.updatedRwaCount;
+          newGateCount += fileResult.importReport!.newGateCount;
+          updatedGateCount += fileResult.importReport!.updatedGateCount;
           newInspectionsCount += fileResult.importReport!.newInspectionsCount;
           updatedInspectionsCount +=
               fileResult.importReport!.updatedInspectionsCount;
@@ -236,6 +329,7 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
           allDoorChanges.addAll(fileResult.importReport!.doorChanges);
           allNewCatalogProposals
               .addAll(fileResult.importReport!.newCatalogProposals);
+          allWarnings.addAll(fileResult.importReport!.warnings);
         } else {
           newDoorsCount += fileResult.newDoorsCount;
           updatedDoorsCount += fileResult.updatedDoorsCount;
@@ -243,12 +337,15 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
           updatedWindowsCount += fileResult.updatedWindowsCount;
           newRwaCount += fileResult.newRwaCount;
           updatedRwaCount += fileResult.updatedRwaCount;
+          newGateCount += fileResult.newGateCount;
+          updatedGateCount += fileResult.updatedGateCount;
           newInspectionsCount += fileResult.newInspectionsCount;
           updatedInspectionsCount += fileResult.updatedInspectionsCount;
           totalErrorsImported += fileResult.totalErrorsImported;
           totalAttachmentsImported += fileResult.totalAttachmentsImported;
           allDoorChanges.addAll(fileResult.doorChanges);
           allNewCatalogProposals.addAll(fileResult.newCatalogProposals);
+          allWarnings.addAll(fileResult.warnings);
         }
         allFileReports.addAll(fileResult.fileReports);
       }
@@ -263,10 +360,15 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
       final hasWindows = newWindowsCount + updatedWindowsCount > 0;
       final hasDoors = newDoorsCount + updatedDoorsCount > 0;
       final hasRwa = newRwaCount + updatedRwaCount > 0;
-      final typesCount =
-          (hasDoors ? 1 : 0) + (hasWindows ? 1 : 0) + (hasRwa ? 1 : 0);
+      final hasGate = newGateCount + updatedGateCount > 0;
+      final typesCount = (hasDoors ? 1 : 0) +
+          (hasWindows ? 1 : 0) +
+          (hasRwa ? 1 : 0) +
+          (hasGate ? 1 : 0);
       if (typesCount > 1) {
         aggregatedAssetType = 'mixed';
+      } else if (hasGate) {
+        aggregatedAssetType = 'gate';
       } else if (hasRwa) {
         aggregatedAssetType = 'rwa';
       } else if (hasWindows) {
@@ -285,6 +387,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
         updatedWindowsCount: updatedWindowsCount,
         newRwaCount: newRwaCount,
         updatedRwaCount: updatedRwaCount,
+        newGateCount: newGateCount,
+        updatedGateCount: updatedGateCount,
         newInspectionsCount: newInspectionsCount,
         updatedInspectionsCount: updatedInspectionsCount,
         totalErrorsImported: totalErrorsImported,
@@ -292,6 +396,7 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
         doorChanges: allDoorChanges,
         newCatalogProposals: allNewCatalogProposals,
         fileReports: allFileReports,
+        warnings: allWarnings,
       );
 
       // Show Import Report Dialog with itemized per-file results
