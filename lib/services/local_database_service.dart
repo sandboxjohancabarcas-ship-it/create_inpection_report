@@ -4259,14 +4259,25 @@ class LocalDatabaseService {
   }
 
   /// Enqueues an upload task into local SQLite for background/retry sync.
+  /// Replaces any existing pending entry for the same inspectionId so repeated
+  /// offline attempts do not leave stale duplicates behind.
   static Future<int> enqueueCraftnoteUpload(
       CraftnoteUploadQueueItem item) async {
     final db = await getDb();
-    return await db.insert(
-      'craftnote_upload_queue',
-      item.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    return await db.transaction((txn) async {
+      if (item.inspectionId != null) {
+        await txn.delete(
+          'craftnote_upload_queue',
+          where: 'inspectionId = ?',
+          whereArgs: [item.inspectionId],
+        );
+      }
+      return await txn.insert(
+        'craftnote_upload_queue',
+        item.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
   }
 
   /// Retrieves all pending Craftnote uploads ordered by queued timestamp ascending.
@@ -4287,6 +4298,18 @@ class LocalDatabaseService {
       'craftnote_upload_queue',
       where: 'id = ?',
       whereArgs: [id],
+    );
+  }
+
+  /// Removes all pending upload queue items associated with an inspection
+  /// (e.g. after a direct online upload succeeds for that inspection).
+  static Future<int> deleteCraftnoteUploadQueueItemsByInspectionId(
+      int inspectionId) async {
+    final db = await getDb();
+    return await db.delete(
+      'craftnote_upload_queue',
+      where: 'inspectionId = ?',
+      whereArgs: [inspectionId],
     );
   }
 

@@ -797,6 +797,21 @@ class DatabaseService {
     );
   }
 
+  /// Persists the resolved Craftnote project UUID on an inspection without
+  /// modifying its sync status or last sync timestamp (e.g. prior to package export).
+  static Future<void> setInspectionCraftnoteProjectId(
+    int inspectionId,
+    String projectId,
+  ) async {
+    final db = await getDb();
+    await db.update(
+      'inspections',
+      {'craftnoteProjectId': projectId},
+      where: 'inspectionId = ?',
+      whereArgs: [inspectionId],
+    );
+  }
+
   /// Sets or updates the lock status for a given inspection ID in Master DB.
   static Future<void> setInspectionLockStatus(
       int inspectionId, bool isLocked) async {
