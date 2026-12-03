@@ -2220,7 +2220,23 @@ class DatabaseService {
     );
   }
 
-  /// Checks if an inspection matching jobNumber or (clientName, objectAddress, date) already exists
+  /// Finds an existing inspection matching [jobNumber] (case-insensitive, trimmed).
+  static Future<Map<String, dynamic>?> findInspectionByJobNumber(
+      String jobNumber) async {
+    final cleanJob = jobNumber.trim();
+    if (cleanJob.isEmpty) return null;
+    final db = await getDb();
+    final existing = await db.query(
+      'inspections',
+      where: 'LOWER(TRIM(jobNumber)) = LOWER(?)',
+      whereArgs: [cleanJob],
+      limit: 1,
+    );
+    return existing.isNotEmpty ? existing.first : null;
+  }
+
+  /// Checks if an inspection matching jobNumber (case-insensitive) or
+  /// (clientName, objectAddress, date, assetType) already exists.
   static Future<int?> findExistingInspectionId(
       Map<String, dynamic> inspectionData) async {
     final db = await getDb();
@@ -2229,13 +2245,15 @@ class DatabaseService {
     final objectAddress =
         (inspectionData['objectAddress'] ?? '').toString().trim();
     final date = (inspectionData['date'] ?? '').toString().trim();
+    final assetType =
+        (inspectionData['assetType'] ?? 'door').toString().trim().toLowerCase();
 
     List<Map<String, dynamic>> existing = [];
     if (jobNumber.isNotEmpty) {
       existing = await db.query(
         'inspections',
         columns: ['inspectionId'],
-        where: 'jobNumber = ?',
+        where: 'LOWER(TRIM(jobNumber)) = LOWER(?)',
         whereArgs: [jobNumber],
         limit: 1,
       );
@@ -2248,8 +2266,8 @@ class DatabaseService {
         'inspections',
         columns: ['inspectionId'],
         where:
-            'LOWER(clientName) = LOWER(?) AND LOWER(objectAddress) = LOWER(?) AND date = ?',
-        whereArgs: [clientName, objectAddress, date],
+            "LOWER(clientName) = LOWER(?) AND LOWER(objectAddress) = LOWER(?) AND date = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [clientName, objectAddress, date, assetType],
         limit: 1,
       );
     }
@@ -2260,43 +2278,13 @@ class DatabaseService {
     return null;
   }
 
-  /// Fetches an existing inspection by jobNumber or (clientName, objectAddress, date),
-  /// or inserts a new one if none exists to prevent duplicate inspection creation.
+  /// Fetches an existing inspection by jobNumber (case-insensitive) or
+  /// (clientName, objectAddress, date, assetType), or inserts a new one if none
+  /// exists to prevent duplicate inspection creation.
   static Future<int> getOrInsertInspection(
       Map<String, dynamic> inspectionData) async {
-    final db = await getDb();
-    final jobNumber = (inspectionData['jobNumber'] ?? '').toString().trim();
-    final clientName = (inspectionData['clientName'] ?? '').toString().trim();
-    final objectAddress =
-        (inspectionData['objectAddress'] ?? '').toString().trim();
-    final date = (inspectionData['date'] ?? '').toString().trim();
-
-    List<Map<String, dynamic>> existing = [];
-    if (jobNumber.isNotEmpty) {
-      existing = await db.query(
-        'inspections',
-        columns: ['inspectionId'],
-        where: 'jobNumber = ?',
-        whereArgs: [jobNumber],
-        limit: 1,
-      );
-    }
-    if (existing.isEmpty &&
-        clientName.isNotEmpty &&
-        objectAddress.isNotEmpty &&
-        date.isNotEmpty) {
-      existing = await db.query(
-        'inspections',
-        columns: ['inspectionId'],
-        where:
-            'LOWER(clientName) = LOWER(?) AND LOWER(objectAddress) = LOWER(?) AND date = ?',
-        whereArgs: [clientName, objectAddress, date],
-        limit: 1,
-      );
-    }
-
-    if (existing.isNotEmpty) {
-      final existingId = existing.first['inspectionId'] as int;
+    final existingId = await findExistingInspectionId(inspectionData);
+    if (existingId != null) {
       final updateData = Map<String, dynamic>.from(inspectionData);
       updateData['inspectionId'] = existingId;
       await updateInspection(updateData);
@@ -2326,7 +2314,7 @@ class DatabaseService {
     final db = await getDb();
     final result = await db.query(
       'inspections',
-      where: 'jobNumber = ?',
+      where: 'LOWER(TRIM(jobNumber)) = LOWER(?)',
       whereArgs: [cleanJob],
       limit: 1,
     );

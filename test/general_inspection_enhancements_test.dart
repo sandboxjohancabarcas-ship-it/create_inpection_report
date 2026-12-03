@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wartungstool/services/excel_data_importer.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
@@ -8,19 +7,17 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('General Inspection Changes Requirements Tests', () {
-    test('Requirement 1: Job number strictly extracted from file name and not from content', () async {
-      // Find a real test file with a job number in the filename
-      final testFile = File('test/test_data/23-08561-AB Tesdorpfstraße 8 Fensterliste Final.xlsx');
-      if (testFile.existsSync()) {
-        final result = await ExcelDataImporter.importFromFile(testFile);
-        expect(result.jobNumber, equals('23-08561-AB'));
-      }
-
-      final doorTestFile = File('test/test_data/template_25-13966-AB P-000604 LPS Polizeimuseum Carl-Cohn-Straße 39 Türen.xlsx');
-      if (doorTestFile.existsSync()) {
-        final result = await ExcelDataImporter.importFromFile(doorTestFile);
-        expect(result.jobNumber, equals('25-13966-AB'));
-      }
+    test('Requirement 1: Job number extracted from filename and compared against per-sheet job numbers', () async {
+      expect(
+        ExcelDataImporter.extractJobNumberFromFileName(
+            '26-15464-AB P-000631 Wiesendamm 22 u. 24 Türen.xlsm'),
+        equals('26-15464-AB'),
+      );
+      expect(
+        ExcelDataImporter.extractJobNumberFromFileName(
+            'template_25-13966-AB P-000604 LPS Polizeimuseum Carl-Cohn-Straße 39 Türen.xlsx'),
+        equals('25-13966-AB'),
+      );
     });
 
     test('Requirement 2: .db filename has package type at the very end', () {

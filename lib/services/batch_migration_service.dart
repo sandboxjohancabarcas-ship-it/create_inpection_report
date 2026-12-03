@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:wartungstool/models/door_conflict.dart';
 import 'package:wartungstool/models/error_catalog.dart';
+import 'package:wartungstool/models/excel_import_plan.dart';
 import 'package:wartungstool/models/import_report.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/excel_data_importer.dart';
@@ -139,6 +140,7 @@ class BatchMigrationService {
   static Future<SingleFileMigrationResult> migrateSingleFile(
     File file, {
     List<ConflictResolution>? resolutions,
+    ExcelImportPlan? plan,
   }) async {
     final fileName = file.path.split(Platform.pathSeparator).last;
 
@@ -202,7 +204,49 @@ class BatchMigrationService {
           importReport: report,
         );
       } else if (excelExtensions.contains(ext)) {
-        final excelResult = await ExcelDataImporter.importFromFile(file, resolutions: resolutions);
+        final excelResult = await ExcelDataImporter.importFromFile(
+          file,
+          resolutions: resolutions,
+          plan: plan,
+        );
+        if (excelResult.isSkipped) {
+          final reason = excelResult.skipReason ?? 'Vom Benutzer übersprungen';
+          return SingleFileMigrationResult(
+            file: file,
+            fileName: fileName,
+            isSuccess: false,
+            isSkipped: true,
+            errorMessage: reason,
+            excelResult: excelResult,
+            fileReports: [
+              InspectionFileReportItem(
+                fileName: fileName,
+                status: 'Übersprungen ($reason)',
+              ),
+            ],
+          );
+        }
+        if (excelResult.sheetsProcessed == 0 &&
+            !excelResult.hasCatalogConflicts &&
+            !excelResult.hasDoorConflicts) {
+          final reason = excelResult.warnings.isNotEmpty
+              ? excelResult.warnings.first
+              : 'Keine neuen Inspektionsblätter';
+          return SingleFileMigrationResult(
+            file: file,
+            fileName: fileName,
+            isSuccess: false,
+            isSkipped: true,
+            errorMessage: reason,
+            excelResult: excelResult,
+            fileReports: [
+              InspectionFileReportItem(
+                fileName: fileName,
+                status: 'Übersprungen ($reason)',
+              ),
+            ],
+          );
+        }
         final cleanType = excelResult.assetType.toLowerCase();
         final isRwa = cleanType == 'rwa' ||
             cleanType == 'rwa-anlage' ||
@@ -276,6 +320,7 @@ class BatchMigrationService {
           newDoorsCount: doorCount,
           newWindowsCount: windowCount,
           newRwaCount: rwaCount,
+          newInspectionsCount: excelResult.sheetsProcessed,
           totalErrorsImported: excelResult.errorsLinked,
           doorChanges: excelItems,
           newCatalogProposals: excelResult.newCatalogProposals,
@@ -291,6 +336,7 @@ class BatchMigrationService {
           newDoorsCount: doorCount,
           newWindowsCount: windowCount,
           newRwaCount: rwaCount,
+          newInspectionsCount: excelResult.sheetsProcessed,
           totalErrorsImported: excelResult.errorsLinked,
           doorChanges: excelItems,
           newCatalogProposals: excelResult.newCatalogProposals,

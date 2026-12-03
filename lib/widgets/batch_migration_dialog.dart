@@ -3,11 +3,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:wartungstool/models/door_conflict.dart';
 import 'package:wartungstool/models/error_catalog.dart';
+import 'package:wartungstool/models/excel_import_plan.dart';
 import 'package:wartungstool/models/import_report.dart';
 import 'package:wartungstool/pages/door_conflict_review_page.dart';
 import 'package:wartungstool/pages/error_conflict_review_page.dart';
 import 'package:wartungstool/services/batch_migration_service.dart';
+import 'package:wartungstool/services/excel_data_importer.dart';
 import 'package:wartungstool/utils/error_log_export_helper.dart';
+import 'package:wartungstool/widgets/excel_job_resolution_dialog.dart';
 import 'package:wartungstool/widgets/import_report_dialog.dart';
 
 class BatchMigrationDialog extends StatefulWidget {
@@ -157,9 +160,13 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
     final List<String> skippedNames = [];
 
     try {
+      BatchJobImportPreference batchMatchedPref =
+          BatchJobImportPreference.askEachFile;
+
       for (int i = 0; i < files.length; i++) {
         final file = files[i];
         final fileName = file.path.split(Platform.pathSeparator).last;
+        final ext = file.path.split('.').last.toLowerCase();
 
         if (mounted) {
           setState(() {
@@ -168,9 +175,72 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
           });
         }
 
+        // 0. For Excel files, run read-only pre-import job-number analysis & prompt user if needed
+        ExcelImportPlan? chosenPlan;
+        if (BatchMigrationService.excelExtensions.contains(ext)) {
+          try {
+            final analysis = await ExcelDataImporter.analyzeFile(file);
+            if (analysis.scenario == ExcelJobMatchScenario.noValidSheets) {
+              skippedNames.add('$fileName (Keine Inspektionsblätter)');
+              allFileReports.add(InspectionFileReportItem(
+                fileName: fileName,
+                status: 'Übersprungen (Keine gültigen Inspektionsblätter)',
+              ));
+              continue;
+            }
+
+            if (analysis.requiresUserDecision) {
+              final bool isCleanCase2Match =
+                  (analysis.scenario ==
+                              ExcelJobMatchScenario.matchedMostRecent ||
+                          analysis.scenario ==
+                              ExcelJobMatchScenario.matchedOlder) &&
+                      !analysis.hasDuplicateInternalJobNumbers &&
+                      !analysis.hasMissingSheetJobNumbers;
+
+              if (isCleanCase2Match &&
+                  batchMatchedPref != BatchJobImportPreference.askEachFile) {
+                chosenPlan = ExcelImportPlan(
+                  selectedSheetNames: batchMatchedPref ==
+                          BatchJobImportPreference.alwaysOnlyFilenameJob
+                      ? analysis.matchedSheetNames.toSet()
+                      : null,
+                  skipExistingInDb: true,
+                );
+              } else if (mounted) {
+                chosenPlan = await ExcelJobResolutionDialog.show(
+                  context,
+                  analysis: analysis,
+                  hasMoreFilesInBatch: i < files.length - 1,
+                );
+                if (chosenPlan == null || chosenPlan.skipMigration) {
+                  final reason =
+                      chosenPlan?.skipReason ?? 'Vom Benutzer übersprungen';
+                  skippedNames.add('$fileName ($reason)');
+                  allFileReports.add(InspectionFileReportItem(
+                    fileName: fileName,
+                    status: 'Übersprungen ($reason)',
+                  ));
+                  continue;
+                }
+                if (chosenPlan.batchPreferenceForMatched !=
+                    BatchJobImportPreference.askEachFile) {
+                  batchMatchedPref = chosenPlan.batchPreferenceForMatched;
+                }
+              }
+            }
+          } catch (e) {
+            // Fall through to migrateSingleFile so standard error reporting catches corrupt files
+            debugPrint('Pre-import analysis failed for $fileName: $e');
+          }
+        }
+
         // 1. Process this individual file
         SingleFileMigrationResult fileResult =
-            await BatchMigrationService.migrateSingleFile(file);
+            await BatchMigrationService.migrateSingleFile(
+          file,
+          plan: chosenPlan,
+        );
 
         if (fileResult.isSkipped) {
           skippedNames.add(fileResult.errorMessage != null
@@ -191,16 +261,19 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
               builder: (context) => ErrorConflictReviewPage(
                 conflicts: fileResult.catalogConflicts,
                 sourceFiles: [file],
+                excelImportPlan: chosenPlan,
               ),
             ),
           );
 
           if (catalogResolutions != null) {
             // Re-run single file migration with resolutions applied to get updated doors and fresh door conflicts
-            final ext = file.path.split('.').last.toLowerCase();
             if (['xlsx', 'xls', 'xlsm', 'xlms', 'csv'].contains(ext)) {
-              fileResult = await BatchMigrationService.migrateSingleFile(file,
-                  resolutions: catalogResolutions);
+              fileResult = await BatchMigrationService.migrateSingleFile(
+                file,
+                resolutions: catalogResolutions,
+                plan: chosenPlan?.copyWith(skipExistingInDb: false),
+              );
               currentDoorConflicts = List.from(fileResult.doorConflicts);
             }
           }
