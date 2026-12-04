@@ -1626,7 +1626,13 @@ class ExcelExportService {
       }
       final combinedNotes = noteParts.join('; ');
 
-      final windowNumVal = _cleanText(w['windowNumber']);
+      final rawWindowNumVal = _cleanText(w['windowNumber']);
+      final splitWin = Window.splitFloorAndNumber(
+        rawWindowNumVal,
+        fallbackFloor: _cleanText(w['floor']),
+      );
+      final windowNumVal = splitWin.windowNumber;
+      final floorVal = _formatFloor(splitWin.floor);
       final sonstigesVal = _cleanText(w['roomDesignation']).isNotEmpty
           ? _cleanText(w['roomDesignation'])
           : _cleanText(w['sonstiges']);
@@ -1641,7 +1647,7 @@ class ExcelExportService {
 
       final windowValues = [
         windowNumVal,
-        _formatFloor(w['floor']),
+        floorVal,
         _cleanText(w['roomNumber'].toString().isNotEmpty ? w['roomNumber'] : '-'),
         _wrapText(sonstigesVal, 40),
         _wrapText(_cleanText(w['windowType']), 30),

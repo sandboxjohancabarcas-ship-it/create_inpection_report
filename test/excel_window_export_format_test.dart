@@ -136,8 +136,8 @@ void main() {
     expect(table.rows[2][10]?.toString(), contains('224310'));
     expect(table.rows[2][11]?.toString(), contains('9.1'));
 
-    // Row 3 (First window: 01-001)
-    expect(table.rows[3][0]?.toString(), '01-001');
+    // Row 3 (First window: 01-001 -> split into Fenster Nr. '001' and Etage '1.OG')
+    expect(table.rows[3][0]?.toString(), '001');
     expect(table.rows[3][1]?.toString(), '1.OG');
     expect(table.rows[3][2]?.toString(), '101');
     expect(table.rows[3][3]?.toString(), 'Lagerraum');
@@ -147,8 +147,8 @@ void main() {
     expect(table.rows[3][11]?.toString(), '2'); // 9.1 defect qty
     expect(table.rows[3][12]?.toString(), contains('Vor Ort geprüft'));
 
-    // Row 4 (Second window: 01-002)
-    expect(table.rows[4][0]?.toString(), '01-002');
+    // Row 4 (Second window: 01-002 -> split into Fenster Nr. '002' and Etage '1.OG')
+    expect(table.rows[4][0]?.toString(), '002');
     expect(table.rows[4][1]?.toString(), '1.OG');
     expect(table.rows[4][2]?.toString(), '102');
     expect(table.rows[4][3]?.toString(), 'Büro');
