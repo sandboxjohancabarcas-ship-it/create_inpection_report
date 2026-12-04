@@ -9,6 +9,7 @@ class InspectionSummaryCard extends StatelessWidget {
   final String clientName;
   final String jobNumber;
   final String? projectNumber;
+  final String? buildingSection;
   final String date;
   final String orderType;
   final String? repairDate;
@@ -30,6 +31,7 @@ class InspectionSummaryCard extends StatelessWidget {
     required this.clientName,
     required this.jobNumber,
     this.projectNumber,
+    this.buildingSection,
     required this.date,
     this.orderType = 'Wartung',
     this.repairDate,
@@ -268,7 +270,31 @@ class InspectionSummaryCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 2),
-            Text('Auftrag: $jobNumber'),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 2,
+              children: [
+                Text('Auftrag: $jobNumber'),
+                if (buildingSection != null && buildingSection!.trim().isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: Colors.deepPurple.shade50,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: Colors.deepPurple.shade200),
+                    ),
+                    child: Text(
+                      buildingSection!.trim(),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.deepPurple.shade800,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             if (projectNumber != null && projectNumber!.isNotEmpty)
               Text('Projekt: $projectNumber'),
             if (isReparatur || (isErledigt && repairDate != null && repairDate!.isNotEmpty))

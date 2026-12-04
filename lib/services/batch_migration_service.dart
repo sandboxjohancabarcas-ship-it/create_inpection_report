@@ -125,9 +125,9 @@ class BatchMigrationService {
       final entities = dir.listSync(recursive: true, followLinks: false);
       for (final entity in entities) {
         if (entity is File) {
-          // Skip hidden OS/system files
+          // Skip hidden OS/system files and Office temporary lock files (~$...)
           final name = entity.path.split(Platform.pathSeparator).last;
-          if (!name.startsWith('.')) {
+          if (!name.startsWith('.') && !name.startsWith(r'~$')) {
             files.add(entity);
           }
         }

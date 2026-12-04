@@ -1,3 +1,5 @@
+import '../utils/building_section_helper.dart';
+
 class Door {
   // Door Technical Specifications (Physical data only)
   final int? id;
@@ -293,11 +295,13 @@ class Door {
   /// - projectNumber: "P-000100", pos: 1, floor: "EG", doorNumber: "21.2" -> "000100-1-EG-21.2"
   static String generateAlias({
     String projectNumber = '',
+    String buildingSection = '',
     dynamic pos = '',
     String floor = '',
     String doorNumber = '',
   }) {
     final projPart = cleanProjectNumber(projectNumber);
+    final sectionPart = BuildingSectionHelper.toAliasToken(buildingSection);
 
     String posPart = '';
     if (pos != null) {
@@ -312,6 +316,7 @@ class Door {
 
     List<String> parts = [];
     if (projPart.isNotEmpty) parts.add(projPart);
+    if (sectionPart.isNotEmpty) parts.add(sectionPart);
     if (posPart.isNotEmpty) parts.add(posPart);
     if (floorPart.isNotEmpty) parts.add(floorPart);
     if (doorPart.isNotEmpty) parts.add(doorPart);

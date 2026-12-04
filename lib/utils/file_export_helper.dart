@@ -37,6 +37,7 @@ class FileExportHelper {
     String? jobNumber,
     String? projectNumber,
     String? objectAddress,
+    String? buildingSection,
     required String packageType, // 'inspektion_paket' or 'paket_ergebnis'
     DateTime? timestamp,
     String extension = 'db',
@@ -54,6 +55,12 @@ class FileExportHelper {
 
     final safeAddr = sanitizePathComponent(objectAddress);
     if (safeAddr.isNotEmpty) parts.add(safeAddr);
+
+    final safeSection = sanitizePathComponent(buildingSection);
+    if (safeSection.isNotEmpty &&
+        !safeAddr.toLowerCase().contains(safeSection.toLowerCase())) {
+      parts.add(safeSection);
+    }
 
     parts.add(timeStr);
 

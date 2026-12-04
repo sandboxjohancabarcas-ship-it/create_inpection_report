@@ -25,6 +25,7 @@ import 'inspection_windows_page.dart';
 import 'inspection_rwa_page.dart';
 import 'new_door_page.dart';
 import 'door_history_page.dart';
+import '../utils/building_section_helper.dart';
 import '../utils/date_format_helper.dart';
 
 class MasterDoorsPage extends StatefulWidget {
@@ -1617,6 +1618,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
               final jobNumberStr = (job['jobNumber'] ?? '').toString().trim();
               final jobNumberDisplay =
                   jobNumberStr.isNotEmpty ? jobNumberStr : 'N/A';
+              final buildingSectionStr = BuildingSectionHelper.normalize(
+                  job['buildingSection']?.toString());
 
               return Container(
                 margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1649,6 +1652,36 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                           style: const TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 14),
                         ),
+                        if (buildingSectionStr.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.deepPurple.shade50,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                  color: Colors.deepPurple.shade200),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.domain_outlined,
+                                  size: 11,
+                                  color: Colors.deepPurple.shade800,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  buildingSectionStr,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.deepPurple.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 2),
@@ -1795,6 +1828,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        _buildCraftnoteStatusBadge(job),
+                        const SizedBox(width: 4),
                         if (!isErledigt)
                           IconButton(
                             icon:
@@ -1804,15 +1839,22 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                             onPressed: () async {
                               final jobNum = job['jobNumber']?.toString() ?? '';
                               final projNum = job['projectNumber']?.toString();
+                              final assetTypeStr =
+                                  job['assetType']?.toString();
                               await DatabaseService.consolidateJobToErledigt(
                                 jobNumber: jobNum,
                                 projectNumber: projNum,
+                                buildingSection: buildingSectionStr,
+                                assetType: assetTypeStr,
                               );
                               if (mounted) {
+                                final displayJob =
+                                    BuildingSectionHelper.formatJobDisplay(
+                                        jobNum, buildingSectionStr);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                        'Auftrag $jobNum erfolgreich als "Erledigt" abgeschlossen.'),
+                                        'Auftrag $displayJob erfolgreich als "Erledigt" abgeschlossen.'),
                                     backgroundColor: Colors.green,
                                   ),
                                 );
@@ -1858,6 +1900,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                         _toggleInspectionSelection(id);
                       } else {
                         final aType = job['assetType']?.toString().toLowerCase();
+                        final formattedJobTitle =
+                            BuildingSectionHelper.formatJobDisplay(
+                                job['jobNumber']?.toString() ?? '',
+                                buildingSectionStr);
                         if (aType == 'window') {
                           await Navigator.push(
                             context,
@@ -1865,7 +1911,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                               builder: (_) => InspectionWindowsPage(
                                 inspectionId: id,
                                 title:
-                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - ${job['jobNumber'] ?? ""}',
+                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - $formattedJobTitle',
                                 isManagerMode: true,
                               ),
                             ),
@@ -1877,10 +1923,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                   ? job['projectNumber'].toString().trim()
                                   : (job['clientName']?.toString().trim() ?? '');
                           final rwaTitle = titlePrefix.isNotEmpty &&
-                                  jobNumberStr.isNotEmpty
-                              ? '$titlePrefix - $jobNumberStr'
-                              : (jobNumberStr.isNotEmpty
-                                  ? jobNumberStr
+                                  formattedJobTitle.isNotEmpty
+                              ? '$titlePrefix - $formattedJobTitle'
+                              : (formattedJobTitle.isNotEmpty
+                                  ? formattedJobTitle
                                   : (titlePrefix.isNotEmpty
                                       ? titlePrefix
                                       : 'RWA-Anlagen'));
@@ -1901,7 +1947,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                               builder: (_) => InspectionDoorsPage(
                                 inspectionId: id,
                                 title:
-                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - ${job['jobNumber'] ?? ""}',
+                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - $formattedJobTitle',
                                 isManagerMode: true,
                               ),
                             ),
@@ -1917,6 +1963,69 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           ),
         );
       },
+    );
+  }
+
+  /// Displays the Craftnote upload status indicator (`C✓` in green when uploaded,
+  /// orange `C⏳` when queued offline, or greyed-out `C✓` when not yet uploaded)
+  /// right next to the "Erledigt" and "Sperre" icons in the Master Portal.
+  Widget _buildCraftnoteStatusBadge(Map<String, dynamic> job) {
+    final id = job['inspectionId'];
+    final status =
+        (job['craftnoteSyncStatus'] ?? 'none').toString().trim().toLowerCase();
+    final lastSyncRaw = (job['craftnoteLastSyncTime'] ?? '').toString().trim();
+
+    final bool isSynced = status == 'synced';
+    final bool isQueued = status == 'queued';
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color fgColor;
+    final String label;
+    final String tooltip;
+
+    if (isSynced) {
+      bgColor = Colors.green.shade50;
+      borderColor = Colors.green.shade400;
+      fgColor = Colors.green.shade700;
+      label = 'C✓';
+      tooltip = lastSyncRaw.isNotEmpty
+          ? 'Zu Craftnote hochgeladen (${DateFormatHelper.formatDate(lastSyncRaw)})'
+          : 'Zu Craftnote hochgeladen';
+    } else if (isQueued) {
+      bgColor = Colors.orange.shade50;
+      borderColor = Colors.orange.shade400;
+      fgColor = Colors.orange.shade800;
+      label = 'C⏳';
+      tooltip = 'Craftnote-Upload in Warteschlange';
+    } else {
+      bgColor = Colors.grey.shade100;
+      borderColor = Colors.grey.shade300;
+      fgColor = Colors.grey.shade400;
+      label = 'C✓';
+      tooltip = 'Noch nicht zu Craftnote hochgeladen';
+    }
+
+    return Tooltip(
+      message: tooltip,
+      child: Container(
+        key: Key('craftnote_status_badge_$id'),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: borderColor, width: 1.2),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: fgColor,
+            letterSpacing: 0.2,
+          ),
+        ),
+      ),
     );
   }
 

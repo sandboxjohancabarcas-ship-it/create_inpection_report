@@ -1,3 +1,5 @@
+import '../utils/building_section_helper.dart';
+
 class Window {
   final int? id;
   final String?
@@ -155,13 +157,16 @@ class Window {
   /// - projectNumber: "24-24583-AN", windowNumber: "00-001" -> "F-24583-AN-00-001"
   static String generateAlias({
     String projectNumber = '',
+    String buildingSection = '',
     String windowNumber = '',
   }) {
     final projPart = cleanProjectNumber(projectNumber);
+    final sectionPart = BuildingSectionHelper.toAliasToken(buildingSection);
     final winPart = cleanWindowToken(windowNumber);
 
     List<String> parts = ['F'];
     if (projPart.isNotEmpty) parts.add(projPart);
+    if (sectionPart.isNotEmpty) parts.add(sectionPart);
     if (winPart.isNotEmpty) parts.add(winPart);
 
     return parts.join('-');

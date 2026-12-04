@@ -917,6 +917,8 @@ class _DoorListPageState extends State<DoorListPage> {
                                 : 'N/A',
                             projectNumber:
                                 insp['projectNumber']?.toString() ?? '',
+                            buildingSection:
+                                insp['buildingSection']?.toString(),
                             date: insp['date'] ?? '',
                             orderType:
                                 insp['orderType']?.toString() ?? 'Wartung',

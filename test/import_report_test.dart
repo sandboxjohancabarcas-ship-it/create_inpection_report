@@ -312,5 +312,58 @@ void main() {
       expect(find.text('Verarbeitete Türen'), findsNothing);
       expect(find.text('Verarbeitete Fenster'), findsNothing);
     });
+
+    testWidgets(
+        'ImportReportDialog wraps long multi-job metadata chips without RenderFlex overflow',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(900, 750);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const longMultiJob =
+          '26-15337-AB, 25-12074-AB, 24-11368-AB, 23-09097-AB, 21-05333-AB, 21-05132-AB, 20-02580, 19-00958, 18-00123-AB';
+
+      final multiJobReport = ImportReport(
+        packageName: 'Batch-Migration (1 Dateien)',
+        importedAt: DateTime.now(),
+        assetType: 'door',
+        newDoorsCount: 391,
+        newInspectionsCount: 7,
+        fileReports: [
+          InspectionFileReportItem(
+            fileName:
+                '26-15337-AB P-000096 Bargkoppelstieg 10-14 Türliste Türen.xlsm',
+            clientName: 'Sprinkenhof GmbH',
+            objectAddress:
+                'Bargkoppelstieg 10-14, 22145 Hamburg — Sehr langer Gebäudename und Zusatzbezeichnung',
+            jobNumber: longMultiJob,
+            inspectionDate: '2026-10-13',
+            assetType: 'door',
+            newDoorsCount: 391,
+            defectsRecordedCount: 103,
+            status: 'Erfolgreich',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ImportReportDialog(report: multiJobReport),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to "Dateien (1)" tab if present to render the file report list
+      final filesTab = find.textContaining('Dateien');
+      if (filesTab.evaluate().isNotEmpty) {
+        await tester.tap(filesTab.first);
+        await tester.pumpAndSettle();
+      }
+
+      expect(tester.takeException(), isNull);
+    });
   });
 }

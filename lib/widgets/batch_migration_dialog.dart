@@ -189,7 +189,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
               continue;
             }
 
-            if (analysis.requiresUserDecision) {
+            if (analysis.assetType.trim().toLowerCase() == 'door' &&
+                analysis.requiresUserDecision) {
               final bool isCleanCase2Match =
                   (analysis.scenario ==
                               ExcelJobMatchScenario.matchedMostRecent ||

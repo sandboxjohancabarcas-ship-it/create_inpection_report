@@ -866,6 +866,7 @@ class CraftnoteSyncService {
         projectNumber: insp['projectNumber']?.toString(),
         objectAddress:
             insp['objectAddress']?.toString() ?? insp['clientName']?.toString(),
+        buildingSection: insp['buildingSection']?.toString(),
         packageType: 'paket_ergebnis',
       );
       final exportPackagePath = p.join(docDir.path, fileName);

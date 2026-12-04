@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:wartungstool/utils/building_section_helper.dart';
 
 /// Classification of how the job number extracted from an Excel filename
 /// compares against the inspection sheets found inside the workbook.
@@ -59,6 +60,7 @@ class ExcelSheetInspectionInfo {
   final DateTime parsedDate;
   final String clientName;
   final String objectAddress;
+  final String buildingSection;
   final String contactPerson;
   final String inspectorName;
   final int itemCount;
@@ -74,6 +76,7 @@ class ExcelSheetInspectionInfo {
     required this.parsedDate,
     this.clientName = '',
     this.objectAddress = '',
+    this.buildingSection = '',
     this.contactPerson = '',
     this.inspectorName = '',
     this.itemCount = 0,
@@ -92,6 +95,7 @@ class ExcelSheetInspectionInfo {
     DateTime? parsedDate,
     String? clientName,
     String? objectAddress,
+    String? buildingSection,
     String? contactPerson,
     String? inspectorName,
     int? itemCount,
@@ -107,6 +111,7 @@ class ExcelSheetInspectionInfo {
       parsedDate: parsedDate ?? this.parsedDate,
       clientName: clientName ?? this.clientName,
       objectAddress: objectAddress ?? this.objectAddress,
+      buildingSection: buildingSection ?? this.buildingSection,
       contactPerson: contactPerson ?? this.contactPerson,
       inspectorName: inspectorName ?? this.inspectorName,
       itemCount: itemCount ?? this.itemCount,
@@ -126,6 +131,7 @@ class ExcelPreImportAnalysis {
   final String assetType; // 'door' | 'window' | 'rwa'
   final String projectNumber;
   final String canonicalObjectAddress;
+  final String buildingSection;
   final String fileNameJobNumber;
   final List<ExcelSheetInspectionInfo> sheets; // Sorted newest-first
   final ExcelJobMatchScenario scenario;
@@ -143,6 +149,7 @@ class ExcelPreImportAnalysis {
     required this.assetType,
     this.projectNumber = '',
     this.canonicalObjectAddress = '',
+    this.buildingSection = '',
     this.fileNameJobNumber = '',
     this.sheets = const [],
     required this.scenario,
@@ -161,8 +168,12 @@ class ExcelPreImportAnalysis {
   bool get anySheetExistsInDb => sheets.any((s) => s.alreadyExistsInDb);
 
   /// True when the Manager should be prompted to confirm/choose how to import this file.
+  ///
+  /// Interactive job-number resolution applies exclusively to Doors (`'door'`).
+  /// Windows (`'window'`), RWA-Anlagen (`'rwa'`), and Tore (`'tor'` / `'gate'` / `'schiebetor'`)
+  /// always take the job number directly from the file name without prompting.
   bool get requiresUserDecision {
-    if (assetType == 'rwa') return false;
+    if (assetType.trim().toLowerCase() != 'door') return false;
     if (scenario == ExcelJobMatchScenario.noValidSheets) return false;
     if (scenario == ExcelJobMatchScenario.singleSheetExactMatch &&
         !anySheetExistsInDb &&
@@ -208,6 +219,10 @@ class ExcelImportPlan {
   /// When false, existing inspections in Master DB are updated/merged.
   final bool skipExistingInDb;
 
+  /// Optional user override for the building/section identifier (e.g. "Block 2", "Halle B-E").
+  /// `null` means use the auto-detected buildingSection from filename/address.
+  final String? buildingSectionOverride;
+
   /// Optional batch shortcut preference returned from the dialog for subsequent files.
   final BatchJobImportPreference batchPreferenceForMatched;
 
@@ -221,6 +236,7 @@ class ExcelImportPlan {
     this.newInspectionCloneMode = NewInspectionCloneMode.wartung,
     this.newInspectionDate,
     this.skipExistingInDb = false,
+    this.buildingSectionOverride,
     this.batchPreferenceForMatched = BatchJobImportPreference.askEachFile,
   });
 
@@ -240,6 +256,14 @@ class ExcelImportPlan {
     return internalJobNumber.trim();
   }
 
+  /// Resolves the effective building section after applying any user override.
+  String resolveBuildingSection(String detectedSection) {
+    if (buildingSectionOverride != null) {
+      return BuildingSectionHelper.normalize(buildingSectionOverride);
+    }
+    return BuildingSectionHelper.normalize(detectedSection);
+  }
+
   ExcelImportPlan copyWith({
     bool? skipMigration,
     String? skipReason,
@@ -251,6 +275,8 @@ class ExcelImportPlan {
     NewInspectionCloneMode? newInspectionCloneMode,
     String? newInspectionDate,
     bool? skipExistingInDb,
+    String? buildingSectionOverride,
+    bool clearBuildingSectionOverride = false,
     BatchJobImportPreference? batchPreferenceForMatched,
   }) {
     return ExcelImportPlan(
@@ -269,6 +295,9 @@ class ExcelImportPlan {
           newInspectionCloneMode ?? this.newInspectionCloneMode,
       newInspectionDate: newInspectionDate ?? this.newInspectionDate,
       skipExistingInDb: skipExistingInDb ?? this.skipExistingInDb,
+      buildingSectionOverride: clearBuildingSectionOverride
+          ? null
+          : (buildingSectionOverride ?? this.buildingSectionOverride),
       batchPreferenceForMatched:
           batchPreferenceForMatched ?? this.batchPreferenceForMatched,
     );

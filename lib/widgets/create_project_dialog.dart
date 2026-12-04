@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
+import '../utils/building_section_helper.dart';
 
 /// Dialog enabling the Manager or Inspector to create a new Project or prepare a new Auftrag
 /// ("Wartung" or "Reparatur"), pre-filled with door/window specifications from the
@@ -9,6 +10,7 @@ import '../services/local_database_service.dart';
 class CreateProjectDialog extends StatefulWidget {
   final String? initialProjectNumber;
   final String? initialObjectAddress;
+  final String? initialBuildingSection;
   final String? initialClientName;
   final String initialOrderType;
   final String initialAssetType;
@@ -19,6 +21,7 @@ class CreateProjectDialog extends StatefulWidget {
     super.key,
     this.initialProjectNumber,
     this.initialObjectAddress,
+    this.initialBuildingSection,
     this.initialClientName,
     this.initialOrderType = 'Wartung',
     this.initialAssetType = 'door',
@@ -31,6 +34,7 @@ class CreateProjectDialog extends StatefulWidget {
     BuildContext context, {
     String? initialProjectNumber,
     String? initialObjectAddress,
+    String? initialBuildingSection,
     String? initialClientName,
     String initialOrderType = 'Wartung',
     String initialAssetType = 'door',
@@ -42,6 +46,7 @@ class CreateProjectDialog extends StatefulWidget {
       builder: (context) => CreateProjectDialog(
         initialProjectNumber: initialProjectNumber,
         initialObjectAddress: initialObjectAddress,
+        initialBuildingSection: initialBuildingSection,
         initialClientName: initialClientName,
         initialOrderType: initialOrderType,
         initialAssetType: initialAssetType,
@@ -59,6 +64,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
   final _formKey = GlobalKey<FormState>();
   final _projectNumberController = TextEditingController();
   final _objectAddressController = TextEditingController();
+  final _buildingSectionController = TextEditingController();
   final _clientNameController = TextEditingController();
   final _jobNumberController = TextEditingController();
   final _contactPersonController = TextEditingController();
@@ -72,6 +78,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
   bool _exportImmediately = true;
   bool _isSaving = false;
   List<Map<String, String>> _existingProjects = [];
+  List<String> _existingSections = [];
   bool _hasExistingInspection = false;
 
   @override
@@ -79,6 +86,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     super.initState();
     _projectNumberController.text = widget.initialProjectNumber ?? '';
     _objectAddressController.text = widget.initialObjectAddress ?? '';
+    _buildingSectionController.text = widget.initialBuildingSection ?? '';
     _clientNameController.text = widget.initialClientName ?? '';
     _orderType = widget.initialOrderType;
     final initialLower = widget.initialAssetType.trim().toLowerCase();
@@ -117,6 +125,10 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
                   baseInsp['projectNumber']?.toString() ?? '';
               _objectAddressController.text =
                   baseInsp['objectAddress']?.toString() ?? '';
+              if (_buildingSectionController.text.trim().isEmpty) {
+                _buildingSectionController.text =
+                    baseInsp['buildingSection']?.toString() ?? '';
+              }
               _clientNameController.text =
                   baseInsp['clientName']?.toString() ?? '';
               _contactPersonController.text =
@@ -146,9 +158,33 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
         if (mounted) {
           setState(() {
             _existingProjects = projects;
+            if (baseInsp != null &&
+                _buildingSectionController.text.trim().isEmpty) {
+              _buildingSectionController.text =
+                  baseInsp['buildingSection']?.toString() ?? '';
+            }
             _checkIfProjectExists();
           });
         }
+      }
+      await _loadExistingSectionsForProject();
+    } catch (_) {}
+  }
+
+  Future<void> _loadExistingSectionsForProject() async {
+    final pNum = _projectNumberController.text.trim();
+    if (pNum.isEmpty) {
+      if (mounted && _existingSections.isNotEmpty) {
+        setState(() => _existingSections = []);
+      }
+      return;
+    }
+    try {
+      final sections = widget.isInspectorMode
+          ? await LocalDatabaseService.getExistingBuildingSectionsForProject(pNum)
+          : await DatabaseService.getExistingBuildingSectionsForProject(pNum);
+      if (mounted) {
+        setState(() => _existingSections = sections);
       }
     } catch (_) {}
   }
@@ -168,12 +204,14 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
         _clonePreviousDoors = true;
       }
     });
+    _loadExistingSectionsForProject();
   }
 
   @override
   void dispose() {
     _projectNumberController.dispose();
     _objectAddressController.dispose();
+    _buildingSectionController.dispose();
     _clientNameController.dispose();
     _jobNumberController.dispose();
     _contactPersonController.dispose();
@@ -215,12 +253,15 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     setState(() => _isSaving = true);
 
     try {
+      final normalizedSection =
+          BuildingSectionHelper.normalize(_buildingSectionController.text);
       final int inspectionId;
       if (widget.isInspectorMode) {
         inspectionId =
             await LocalDatabaseService.createAuftragFromLatestInspection(
           projectNumber: _projectNumberController.text.trim(),
           objectAddress: _objectAddressController.text.trim(),
+          buildingSection: normalizedSection,
           clientName: _clientNameController.text.trim(),
           jobNumber: _jobNumberController.text.trim(),
           date: _selectedDate,
@@ -236,6 +277,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
         inspectionId = await DatabaseService.createAuftragFromLatestInspection(
           projectNumber: _projectNumberController.text.trim(),
           objectAddress: _objectAddressController.text.trim(),
+          buildingSection: normalizedSection,
           clientName: _clientNameController.text.trim(),
           jobNumber: _jobNumberController.text.trim(),
           date: _selectedDate,
@@ -523,6 +565,41 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
                   ),
                   const SizedBox(height: 12),
                 ],
+
+                // 3b. Optional Building Section / Block / Halle
+                TextFormField(
+                  controller: _buildingSectionController,
+                  style:
+                      TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                  decoration: const InputDecoration(
+                    labelText: 'Gebäudeteil / Block / Halle (opt.)',
+                    hintText: 'z.B. Block 2, Halle B-E, Gebäude F',
+                    prefixIcon:
+                        Icon(Icons.domain_outlined, color: Colors.deepPurple),
+                    border: OutlineInputBorder(),
+                    helperText:
+                        'Optional: Trennt mehrere Blöcke/Hallen unter derselben Auftragsnummer (Qomet/Craftnote-sicher)',
+                  ),
+                ),
+                if (_existingSections.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: _existingSections.map((section) {
+                      return ActionChip(
+                        avatar: const Icon(Icons.domain, size: 14),
+                        label: Text(section, style: const TextStyle(fontSize: 12)),
+                        onPressed: () {
+                          setState(() {
+                            _buildingSectionController.text = section;
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+                const SizedBox(height: 12),
 
                 // 4. Job Number
                 TextFormField(

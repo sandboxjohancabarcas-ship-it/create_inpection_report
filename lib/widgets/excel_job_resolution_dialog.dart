@@ -49,6 +49,7 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
 
   // Option 1.2 state
   late TextEditingController _newJobController;
+  late TextEditingController _buildingSectionController;
   late DateTime _newDate;
   late NewInspectionCloneMode _cloneMode;
   bool _createNewIncludeAllSheets = false;
@@ -94,6 +95,7 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
     }
 
     _newJobController = TextEditingController(text: a.fileNameJobNumber);
+    _buildingSectionController = TextEditingController(text: a.buildingSection);
     _newDate = DateTime.now();
     _cloneMode = a.suggestedIsReparatur
         ? NewInspectionCloneMode.reparatur
@@ -133,6 +135,7 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
   @override
   void dispose() {
     _newJobController.dispose();
+    _buildingSectionController.dispose();
     for (final c in _sheetOverrideControllers.values) {
       c.dispose();
     }
@@ -267,6 +270,12 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
       }
     }
 
+    final enteredSection = _buildingSectionController.text.trim();
+    final String? sectionOverride =
+        enteredSection != widget.analysis.buildingSection.trim()
+            ? enteredSection
+            : null;
+
     final plan = ExcelImportPlan(
       skipMigration: false,
       selectedSheetNames: _computeSelectedSheets(),
@@ -278,6 +287,7 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
       newInspectionCloneMode: _cloneMode,
       newInspectionDate: _toIsoDate(_newDate),
       skipExistingInDb: _skipExistingInDb,
+      buildingSectionOverride: sectionOverride,
       batchPreferenceForMatched: batchPref,
     );
 
@@ -437,6 +447,12 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
                             'Projekt: ${a.projectNumber}',
                             Colors.teal.shade800,
                           ),
+                        if (a.buildingSection.isNotEmpty)
+                          _buildInfoChip(
+                            Icons.domain_outlined,
+                            'Gebäudeteil: ${a.buildingSection}',
+                            Colors.deepPurple.shade700,
+                          ),
                         _buildInfoChip(
                           AssetTypeHelper.getIcon(a.assetType),
                           'Typ: $assetPlural',
@@ -449,6 +465,24 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
                             Colors.purple.shade700,
                           ),
                       ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _buildingSectionController,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        labelText: 'Gebäudeteil / Block / Halle (optional)',
+                        hintText: 'z. B. Block 2, Halle B-E, Gebäude F',
+                        prefixIcon: const Icon(Icons.domain_outlined, size: 18),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      style: const TextStyle(fontSize: 12.5),
                     ),
                     if (a.nearMatchSheetNames.isNotEmpty) ...[
                       const SizedBox(height: 6),
@@ -1099,10 +1133,13 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
         children: [
           Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-                fontSize: 11.5, color: color, fontWeight: FontWeight.w600),
+          Flexible(
+            child: Text(
+              label,
+              softWrap: true,
+              style: TextStyle(
+                  fontSize: 11.5, color: color, fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),

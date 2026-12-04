@@ -11,6 +11,7 @@ import 'package:path/path.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'dart:convert';
 import 'local_database_service.dart';
+import '../utils/building_section_helper.dart';
 import '../utils/file_export_helper.dart';
 
 /// Master Database Service (Manager Role)
@@ -18,7 +19,7 @@ import '../utils/file_export_helper.dart';
 class DatabaseService {
   /// Canonical Master Database Schema Version (Single Source of Truth).
   /// Increment this ONLY when modifying schema tables/columns and adding onUpgrade handlers.
-  static const int currentDatabaseVersion = 30;
+  static const int currentDatabaseVersion = 31;
 
   static Database? _db;
 
@@ -130,13 +131,16 @@ class DatabaseService {
             craftnoteFileId TEXT,
             craftnoteSyncStatus TEXT DEFAULT 'none',
             craftnoteLastSyncTime TEXT,
-            assetType TEXT DEFAULT 'door'
+            assetType TEXT DEFAULT 'door',
+            buildingSection TEXT DEFAULT ''
           );
         ''');
         await db.execute(
             'CREATE INDEX idx_insp_client ON inspections (clientName)');
         await db
             .execute('CREATE INDEX idx_insp_job ON inspections (jobNumber)');
+        await db.execute(
+            'CREATE INDEX idx_insp_job_section_asset ON inspections (jobNumber, buildingSection, assetType)');
         await db.execute('CREATE INDEX idx_insp_date ON inspections (date)');
         await db.execute(
             'CREATE INDEX idx_insp_craftnote ON inspections (craftnoteProjectId)');
@@ -763,6 +767,21 @@ class DatabaseService {
                 '[DatabaseService] Main DB upgraded to v30: RWA-Systeme tables added.');
           } catch (e) {
             print('Main DB migration warning (v30 tables/columns): $e');
+          }
+        }
+
+        if (oldVersion < 31) {
+          try {
+            try {
+              await db.execute(
+                  "ALTER TABLE inspections ADD COLUMN buildingSection TEXT DEFAULT ''");
+            } catch (_) {}
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_insp_job_section_asset ON inspections (jobNumber, buildingSection, assetType)');
+            print(
+                '[DatabaseService] Main DB upgraded to v31: buildingSection column added to inspections.');
+          } catch (e) {
+            print('Main DB migration warning (v31 buildingSection): $e');
           }
         }
       },
@@ -2213,6 +2232,12 @@ class DatabaseService {
     if (data.containsKey('repairDate') && data['repairDate'] != null) {
       data['repairDate'] = _normalizeDate(data['repairDate']);
     }
+    if (data.containsKey('buildingSection')) {
+      data['buildingSection'] = BuildingSectionHelper.normalize(
+          data['buildingSection']?.toString());
+    } else {
+      data['buildingSection'] = '';
+    }
     return await db.insert(
       'inspections',
       data,
@@ -2220,23 +2245,41 @@ class DatabaseService {
     );
   }
 
-  /// Finds an existing inspection matching [jobNumber] (case-insensitive, trimmed).
+  /// Finds an existing inspection matching [jobNumber] (case-insensitive, trimmed),
+  /// optionally scoped by [buildingSection] and [assetType].
   static Future<Map<String, dynamic>?> findInspectionByJobNumber(
-      String jobNumber) async {
+    String jobNumber, {
+    String? buildingSection,
+    String? assetType,
+  }) async {
     final cleanJob = jobNumber.trim();
     if (cleanJob.isEmpty) return null;
     final db = await getDb();
+
+    final whereParts = <String>['LOWER(TRIM(jobNumber)) = LOWER(?)'];
+    final whereArgs = <dynamic>[cleanJob];
+
+    if (buildingSection != null) {
+      final cleanSec = BuildingSectionHelper.normalize(buildingSection);
+      whereParts.add("LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?)");
+      whereArgs.add(cleanSec);
+    }
+    if (assetType != null && assetType.trim().isNotEmpty) {
+      whereParts.add("LOWER(COALESCE(assetType, 'door')) = LOWER(?)");
+      whereArgs.add(assetType.trim());
+    }
+
     final existing = await db.query(
       'inspections',
-      where: 'LOWER(TRIM(jobNumber)) = LOWER(?)',
-      whereArgs: [cleanJob],
+      where: whereParts.join(' AND '),
+      whereArgs: whereArgs,
       limit: 1,
     );
     return existing.isNotEmpty ? existing.first : null;
   }
 
-  /// Checks if an inspection matching jobNumber (case-insensitive) or
-  /// (clientName, objectAddress, date, assetType) already exists.
+  /// Checks if an inspection matching (jobNumber, buildingSection, assetType) or
+  /// (clientName, objectAddress, buildingSection, date, assetType) already exists.
   static Future<int?> findExistingInspectionId(
       Map<String, dynamic> inspectionData) async {
     final db = await getDb();
@@ -2247,14 +2290,17 @@ class DatabaseService {
     final date = (inspectionData['date'] ?? '').toString().trim();
     final assetType =
         (inspectionData['assetType'] ?? 'door').toString().trim().toLowerCase();
+    final buildingSection = BuildingSectionHelper.normalize(
+        inspectionData['buildingSection']?.toString());
 
     List<Map<String, dynamic>> existing = [];
     if (jobNumber.isNotEmpty) {
       existing = await db.query(
         'inspections',
         columns: ['inspectionId'],
-        where: 'LOWER(TRIM(jobNumber)) = LOWER(?)',
-        whereArgs: [jobNumber],
+        where:
+            "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [jobNumber, buildingSection, assetType],
         limit: 1,
       );
     }
@@ -2266,8 +2312,14 @@ class DatabaseService {
         'inspections',
         columns: ['inspectionId'],
         where:
-            "LOWER(clientName) = LOWER(?) AND LOWER(objectAddress) = LOWER(?) AND date = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [clientName, objectAddress, date, assetType],
+            "LOWER(clientName) = LOWER(?) AND LOWER(objectAddress) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND date = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [
+          clientName,
+          objectAddress,
+          buildingSection,
+          date,
+          assetType,
+        ],
         limit: 1,
       );
     }
@@ -2278,9 +2330,9 @@ class DatabaseService {
     return null;
   }
 
-  /// Fetches an existing inspection by jobNumber (case-insensitive) or
-  /// (clientName, objectAddress, date, assetType), or inserts a new one if none
-  /// exists to prevent duplicate inspection creation.
+  /// Fetches an existing inspection by (jobNumber, buildingSection, assetType) or
+  /// (clientName, objectAddress, buildingSection, date, assetType), or inserts a
+  /// new one if none exists to prevent duplicate inspection creation.
   static Future<int> getOrInsertInspection(
       Map<String, dynamic> inspectionData) async {
     final existingId = await findExistingInspectionId(inspectionData);
@@ -2294,28 +2346,53 @@ class DatabaseService {
     return await insertInspection(inspectionData);
   }
 
-  /// Prepares a new Auftrag ("Wartung" or "Reparatur") for a project/building.
-  /// Clones all door technical specifications from the most recent inspection for that project.
-  ///
-  /// For "Wartung":
-  /// - Notes ("Anmerkung") are set to empty.
-  /// - Errors are NOT copied (0 errors for new inspection).
-  /// - Door status is set to 'Pending'.
-  /// - repairDate is null.
-  ///
-  /// For "Reparatur":
-  /// - Notes ("Anmerkung") are preserved from previous inspection.
-  /// - All errors and their resolution status are copied as a guide for repair.
-  /// - repairDate is stored in inspection metadata.
-  /// Checks if a job number already exists in the inspections table.
-  static Future<bool> isJobNumberExists(String jobNumber) async {
+  /// Returns distinct non-empty buildingSection values previously recorded for [projectNumber].
+  static Future<List<String>> getExistingBuildingSectionsForProject(
+      String projectNumber) async {
+    final cleanProj = projectNumber.trim();
+    if (cleanProj.isEmpty) return [];
+    final db = await getDb();
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT TRIM(buildingSection) as sec
+      FROM inspections
+      WHERE LOWER(TRIM(projectNumber)) = LOWER(?)
+        AND TRIM(COALESCE(buildingSection, '')) != ''
+      ORDER BY sec ASC
+    ''', [cleanProj]);
+    return rows
+        .map((r) => (r['sec'] ?? '').toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  /// Checks if a job number already exists in the inspections table,
+  /// optionally scoped by [buildingSection] and [assetType].
+  static Future<bool> isJobNumberExists(
+    String jobNumber, {
+    String? buildingSection,
+    String? assetType,
+  }) async {
     final cleanJob = jobNumber.trim();
     if (cleanJob.isEmpty) return false;
     final db = await getDb();
+
+    final whereParts = <String>['LOWER(TRIM(jobNumber)) = LOWER(?)'];
+    final whereArgs = <dynamic>[cleanJob];
+
+    if (buildingSection != null) {
+      final cleanSec = BuildingSectionHelper.normalize(buildingSection);
+      whereParts.add("LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?)");
+      whereArgs.add(cleanSec);
+    }
+    if (assetType != null && assetType.trim().isNotEmpty) {
+      whereParts.add("LOWER(COALESCE(assetType, 'door')) = LOWER(?)");
+      whereArgs.add(assetType.trim());
+    }
+
     final result = await db.query(
       'inspections',
-      where: 'LOWER(TRIM(jobNumber)) = LOWER(?)',
-      whereArgs: [cleanJob],
+      where: whereParts.join(' AND '),
+      whereArgs: whereArgs,
       limit: 1,
     );
     return result.isNotEmpty;
@@ -2336,8 +2413,9 @@ class DatabaseService {
     required String clientName,
     required String jobNumber,
     required DateTime date,
+    String buildingSection = '',
     String orderType = 'Wartung', // 'Wartung' or 'Reparatur'
-    String assetType = 'door', // 'door' or 'window'
+    String assetType = 'door', // 'door', 'window', 'rwa', 'gate'
     DateTime? repairDate,
     String contactPerson = '',
     String inspectorName = '',
@@ -2349,25 +2427,29 @@ class DatabaseService {
     final cleanAddr = objectAddress.trim();
     final cleanClient = clientName.trim();
     final cleanJob = jobNumber.trim();
+    final cleanSection = BuildingSectionHelper.normalize(buildingSection);
     final cleanAssetType = assetType.trim().toLowerCase();
 
     if (cleanJob.isEmpty) {
       throw ArgumentError('Bitte eine Auftragsnummer eingeben.');
     }
 
-    // 1. Validate Job Number Uniqueness
+    // 1. Validate composite uniqueness: (jobNumber, buildingSection, assetType)
     final existingJobs = await db.query(
       'inspections',
-      where: 'jobNumber = ?',
-      whereArgs: [cleanJob],
+      where:
+          "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+      whereArgs: [cleanJob, cleanSection, cleanAssetType],
       limit: 1,
     );
     if (existingJobs.isNotEmpty) {
+      final sectionInfo =
+          cleanSection.isNotEmpty ? ' (Bereich "$cleanSection")' : '';
       throw ArgumentError(
-          'Ein Auftrag mit der Auftragsnummer "$cleanJob" existiert bereits. Bitte eine neue, eindeutige Nummer vergeben.');
+          'Ein Auftrag mit der Auftragsnummer "$cleanJob"$sectionInfo existiert bereits. Bitte einen anderen Gebäudeteil oder eine neue Nummer angeben.');
     }
 
-    // 2. Locate the base previous inspection/event for this project or address
+    // 2. Locate the base previous inspection/event for this project/section
     Map<String, dynamic>? baseInspection;
     if (sourceInspectionId != null) {
       final found = await db.query(
@@ -2379,20 +2461,34 @@ class DatabaseService {
       if (found.isNotEmpty) baseInspection = found.first;
     }
     if (baseInspection == null && cleanProj.isNotEmpty) {
-      final found = await db.query(
+      // First look for exact match on (projectNumber, buildingSection, assetType)
+      final foundSection = await db.query(
         'inspections',
-        where: "projectNumber = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [cleanProj, cleanAssetType],
+        where:
+            "projectNumber = ? AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [cleanProj, cleanSection, cleanAssetType],
         orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
         limit: 1,
       );
-      if (found.isNotEmpty) baseInspection = found.first;
+      if (foundSection.isNotEmpty) {
+        baseInspection = foundSection.first;
+      } else if (cleanSection.isEmpty) {
+        final found = await db.query(
+          'inspections',
+          where: "projectNumber = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+          whereArgs: [cleanProj, cleanAssetType],
+          orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
+          limit: 1,
+        );
+        if (found.isNotEmpty) baseInspection = found.first;
+      }
     }
     if (baseInspection == null && cleanAddr.isNotEmpty) {
       final found = await db.query(
         'inspections',
-        where: "objectAddress = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [cleanAddr, cleanAssetType],
+        where:
+            "objectAddress = ? AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [cleanAddr, cleanSection, cleanAssetType],
         orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
         limit: 1,
       );
@@ -2443,11 +2539,18 @@ class DatabaseService {
             : '');
 
     // 4. Create the new inspection record
+    final resolvedSection = cleanSection.isNotEmpty
+        ? cleanSection
+        : (baseInspection != null
+            ? BuildingSectionHelper.normalize(
+                baseInspection['buildingSection']?.toString())
+            : '');
     final inspectionData = {
       'projectNumber': resolvedProj,
       'objectAddress': resolvedAddr,
       'clientName': resolvedClient,
       'jobNumber': cleanJob,
+      'buildingSection': resolvedSection,
       'date': _normalizeDate(date),
       'contactPerson': contactPerson.trim().isNotEmpty
           ? contactPerson.trim()
@@ -2595,17 +2698,28 @@ class DatabaseService {
   static Future<int?> consolidateJobToErledigt({
     required String jobNumber,
     String? projectNumber,
+    String? buildingSection,
+    String? assetType,
     DatabaseExecutor? executor,
   }) async {
     final cleanJob = jobNumber.trim();
     if (cleanJob.isEmpty) return null;
 
     Future<int?> runConsolidation(DatabaseExecutor dbExec) async {
-      String whereClause = 'jobNumber = ?';
+      String whereClause = 'LOWER(TRIM(jobNumber)) = LOWER(?)';
       List<dynamic> whereArgs = [cleanJob];
       if (projectNumber != null && projectNumber.trim().isNotEmpty) {
         whereClause += ' AND projectNumber = ?';
         whereArgs.add(projectNumber.trim());
+      }
+      if (buildingSection != null) {
+        final cleanSec = BuildingSectionHelper.normalize(buildingSection);
+        whereClause += " AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?)";
+        whereArgs.add(cleanSec);
+      }
+      if (assetType != null && assetType.trim().isNotEmpty) {
+        whereClause += " AND LOWER(COALESCE(assetType, 'door')) = LOWER(?)";
+        whereArgs.add(assetType.trim());
       }
 
       final inspections = await dbExec.query(
@@ -2622,13 +2736,20 @@ class DatabaseService {
       final primary = inspections.first;
       final int primaryId = primary['inspectionId'] as int;
 
-      // Extract best dates and metadata
+      // Extract best dates and metadata (preserving Craftnote sync status & buildingSection)
       String? bestRepairDate = primary['repairDate']?.toString();
       String? bestInspectionDate = primary['date']?.toString();
       String? bestInspector = primary['inspectorName']?.toString();
       String? bestClient = primary['clientName']?.toString();
       String? bestAddress = primary['objectAddress']?.toString();
       String? bestContact = primary['contactPerson']?.toString();
+      String bestSection = BuildingSectionHelper.normalize(
+          primary['buildingSection']?.toString());
+      String bestCraftnoteStatus =
+          (primary['craftnoteSyncStatus'] ?? 'none').toString();
+      String? bestCraftnoteLastSync = primary['craftnoteLastSyncTime']?.toString();
+      String? bestCraftnoteProjectId = primary['craftnoteProjectId']?.toString();
+      String? bestCraftnoteFileId = primary['craftnoteFileId']?.toString();
 
       for (final insp in inspections) {
         final rDate = insp['repairDate']?.toString();
@@ -2642,6 +2763,21 @@ class DatabaseService {
         final inspName = insp['inspectorName']?.toString();
         if (bestInspector == null || bestInspector.isEmpty) {
           if (inspName != null && inspName.isNotEmpty) bestInspector = inspName;
+        }
+        final sec = BuildingSectionHelper.normalize(
+            insp['buildingSection']?.toString());
+        if (bestSection.isEmpty && sec.isNotEmpty) {
+          bestSection = sec;
+        }
+        final cnStatus = (insp['craftnoteSyncStatus'] ?? 'none').toString();
+        if (cnStatus == 'synced' && bestCraftnoteStatus != 'synced') {
+          bestCraftnoteStatus = 'synced';
+          bestCraftnoteLastSync = insp['craftnoteLastSyncTime']?.toString() ??
+              bestCraftnoteLastSync;
+          bestCraftnoteProjectId = insp['craftnoteProjectId']?.toString() ??
+              bestCraftnoteProjectId;
+          bestCraftnoteFileId =
+              insp['craftnoteFileId']?.toString() ?? bestCraftnoteFileId;
         }
       }
 
@@ -2664,6 +2800,14 @@ class DatabaseService {
           'clientName': bestClient,
           'objectAddress': bestAddress,
           'contactPerson': bestContact,
+          'buildingSection': bestSection,
+          'craftnoteSyncStatus': bestCraftnoteStatus,
+          if (bestCraftnoteLastSync != null)
+            'craftnoteLastSyncTime': bestCraftnoteLastSync,
+          if (bestCraftnoteProjectId != null)
+            'craftnoteProjectId': bestCraftnoteProjectId,
+          if (bestCraftnoteFileId != null)
+            'craftnoteFileId': bestCraftnoteFileId,
         },
         where: 'inspectionId = ?',
         whereArgs: [primaryId],
@@ -2892,11 +3036,15 @@ class DatabaseService {
     final db = await getDb();
 
     final inspRows = await db.query('inspections',
-        columns: ['projectNumber'],
+        columns: ['projectNumber', 'buildingSection'],
         where: 'inspectionId = ?',
         whereArgs: [inspectionId]);
     final projectNumber = inspRows.isNotEmpty
         ? (inspRows.first['projectNumber'] as String? ?? '')
+        : '';
+    final buildingSection = inspRows.isNotEmpty
+        ? BuildingSectionHelper.normalize(
+            inspRows.first['buildingSection']?.toString())
         : '';
 
     final List<Map<String, dynamic>> linkedDoors = await db.rawQuery('''
@@ -2913,6 +3061,7 @@ class DatabaseService {
 
       final String newAlias = Door.generateAlias(
         projectNumber: projectNumber,
+        buildingSection: buildingSection,
         pos: doorRow['pos'] ?? 0,
         floor: floor,
         doorNumber: doorNumber,
@@ -3040,6 +3189,7 @@ class DatabaseService {
         i.projectNumber LIKE ?
         OR i.clientName LIKE ? 
         OR i.jobNumber LIKE ? 
+        OR i.buildingSection LIKE ?
         OR i.date LIKE ? 
         OR i.objectAddress LIKE ? 
         OR d.doorNumber LIKE ?
@@ -3051,6 +3201,7 @@ class DatabaseService {
         OR w.windowAlias LIKE ?
       )''';
       whereArgs.addAll([
+        searchTerm,
         searchTerm,
         searchTerm,
         searchTerm,
@@ -3924,6 +4075,9 @@ class DatabaseService {
         projectNumber: inspData?['projectNumber']?.toString(),
         objectAddress: inspData?['objectAddress']?.toString() ??
             inspData?['clientName']?.toString(),
+        buildingSection: inspectionIds.length == 1
+            ? (inspData?['buildingSection']?.toString())
+            : null,
         packageType: 'inspektion_paket',
       );
       exportPath = join(downloadPath, defaultFileName);
@@ -4571,23 +4725,42 @@ class DatabaseService {
         final masterInspectionColumns =
             await _getTableColumns(txn, 'inspections');
         Map<int, int> inspectionIdMap = {};
-        final Set<String> reparaturJobsToConsolidate = {};
+        final Set<String> reparaturJobKeysToConsolidate = {};
+        final Map<String, ({String job, String section, String asset})>
+            importedJobKeyDetails = {};
+
+        String compositeJobKey(String j, String s, String a) =>
+            '${j.trim().toLowerCase()}|${BuildingSectionHelper.normalize(s).toLowerCase()}|${a.trim().toLowerCase()}';
 
         for (var row in pInspections) {
           final jobNum =
-              (row['jobNumber'] ?? row['auftragsnummer'] ?? '') as String;
+              (row['jobNumber'] ?? row['auftragsnummer'] ?? '').toString().trim();
           final packageId = row['inspectionId'] as int;
           var incomingOrderType = row['orderType']?.toString().trim();
           if (incomingOrderType == null || incomingOrderType.isEmpty) {
             incomingOrderType = 'Wartung';
           }
+          final incomingSection = BuildingSectionHelper.normalize(
+              row['buildingSection']?.toString());
+          final incomingAssetType =
+              (row['assetType'] ?? 'door').toString().trim().toLowerCase();
           final incomingRepairDate = row['repairDate']?.toString().trim() ?? '';
+
+          final cKey =
+              compositeJobKey(jobNum, incomingSection, incomingAssetType);
+          if (jobNum.isNotEmpty) {
+            importedJobKeyDetails[cKey] = (
+              job: jobNum,
+              section: incomingSection,
+              asset: incomingAssetType,
+            );
+          }
 
           if (incomingOrderType == 'Reparatur' ||
               incomingOrderType == 'Erledigt' ||
               incomingRepairDate.isNotEmpty) {
-            if (jobNum.trim().isNotEmpty) {
-              reparaturJobsToConsolidate.add(jobNum.trim());
+            if (jobNum.isNotEmpty) {
+              reparaturJobKeysToConsolidate.add(cKey);
             }
           }
 
@@ -4595,14 +4768,25 @@ class DatabaseService {
           if (incomingOrderType.isNotEmpty) {
             existing = await txn.query(
               'inspections',
-              where: 'jobNumber = ? AND orderType = ?',
-              whereArgs: [jobNum, incomingOrderType],
+              where:
+                  "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ? AND orderType = ?",
+              whereArgs: [
+                jobNum,
+                incomingSection,
+                incomingAssetType,
+                incomingOrderType,
+              ],
               limit: 1,
             );
           }
           if (existing.isEmpty) {
-            existing = await txn.query('inspections',
-                where: 'jobNumber = ?', whereArgs: [jobNum], limit: 1);
+            existing = await txn.query(
+              'inspections',
+              where:
+                  "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+              whereArgs: [jobNum, incomingSection, incomingAssetType],
+              limit: 1,
+            );
           }
 
           int masterId;
@@ -4610,6 +4794,7 @@ class DatabaseService {
             ..remove('inspectionId')
             ..remove('doorCount');
           data['orderType'] = incomingOrderType;
+          data['buildingSection'] = incomingSection;
           data.removeWhere((key, _) => !masterInspectionColumns.contains(key));
 
           if (existing.isNotEmpty) {
@@ -4936,22 +5121,24 @@ class DatabaseService {
           }
         }
 
-        // Auto-consolidate multiple records of the same jobNumber if multiple phases exist
-        final Set<String> allImportedJobs = {};
-        for (final row in pInspections) {
-          final jobNum = (row['jobNumber'] ?? row['auftragsnummer'] ?? '')
-              .toString()
-              .trim();
-          if (jobNum.isNotEmpty) {
-            allImportedJobs.add(jobNum);
-          }
-        }
-        for (final jobNum in allImportedJobs) {
-          final existingInspections = await txn.query('inspections',
-              where: 'jobNumber = ?', whereArgs: [jobNum]);
+        // Auto-consolidate multiple phase records sharing (jobNumber, buildingSection, assetType)
+        for (final entry in importedJobKeyDetails.entries) {
+          final cKey = entry.key;
+          final detail = entry.value;
+          final existingInspections = await txn.query(
+            'inspections',
+            where:
+                "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+            whereArgs: [detail.job, detail.section, detail.asset],
+          );
           if (existingInspections.length > 1 ||
-              reparaturJobsToConsolidate.contains(jobNum)) {
-            await consolidateJobToErledigt(jobNumber: jobNum, executor: txn);
+              reparaturJobKeysToConsolidate.contains(cKey)) {
+            await consolidateJobToErledigt(
+              jobNumber: detail.job,
+              buildingSection: detail.section,
+              assetType: detail.asset,
+              executor: txn,
+            );
           }
         }
 
@@ -5940,6 +6127,7 @@ class DatabaseService {
     String jobNumber = '',
     String clientName = '',
     String objectAddress = '',
+    String buildingSection = '',
     bool validateLogic = true,
     String sourceContext = '',
     String currentInspectionDate = '',
@@ -5952,6 +6140,7 @@ class DatabaseService {
 
     final cleanClient = clientName.trim();
     final cleanAddress = objectAddress.trim();
+    final cleanSection = BuildingSectionHelper.normalize(buildingSection);
 
     for (final incoming in incomingDoors) {
       final alias = incoming.doorAlias?.trim();
@@ -6023,6 +6212,7 @@ class DatabaseService {
               AND d.floor = ? 
               AND LOWER(i.clientName) = LOWER(?)
               AND LOWER(i.objectAddress) = LOWER(?)
+              AND LOWER(COALESCE(i.buildingSection, '')) = LOWER(?)
               AND d.doorAlias != ?
             LIMIT 1
           ''', [
@@ -6030,6 +6220,7 @@ class DatabaseService {
             incoming.floor,
             cleanClient,
             cleanAddress,
+            cleanSection,
             alias,
           ]);
         }

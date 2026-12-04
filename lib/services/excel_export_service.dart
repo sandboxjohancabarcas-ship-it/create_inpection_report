@@ -6,6 +6,7 @@ import 'package:excel/excel.dart';
 import 'package:path/path.dart' as p;
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
+import 'package:wartungstool/utils/building_section_helper.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
 
 class ExcelExportService {
@@ -313,6 +314,10 @@ class ExcelExportService {
     final String dateStr = _formatDateValue(insp['date']);
     final String jobNumber = _cleanText(insp['jobNumber']);
     final String objectAddress = _cleanText(insp['objectAddress']);
+    final String buildingSection = _cleanText(insp['buildingSection']);
+    final String displayObjectAddress =
+        BuildingSectionHelper.appendSectionToAddress(
+            objectAddress, buildingSection);
     final String projectNumber = _cleanText(insp['projectNumber']);
     final String contactPerson = _cleanText(insp['contactPerson']);
     final String inspectorName = _cleanText(insp['inspectorName']);
@@ -469,7 +474,7 @@ class ExcelExportService {
       sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = blankHeaderStyle;
     }
 
-    final metaText = 'Kunde: $clientName | Objekt: $objectAddress | Datum: $dateStr | Auftragsnr.: $jobNumber | Projekt: $projectNumber | Kontakt Person vor Ort: $contactPerson | Service Techniker: $inspectorName';
+    final metaText = 'Kunde: $clientName | Objekt: $displayObjectAddress | Datum: $dateStr | Auftragsnr.: $jobNumber | Projekt: $projectNumber | Kontakt Person vor Ort: $contactPerson | Service Techniker: $inspectorName';
     final int metaMergeEnd = (sortedDefectKeys.isNotEmpty) ? 24 : 32;
     for (int c = 0; c <= metaMergeEnd; c++) {
       _setCell(
@@ -1624,10 +1629,16 @@ class ExcelExportService {
     if (objText.isEmpty) {
       objText = _cleanText(insp['objectAddress']);
     }
+    final buildingSection = _cleanText(insp['buildingSection']);
     final building = _cleanText(rwa['building']);
     final floor = _cleanText(rwa['floor']);
     final room = _cleanText(rwa['room']);
     final locExtras = <String>[];
+    if (buildingSection.isNotEmpty &&
+        !objText.toLowerCase().contains(buildingSection.toLowerCase()) &&
+        !building.toLowerCase().contains(buildingSection.toLowerCase())) {
+      locExtras.add(buildingSection);
+    }
     if (building.isNotEmpty &&
         !objText.toLowerCase().contains(building.toLowerCase())) {
       locExtras.add(building);
@@ -2182,6 +2193,10 @@ class ExcelExportService {
     final String dateStr = _formatDateValue(insp['date']);
     final String jobNumber = _cleanText(insp['jobNumber']);
     final String objectAddress = _cleanText(insp['objectAddress']);
+    final String buildingSection = _cleanText(insp['buildingSection']);
+    final String displayObjectAddress =
+        BuildingSectionHelper.appendSectionToAddress(
+            objectAddress, buildingSection);
     final String projectNumber = _cleanText(insp['projectNumber']);
     final String contactPerson = _cleanText(insp['contactPerson']);
     final String inspectorName = _cleanText(insp['inspectorName']);
@@ -2348,7 +2363,7 @@ class ExcelExportService {
       sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = blankHeaderStyle;
     }
 
-    final metaText = 'Kunde: $clientName | Objekt: $objectAddress | Datum: $dateStr | Auftragsnr.: $jobNumber | Projekt: $projectNumber | Kontakt Person vor Ort: $contactPerson | Service Techniker: $inspectorName';
+    final metaText = 'Kunde: $clientName | Objekt: $displayObjectAddress | Datum: $dateStr | Auftragsnr.: $jobNumber | Projekt: $projectNumber | Kontakt Person vor Ort: $contactPerson | Service Techniker: $inspectorName';
     final int metaMergeEnd = (sortedDefectKeys.isNotEmpty) ? 5 : 9;
     for (int c = 0; c <= metaMergeEnd; c++) {
       _setCell(
@@ -2971,7 +2986,15 @@ class ExcelExportService {
       ..value = TextCellValue('Erstellungsdatum des Berichts: ${DateFormatHelper.formatDate(DateTime.now())}')
       ..cellStyle = metaStyle;
 
-    final overviewHeaders = ['Inspektions-ID', 'Auftragsnummer', 'Datum', 'Objektadresse', 'Projektnummer', 'Anzahl Türen'];
+    final overviewHeaders = [
+      'Inspektions-ID',
+      'Auftragsnummer',
+      'Gebäudeteil / Bereich',
+      'Datum',
+      'Objektadresse',
+      'Projektnummer',
+      'Anzahl Türen',
+    ];
     for (int col = 0; col < overviewHeaders.length; col++) {
       _setCell(
         overviewSheet,
@@ -2995,10 +3018,11 @@ class ExcelExportService {
 
       _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 0, row: rowIdx, text: '${insp['inspectionId']}', style: cStyle);
       _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 1, row: rowIdx, text: _cleanText(insp['jobNumber']), style: cStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 2, row: rowIdx, text: _formatDateValue(insp['date']), style: cStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 3, row: rowIdx, text: _wrapText(insp['objectAddress'], 40), style: lStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 4, row: rowIdx, text: _cleanText(insp['projectNumber']), style: cStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 5, row: rowIdx, text: '${doors.length}', style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 2, row: rowIdx, text: _cleanText(insp['buildingSection']), style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 3, row: rowIdx, text: _formatDateValue(insp['date']), style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 4, row: rowIdx, text: _wrapText(insp['objectAddress'], 40), style: lStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 5, row: rowIdx, text: _cleanText(insp['projectNumber']), style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 6, row: rowIdx, text: '${doors.length}', style: cStyle);
       rowIdx++;
     }
 
@@ -3010,7 +3034,7 @@ class ExcelExportService {
     final Map<int, int> defectRowLineCounts = {};
 
     final defectHeaders = [
-      'Datum', 'Auftrag', 'Barcode', 'Tür-Nr.', 'Geschoss', 'Raumnr.', 'Raum',
+      'Datum', 'Auftrag', 'Gebäudeteil / Bereich', 'Barcode', 'Tür-Nr.', 'Geschoss', 'Raumnr.', 'Raum',
       'Türart', 'Zulassung', 'Hersteller', 'Herstellernr', 'DoP-Nr', 'Baujahr', 'Flügel', 'Material', 'DIN',
       'Schließer', 'Schließfolge', 'Schlossmaß', 'Abnahme FSA', 'Bandseite', 'Bandgegenseite',
       'Sturzhöhe innen', 'Sturzhöhe außen', 'Zutrittskontrolle', 'Fluchttürsteu.', 'Fluchtwegsit.', 'Beschilderung', 'Blindzyl.', 'PZ-Zyl.',
@@ -3019,7 +3043,7 @@ class ExcelExportService {
     ];
 
     for (int col = 0; col < defectHeaders.length; col++) {
-      final isRotated = (col >= 7 && col <= 34);
+      final isRotated = (col >= 8 && col <= 35);
       _setCell(
         defectSheet,
         defectColWidths,
@@ -3033,13 +3057,14 @@ class ExcelExportService {
     }
 
     int defectRowIdx = 1;
-    final leftColsDefect = {2, 3, 5, 6, 7, 9, 14, 16, 17, 18, 30, 35, 36, 37, 38};
+    final leftColsDefect = {3, 4, 6, 7, 8, 10, 15, 17, 18, 19, 31, 36, 37, 38, 39};
 
     for (final inspData in inspections) {
       final insp = inspData['inspection'] as Map<String, dynamic>;
       final doors = inspData['doors'] as List<Map<String, dynamic>>;
       final date = _formatDateValue(insp['date']);
       final job = _cleanText(insp['jobNumber']);
+      final buildingSection = _cleanText(insp['buildingSection']);
 
       for (final d in doors) {
         final alias = _cleanText(d['doorAlias']);
@@ -3055,7 +3080,7 @@ class ExcelExportService {
           final lStyle = isEven ? dataLeftEven : dataLeftOdd;
 
           final rowData = [
-            date, job, alias, doorNum, floor, roomNum, room,
+            date, job, buildingSection, alias, doorNum, floor, roomNum, room,
             _wrapText(d['doorType'], 40), _cleanText(d['approvalNumber'] ?? '?'), _wrapText(d['manufacturer'], 40), _cleanText(d['manufacturerNumber'] ?? '?'), _cleanText(d['dopNumber'] ?? '?'), _cleanText(d['manufactureYear'] ?? '?'),
             '${d['wingCount'] ?? 1}', _wrapText(d['material'], 40), _cleanText(d['dinConfiguration']),
             _wrapText(d['closerType'], 40), _wrapText(d['closingSequenceSystem'], 40), _cleanText(d['lockDimensions']),
@@ -3328,9 +3353,13 @@ class ExcelExportService {
       final cStyle = isEven ? dataCenterEven : dataCenterOdd;
       final lStyle = isEven ? dataLeftEven : dataLeftOdd;
 
+      final displayAddr = BuildingSectionHelper.appendSectionToAddress(
+        _cleanText(insp['objectAddress']),
+        insp['buildingSection']?.toString(),
+      );
       _setCell(sheet, colWidths, rowLineCounts, col: 0, row: rowIdx, text: _formatDateValue(insp['date']), style: cStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 1, row: rowIdx, text: _wrapText(insp['clientName'], 40), style: lStyle);
-      _setCell(sheet, colWidths, rowLineCounts, col: 2, row: rowIdx, text: _wrapText(insp['objectAddress'], 40), style: lStyle);
+      _setCell(sheet, colWidths, rowLineCounts, col: 2, row: rowIdx, text: _wrapText(displayAddr, 40), style: lStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 3, row: rowIdx, text: _cleanText(insp['jobNumber']), style: cStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 4, row: rowIdx, text: _cleanText(insp['junctionStatus'] ?? insp['status']), style: cStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 5, row: rowIdx, text: _wrapText(errorSummary, 40), style: lStyle);

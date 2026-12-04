@@ -9,11 +9,12 @@ import 'package:path/path.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:intl/intl.dart';
+import '../utils/building_section_helper.dart';
 
 class LocalDatabaseService {
   /// Canonical Local Database Schema Version (Single Source of Truth).
   /// Increment this ONLY when modifying schema tables/columns and adding onUpgrade handlers.
-  static const int currentDatabaseVersion = 20;
+  static const int currentDatabaseVersion = 21;
 
   static Database? _db;
 
@@ -108,7 +109,8 @@ class LocalDatabaseService {
             craftnoteFileId TEXT,
             craftnoteSyncStatus TEXT DEFAULT 'none',
             craftnoteLastSyncTime TEXT,
-            assetType TEXT DEFAULT 'door'
+            assetType TEXT DEFAULT 'door',
+            buildingSection TEXT DEFAULT ''
           );
         ''');
 
@@ -782,6 +784,21 @@ class LocalDatabaseService {
                 '[LocalDatabaseService] Local Database upgraded to version 20: RWA-Systeme tables added.');
           } catch (e) {
             print('Local DB migration warning (v20 columns/tables): $e');
+          }
+        }
+
+        if (oldVersion < 21) {
+          try {
+            try {
+              await db.execute(
+                  "ALTER TABLE inspections ADD COLUMN buildingSection TEXT DEFAULT ''");
+            } catch (_) {}
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_insp_job_section_asset ON inspections (jobNumber, buildingSection, assetType)');
+            print(
+                '[LocalDatabaseService] Local Database upgraded to version 21: buildingSection column added.');
+          } catch (e) {
+            print('Local DB migration warning (v21 buildingSection): $e');
           }
         }
       },
@@ -3193,14 +3210,33 @@ class LocalDatabaseService {
   /// - Inherits open defects with resolutionStatus 'Open'.
   /// - Solved defects ("gelöst", "Resolved", etc.) are omitted and resolved notes cleared.
   /// If no previous event exists, creates a blank event (0 doors, 0 errors).
+  static Future<List<String>> getExistingBuildingSectionsForProject(
+      String projectNumber) async {
+    final cleanProj = projectNumber.trim();
+    if (cleanProj.isEmpty) return [];
+    final db = await getDb();
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT TRIM(buildingSection) as sec
+      FROM inspections
+      WHERE LOWER(TRIM(projectNumber)) = LOWER(?)
+        AND TRIM(COALESCE(buildingSection, '')) != ''
+      ORDER BY sec ASC
+    ''', [cleanProj]);
+    return rows
+        .map((r) => (r['sec'] ?? '').toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
   static Future<int> createAuftragFromLatestInspection({
     required String projectNumber,
     required String objectAddress,
     required String clientName,
     required String jobNumber,
     required DateTime date,
+    String buildingSection = '',
     String orderType = 'Wartung', // 'Wartung' or 'Reparatur'
-    String assetType = 'door', // 'door' or 'window'
+    String assetType = 'door', // 'door', 'window', 'rwa', 'gate'
     DateTime? repairDate,
     String contactPerson = '',
     String inspectorName = '',
@@ -3212,22 +3248,26 @@ class LocalDatabaseService {
     final cleanAddr = objectAddress.trim();
     final cleanClient = clientName.trim();
     final cleanJob = jobNumber.trim();
+    final cleanSection = BuildingSectionHelper.normalize(buildingSection);
     final cleanAssetType = assetType.trim().toLowerCase();
 
     if (cleanJob.isEmpty) {
       throw ArgumentError('Bitte eine Auftragsnummer eingeben.');
     }
 
-    // 1. Validate Job Number Uniqueness in Local DB
+    // 1. Validate composite uniqueness (jobNumber, buildingSection, assetType) in Local DB
     final existingJobs = await db.query(
       'inspections',
-      where: 'jobNumber = ?',
-      whereArgs: [cleanJob],
+      where:
+          "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+      whereArgs: [cleanJob, cleanSection, cleanAssetType],
       limit: 1,
     );
     if (existingJobs.isNotEmpty) {
+      final secInfo =
+          cleanSection.isNotEmpty ? ' (Bereich "$cleanSection")' : '';
       throw ArgumentError(
-          'Ein Auftrag mit der Auftragsnummer "$cleanJob" existiert bereits. Bitte eine neue, eindeutige Nummer vergeben.');
+          'Ein Auftrag mit der Auftragsnummer "$cleanJob"$secInfo existiert bereits. Bitte einen anderen Gebäudeteil oder eine neue Nummer angeben.');
     }
 
     // 2. Locate base previous inspection/event
@@ -3242,20 +3282,33 @@ class LocalDatabaseService {
       if (found.isNotEmpty) baseInspection = found.first;
     }
     if (baseInspection == null && cleanProj.isNotEmpty) {
-      final found = await db.query(
+      final foundSection = await db.query(
         'inspections',
-        where: "projectNumber = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [cleanProj, cleanAssetType],
+        where:
+            "projectNumber = ? AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [cleanProj, cleanSection, cleanAssetType],
         orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
         limit: 1,
       );
-      if (found.isNotEmpty) baseInspection = found.first;
+      if (foundSection.isNotEmpty) {
+        baseInspection = foundSection.first;
+      } else if (cleanSection.isEmpty) {
+        final found = await db.query(
+          'inspections',
+          where: "projectNumber = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+          whereArgs: [cleanProj, cleanAssetType],
+          orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
+          limit: 1,
+        );
+        if (found.isNotEmpty) baseInspection = found.first;
+      }
     }
     if (baseInspection == null && cleanAddr.isNotEmpty) {
       final found = await db.query(
         'inspections',
-        where: "objectAddress = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [cleanAddr, cleanAssetType],
+        where:
+            "objectAddress = ? AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [cleanAddr, cleanSection, cleanAssetType],
         orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
         limit: 1,
       );
@@ -3318,11 +3371,18 @@ class LocalDatabaseService {
             : '');
 
     // 4. Create the new inspection record
+    final resolvedSection = cleanSection.isNotEmpty
+        ? cleanSection
+        : (baseInspection != null
+            ? BuildingSectionHelper.normalize(
+                baseInspection['buildingSection']?.toString())
+            : '');
     final inspectionData = {
       'projectNumber': resolvedProj,
       'objectAddress': resolvedAddr,
       'clientName': resolvedClient,
       'jobNumber': cleanJob,
+      'buildingSection': resolvedSection,
       'date': _normalizeDate(date),
       'contactPerson': contactPerson.trim().isNotEmpty
           ? contactPerson.trim()
@@ -4111,9 +4171,19 @@ class LocalDatabaseService {
           }
           data.removeWhere((k, _) => !localInspectionColumns.contains(k));
           final jobNum =
-              (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '') as String;
-          final existing = await txn.query('inspections',
-              where: 'jobNumber = ?', whereArgs: [jobNum], limit: 1);
+              (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '').toString().trim();
+          final section = BuildingSectionHelper.normalize(
+              insp['buildingSection']?.toString());
+          final aType =
+              (insp['assetType'] ?? 'door').toString().trim().toLowerCase();
+          data['buildingSection'] = section;
+          final existing = await txn.query(
+            'inspections',
+            where:
+                "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+            whereArgs: [jobNum, section, aType],
+            limit: 1,
+          );
           if (existing.isNotEmpty) {
             updatedInspectionsCount++;
           } else {

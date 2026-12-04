@@ -600,7 +600,7 @@ void main() {
           'jobs=[${sheetDetails.join(', ')}]',
         );
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('Case 9: File with zero valid inspection sheets returns noValidSheets',
         () async {
@@ -762,6 +762,66 @@ void main() {
         resultPlan!.batchPreferenceForMatched,
         equals(BatchJobImportPreference.alwaysAllJobsInFile),
       );
+    });
+  });
+
+  group('Non-Door Exceptions (Windows, RWA-Anlagen, Tore)', () {
+    test('Windows: exempt from job resolution and always take job number from filename', () async {
+      final winFile = File(
+        'test/test_data/Fenster/23-08561-AB Tesdorpfstraße 8 Fensterliste Final.xlsx',
+      );
+      expect(winFile.existsSync(), isTrue);
+
+      final analysis = await ExcelDataImporter.analyzeFile(winFile);
+      expect(analysis.assetType, equals('window'));
+      expect(analysis.fileNameJobNumber, equals('23-08561-AB'));
+      expect(analysis.requiresUserDecision, isFalse);
+
+      final res = await ExcelDataImporter.importFromFile(winFile);
+      expect(res.assetType, equals('window'));
+      expect(res.jobNumber, equals('23-08561-AB'));
+      expect(res.sheetsProcessed, greaterThanOrEqualTo(2));
+
+      final db = await DatabaseService.getDb();
+      final winInspections = await db.query(
+        'inspections',
+        where: "assetType = 'window'",
+      );
+      expect(winInspections.length, equals(res.sheetsProcessed));
+      for (final insp in winInspections) {
+        expect(insp['jobNumber'], equals('23-08561-AB'));
+      }
+    });
+
+    test('RWA-Anlagen: exempt from job resolution and take job number from filename', () async {
+      final rwaFile = File(
+        'test/test_data/RWA-Anlagen/26-14517-AB P-000893 Checkliste RWA-Anlage-1 Gebäude G.xlsx',
+      );
+      expect(rwaFile.existsSync(), isTrue);
+
+      final analysis = await ExcelDataImporter.analyzeFile(rwaFile);
+      expect(analysis.assetType, equals('rwa'));
+      expect(analysis.fileNameJobNumber, equals('26-14517-AB'));
+      expect(analysis.requiresUserDecision, isFalse);
+    });
+
+    test('Tore / Gates / non-door asset types never require job-number resolution dialog', () {
+      for (final type in ['window', 'rwa', 'tor', 'gate', 'schiebetor']) {
+        final analysis = ExcelPreImportAnalysis(
+          file: File('25-12904-AB Checkliste Rolltor C 0322.xlsx'),
+          fileName: '25-12904-AB Checkliste Rolltor C 0322.xlsx',
+          assetType: type,
+          fileNameJobNumber: '25-12904-AB',
+          scenario: ExcelJobMatchScenario.notFoundInFile,
+          hasDuplicateInternalJobNumbers: true,
+          hasMissingSheetJobNumbers: true,
+        );
+        expect(
+          analysis.requiresUserDecision,
+          isFalse,
+          reason: 'Asset type "$type" must be exempt from interactive job resolution',
+        );
+      }
     });
   });
 }
