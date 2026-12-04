@@ -46,8 +46,10 @@ class _NewWindowPageState extends State<NewWindowPage> {
 
   // Controllers for window properties
   late TextEditingController _windowNumberCtrl;
-  late TextEditingController _aliasCtrl;
+  late TextEditingController _provisionalAliasCtrl;
+  late TextEditingController _barcodeCtrl;
   late TextEditingController _notesCtrl;
+  bool _isBarcodeManuallyEdited = false;
 
   // Photo attachments for this window
   List<String> _windowPhotos = [];
@@ -91,9 +93,14 @@ class _NewWindowPageState extends State<NewWindowPage> {
     inspectorNameController = TextEditingController();
 
     _windowNumberCtrl = TextEditingController(text: w?.windowNumber ?? '');
-    _aliasCtrl = TextEditingController(
-        text: w?.windowAlias ?? w?.provisionalAlias ?? '');
+    _barcodeCtrl = TextEditingController(text: w?.windowAlias ?? '');
+    _provisionalAliasCtrl = TextEditingController(
+        text: w?.provisionalAlias ?? w?.windowAlias ?? '');
     _notesCtrl = TextEditingController(text: w?.notes ?? '');
+
+    if (w?.windowAlias != null && w!.windowAlias!.isNotEmpty) {
+      _isBarcodeManuallyEdited = true;
+    }
 
     _floor = (w?.floor != null && w!.floor.isNotEmpty) ? w.floor : '?';
     _roomNumber = (w?.roomNumber != null && w!.roomNumber.isNotEmpty)
@@ -132,16 +139,17 @@ class _NewWindowPageState extends State<NewWindowPage> {
   }
 
   void _onAutoAliasUpdate() {
-    if (_aliasCtrl.text.isEmpty ||
-        _aliasCtrl.text.startsWith('F-') ||
-        _aliasCtrl.text.startsWith('TMP-F-')) {
+    if (_activeWindowId == null) {
       final autoAlias = Window.generateAlias(
         projectNumber: projectNumberController.text.trim().isNotEmpty
             ? projectNumberController.text.trim()
             : _projectNumber,
         windowNumber: _windowNumberCtrl.text.trim(),
       );
-      _aliasCtrl.text = autoAlias;
+      _provisionalAliasCtrl.text = autoAlias;
+      if (!_isBarcodeManuallyEdited) {
+        _barcodeCtrl.text = autoAlias;
+      }
     }
   }
 
@@ -154,7 +162,8 @@ class _NewWindowPageState extends State<NewWindowPage> {
     projectNumberController.dispose();
     inspectorNameController.dispose();
     _windowNumberCtrl.dispose();
-    _aliasCtrl.dispose();
+    _provisionalAliasCtrl.dispose();
+    _barcodeCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
@@ -218,14 +227,16 @@ class _NewWindowPageState extends State<NewWindowPage> {
   }
 
   Future<void> _takeWindowPhoto() async {
-    final alias = _aliasCtrl.text.trim().isNotEmpty
-        ? _aliasCtrl.text.trim()
-        : Window.generateAlias(
-            projectNumber: projectNumberController.text.trim().isNotEmpty
-                ? projectNumberController.text.trim()
-                : _projectNumber,
-            windowNumber: _windowNumberCtrl.text.trim(),
-          );
+    final alias = _barcodeCtrl.text.trim().isNotEmpty
+        ? _barcodeCtrl.text.trim()
+        : (_provisionalAliasCtrl.text.trim().isNotEmpty
+            ? _provisionalAliasCtrl.text.trim()
+            : Window.generateAlias(
+                projectNumber: projectNumberController.text.trim().isNotEmpty
+                    ? projectNumberController.text.trim()
+                    : _projectNumber,
+                windowNumber: _windowNumberCtrl.text.trim(),
+              ));
     final jobNum = jobNumberController.text.trim().isNotEmpty
         ? jobNumberController.text.trim()
         : 'Auftrag';
@@ -487,28 +498,77 @@ class _NewWindowPageState extends State<NewWindowPage> {
   }
 
   void _onWindowNumberChanged(String val) {
-    if (_aliasCtrl.text.isEmpty ||
-        _aliasCtrl.text.startsWith('F-') ||
-        _aliasCtrl.text.startsWith('TMP-F-')) {
-      final autoAlias = Window.generateAlias(
-        projectNumber: _projectNumber,
-        windowNumber: val.trim(),
-      );
-      _aliasCtrl.text = autoAlias;
+    _onAutoAliasUpdate();
+  }
+
+  Future<bool> _validateBarcodeUniqueness([String? customBarcode]) async {
+    final barcodeToTest = (customBarcode ?? _barcodeCtrl.text).trim();
+    if (barcodeToTest.isEmpty) return true;
+
+    final existingWindow = widget.isManagerMode
+        ? await DatabaseService.findWindowByBarcode(
+            barcodeToTest,
+            excludeWindowId: _activeWindowId,
+          )
+        : await LocalDatabaseService.findWindowByBarcode(
+            barcodeToTest,
+            excludeWindowId: _activeWindowId,
+          );
+
+    if (existingWindow != null) {
+      if (mounted) {
+        final winDesc = existingWindow.windowNumber.isNotEmpty
+            ? existingWindow.windowNumber
+            : (existingWindow.windowAlias ?? 'ID ${existingWindow.id}');
+        final locationInfo = [
+          if (existingWindow.floor.isNotEmpty) existingWindow.floor,
+          if (existingWindow.roomDesignation.isNotEmpty)
+            existingWindow.roomDesignation,
+        ].join(', ');
+        final locationText = locationInfo.isNotEmpty ? ' ($locationInfo)' : '';
+
+        await showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.red, size: 28),
+                SizedBox(width: 8),
+                Text('Barcode bereits vergeben'),
+              ],
+            ),
+            content: Text(
+              'Der Barcode "$barcodeToTest" wird bereits für Fenster "$winDesc"$locationText verwendet.\n\n'
+              'Ein Barcode darf nicht mehrfach vergeben werden.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      }
+      return false;
     }
+    return true;
   }
 
   Future<void> _scanBarcode() async {
+    if (widget.isReadOnly) return;
     final scanned = await BarcodeScannerDialog.show(context,
         title: 'Fenster-Barcode scannen');
     if (scanned != null && scanned.trim().isNotEmpty) {
-      setState(() {
-        _aliasCtrl.text = scanned.trim();
-        // If window number is empty, we can set it to barcode or last token
-        if (_windowNumberCtrl.text.trim().isEmpty) {
-          _windowNumberCtrl.text = scanned.trim();
-        }
-      });
+      final cleanScan = scanned.trim();
+      final isUnique = await _validateBarcodeUniqueness(cleanScan);
+      if (!isUnique) return;
+      if (mounted) {
+        setState(() {
+          _barcodeCtrl.text = cleanScan;
+          _isBarcodeManuallyEdited = true;
+        });
+      }
     }
   }
 
@@ -546,11 +606,28 @@ class _NewWindowPageState extends State<NewWindowPage> {
 
     if (!_formKey.currentState!.validate()) return false;
 
+    if (!await _validateBarcodeUniqueness()) {
+      return false;
+    }
+
     final winNum = _windowNumberCtrl.text.trim();
-    final alias = _aliasCtrl.text.trim().isNotEmpty
-        ? _aliasCtrl.text.trim()
-        : Window.generateAlias(
-            projectNumber: _projectNumber, windowNumber: winNum);
+    final effectiveProj = projectNumberController.text.trim().isNotEmpty
+        ? projectNumberController.text.trim()
+        : _projectNumber;
+
+    String prov = _provisionalAliasCtrl.text.trim();
+    String barcode = _barcodeCtrl.text.trim();
+    if (prov.isEmpty && barcode.isNotEmpty) {
+      prov = barcode;
+    } else if (prov.isEmpty) {
+      prov = Window.generateAlias(
+        projectNumber: effectiveProj,
+        windowNumber: winNum,
+      );
+    }
+    if (barcode.isEmpty) {
+      barcode = prov;
+    }
 
     final bool hasRaffstore = _raffstoreState > 0;
     final bool? raffstoreOK =
@@ -570,8 +647,8 @@ class _NewWindowPageState extends State<NewWindowPage> {
       hasRaffstore: hasRaffstore,
       raffstoreOK: raffstoreOK,
       notes: _notesCtrl.text.trim(),
-      windowAlias: alias,
-      provisionalAlias: alias,
+      windowAlias: barcode,
+      provisionalAlias: prov,
     );
 
     // Save dropdown options dynamically if new values were added
@@ -695,11 +772,15 @@ class _NewWindowPageState extends State<NewWindowPage> {
       );
       setState(() {
         _activeWindowId = null;
+        _isBarcodeManuallyEdited = false;
         _windowNumberCtrl.clear();
-        _aliasCtrl.clear();
+        _provisionalAliasCtrl.clear();
+        _barcodeCtrl.clear();
         _notesCtrl.clear();
+        _windowPhotos = [];
         _windowFunctionOK = true;
         _defectCount = 0;
+        _openDefectCount = 0;
       });
     }
   }
@@ -1001,41 +1082,68 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       ],
                     ),
                     const Divider(height: 20),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: _windowNumberCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Fenster Nr. *',
-                              hintText: 'z. B. 03-044',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                            validator: (val) {
-                              if (val == null || val.trim().isEmpty)
-                                return 'Fenster-Nr. ist erforderlich';
-                              return null;
-                            },
-                            onChanged: _onWindowNumberChanged,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        IconButton.filledTonal(
-                          icon: const Icon(Icons.qr_code_scanner),
-                          tooltip: 'Barcode scannen',
-                          onPressed: _scanBarcode,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
+                    // Fenster Nr. (combined floor + window number)
                     TextFormField(
-                      controller: _aliasCtrl,
+                      controller: _windowNumberCtrl,
+                      enabled: !widget.isReadOnly,
                       decoration: const InputDecoration(
-                        labelText: 'Fenster-Alias / Barcode',
-                        hintText: 'z. B. F-000000-03-044',
+                        labelText: 'Fenster Nr. *',
+                        hintText: 'z. B. 03-044',
                         border: OutlineInputBorder(),
                         isDense: true,
+                      ),
+                      validator: (val) {
+                        if (val == null || val.trim().isEmpty) {
+                          return 'Fenster-Nr. ist erforderlich';
+                        }
+                        return null;
+                      },
+                      onChanged: _onWindowNumberChanged,
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Alias (Generated/Provisional Alias — Manager editable, Inspector read-only)
+                    TextFormField(
+                      controller: _provisionalAliasCtrl,
+                      enabled: widget.isManagerMode && !widget.isReadOnly,
+                      decoration: InputDecoration(
+                        labelText: 'Alias',
+                        hintText: 'z. B. F-000000-03-044',
+                        helperText: widget.isManagerMode
+                            ? 'Automatisch erzeugter Alias (vom Manager bearbeitbar)'
+                            : 'Automatisch erzeugter Alias (schreibgeschützt für Inspektor)',
+                        prefixIcon: const Icon(Icons.pin, color: Colors.grey),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
+                    TextFormField(
+                      controller: _barcodeCtrl,
+                      enabled: !widget.isReadOnly,
+                      maxLength: 32,
+                      onChanged: (val) {
+                        if (val.trim().isEmpty) {
+                          _isBarcodeManuallyEdited = false;
+                          _onAutoAliasUpdate();
+                        } else {
+                          _isBarcodeManuallyEdited = true;
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Barcode',
+                        helperText:
+                            'Physischer Barcode / QR-Code des Fensters (jederzeit bearbeitbar)',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.qr_code_scanner,
+                              color: Colors.deepPurple),
+                          tooltip: 'Barcode / QR-Code scannen',
+                          onPressed: widget.isReadOnly ? null : _scanBarcode,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),

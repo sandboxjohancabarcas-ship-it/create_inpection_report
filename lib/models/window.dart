@@ -210,6 +210,97 @@ class Window {
         : 'TMP-F-$hexStamp';
   }
 
+  /// Normalizes a floor label (e.g. "1. og" -> "1.OG", "eg" -> "EG").
+  static String normalizeFloorLabel(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty || s == '?') return '';
+    return s
+        .replaceAllMapped(
+          RegExp(r'^(\d+)\s*\.?\s*(OG|UG)$', caseSensitive: false),
+          (m) => '${m[1]}.${m[2]!.toUpperCase()}',
+        )
+        .replaceAllMapped(
+          RegExp(r'^(EG|UG|KG|DG|ZG|OG)$', caseSensitive: false),
+          (m) => m[1]!.toUpperCase(),
+        );
+  }
+
+  /// Splits a combined `windowNumber` (containing floor + window number, e.g.
+  /// `"03-044"`, `"01-001"`, `"00-005"`, `"1.OG-12"`, `"EG-05"`, `"UG-3"`)
+  /// into separate `floor` and `windowNumber` values for customer Excel export.
+  ///
+  /// When [fallbackFloor] is provided (non-empty and not `'?'`), it is preferred
+  /// for the `floor` column whenever the prefix is numeric (e.g. `"01-001"` with
+  /// `fallbackFloor: "1.OG"` or `"1.UG"`), while extracting the pure window number
+  /// (`"001"`). When [fallbackFloor] is empty, the floor is inferred from the prefix
+  /// (`"00"` -> `"EG"`, `"03"` -> `"3.OG"`, `"1.OG"` -> `"1.OG"`).
+  static ({String floor, String windowNumber}) splitFloorAndNumber(
+    String rawWindowNumber, {
+    String fallbackFloor = '',
+  }) {
+    final trimmedNum = rawWindowNumber.trim();
+    final cleanFallback = normalizeFloorLabel(fallbackFloor);
+
+    if (trimmedNum.isEmpty) {
+      return (floor: cleanFallback, windowNumber: '');
+    }
+
+    // 1. Named floor prefix + separator (-, /, _, space) + window number
+    // e.g. "1.OG-12", "1. OG-12", "1OG-12", "EG-05", "UG-3", "2.UG-04", "DG-1", "KG-7"
+    final namedFloorMatch = RegExp(
+      r'^((?:\d+\s*\.?\s*(?:OG|UG))|EG|UG|KG|DG|ZG|OG|Dach(?:geschoss)?|Erdgeschoss|Untergeschoss|Kellergeschoss)\s*[-/_ ]\s*(.+)$',
+      caseSensitive: false,
+    ).firstMatch(trimmedNum);
+    if (namedFloorMatch != null) {
+      final parsedFloor = normalizeFloorLabel(namedFloorMatch.group(1)!);
+      final pureNum = namedFloorMatch.group(2)!.trim();
+      if (pureNum.isNotEmpty) {
+        return (
+          floor: cleanFallback.isNotEmpty ? cleanFallback : parsedFloor,
+          windowNumber: pureNum,
+        );
+      }
+    }
+
+    // 2. Custom fallback floor prefix (e.g. fallbackFloor="Haus A EG", windowNumber="HausAEG-12" or "Haus A EG-12")
+    if (cleanFallback.isNotEmpty) {
+      final compactFallback = cleanFallback.replaceAll(' ', '').toLowerCase();
+      final lowerNum = trimmedNum.toLowerCase();
+      for (final candidatePrefix in [
+        '${cleanFallback.toLowerCase()}-',
+        '${cleanFallback.toLowerCase()}/',
+        '$compactFallback-',
+        '$compactFallback/',
+      ]) {
+        if (lowerNum.startsWith(candidatePrefix) &&
+            trimmedNum.length > candidatePrefix.length) {
+          final pureNum = trimmedNum.substring(candidatePrefix.length).trim();
+          if (pureNum.isNotEmpty) {
+            return (floor: cleanFallback, windowNumber: pureNum);
+          }
+        }
+      }
+    }
+
+    // 3. Numeric floor prefix + separator + window number (e.g. "03-044", "01-001", "00-005", "2-15")
+    final numericFloorMatch =
+        RegExp(r'^(\d{1,2})\s*[-/]\s*([A-Za-z0-9\.]+)$').firstMatch(trimmedNum);
+    if (numericFloorMatch != null) {
+      final floorInt = int.tryParse(numericFloorMatch.group(1)!);
+      final pureNum = numericFloorMatch.group(2)!.trim();
+      if (floorInt != null && pureNum.isNotEmpty) {
+        final inferredFloor = floorInt == 0 ? 'EG' : '$floorInt.OG';
+        return (
+          floor: cleanFallback.isNotEmpty ? cleanFallback : inferredFloor,
+          windowNumber: pureNum,
+        );
+      }
+    }
+
+    // 4. Already a pure window number without floor prefix
+    return (floor: cleanFallback, windowNumber: trimmedNum);
+  }
+
   @override
   String toString() {
     return 'Window($windowNumber, floor: $floor, room: $roomNumber, alias: $windowAlias)';
