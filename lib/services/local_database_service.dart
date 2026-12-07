@@ -3643,15 +3643,25 @@ class LocalDatabaseService {
       // Fetch current master list from main DB
       final masterCatalog =
           await DatabaseService.getAllErrorCatalog(status: 'Approved');
+      if (masterCatalog.isEmpty) {
+        print(
+            'Master error catalog is empty; preserving existing local catalog.');
+        return;
+      }
 
-      // Clear local window catalog entries so any deleted/reset window entries do not linger
+      // Only clear local window catalog entries if the Master DB actually
+      // carries window catalog entries (prevents wiping imported mobile data).
+      final hasMasterWindows = masterCatalog
+          .any((e) => e.assetType.toLowerCase() == 'window');
       final db = await getDb();
-      try {
-        await db.delete(
-          'error_catalog',
-          where: "LOWER(COALESCE(assetType, 'door')) = 'window'",
-        );
-      } catch (_) {}
+      if (hasMasterWindows) {
+        try {
+          await db.delete(
+            'error_catalog',
+            where: "LOWER(COALESCE(assetType, 'door')) = 'window'",
+          );
+        } catch (_) {}
+      }
 
       // Delegate the insertion to the standard catalog update routine
       await insertErrorCatalogItems(masterCatalog);
