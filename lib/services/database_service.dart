@@ -4928,6 +4928,61 @@ class DatabaseService {
     }
   }
 
+  /// Loads the canonical default Window error codes from window_error_catalog.json.
+  static Future<Set<String>> _loadDefaultWindowCatalogCodes() async {
+    List<ErrorCatalog> defaults = [];
+    final projectFile =
+        File(join(Directory.current.path, 'window_error_catalog.json'));
+    if (await projectFile.exists()) {
+      try {
+        defaults = _parseJsonCatalog(await projectFile.readAsString(),
+            defaultAssetType: 'window');
+      } catch (_) {}
+    }
+    if (defaults.isEmpty) {
+      try {
+        final content =
+            await rootBundle.loadString('window_error_catalog.json');
+        defaults = _parseJsonCatalog(content, defaultAssetType: 'window');
+      } catch (_) {}
+    }
+    return defaults.map((e) => e.code.trim().toLowerCase()).toSet();
+  }
+
+  /// Non-destructively removes only non-default (user/test-created or Pending/Rejected)
+  /// Window catalog errors while preserving existing standard catalog rows & errorIds.
+  /// Returns the number of removed entries.
+  static Future<int> pruneNonDefaultWindowCatalogErrors() async {
+    final defaultCodes = await _loadDefaultWindowCatalogCodes();
+    if (defaultCodes.isEmpty) return 0;
+
+    final db = await getDb();
+    final rows = await db.query(
+      'error_catalog',
+      columns: ['errorId', 'code', 'status'],
+      where: "LOWER(COALESCE(assetType, 'door')) = 'window'",
+    );
+
+    int removed = 0;
+    await db.transaction((txn) async {
+      for (final row in rows) {
+        final code = (row['code']?.toString() ?? '').trim().toLowerCase();
+        final status = (row['status']?.toString() ?? 'Approved').trim();
+        final isNonDefault =
+            !defaultCodes.contains(code) || status != 'Approved';
+        if (isNonDefault) {
+          await txn.delete(
+            'error_catalog',
+            where: 'errorId = ?',
+            whereArgs: [row['errorId']],
+          );
+          removed++;
+        }
+      }
+    });
+    return removed;
+  }
+
   /// Resets the Window Error Catalog back to the baseline template (window_error_catalog.json).
   /// Completely removes any custom/imported window errors from previous test runs.
   /// Door errors (assetType: 'door') remain untouched.
