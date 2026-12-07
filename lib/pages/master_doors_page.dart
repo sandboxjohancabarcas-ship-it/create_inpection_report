@@ -480,57 +480,71 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
   }
 
   Future<Map<String, String>?> _showUserSelectionDialog() async {
-    String? selectedUserOption;
-    return await showDialog<Map<String, String>?>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Cloud-Benutzer wählen'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              RadioListTile<String>(
-                title: const Text('cabarcas@gottsberg.de'),
-                value: 'cabarcas',
-                groupValue: selectedUserOption,
-                onChanged: (val) =>
-                    setDialogState(() => selectedUserOption = val),
+    final usernameController = TextEditingController();
+    final passwordController = TextEditingController();
+    bool obscurePassword = true;
+    try {
+      return await showDialog<Map<String, String>?>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, setDialogState) {
+            final canSubmit = usernameController.text.trim().isNotEmpty &&
+                passwordController.text.isNotEmpty;
+            return AlertDialog(
+              title: const Text('Cloud-Anmeldung'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: usernameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Benutzername (E-Mail)',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.emailAddress,
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passwordController,
+                    obscureText: obscurePassword,
+                    decoration: InputDecoration(
+                      labelText: 'Passwort',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(obscurePassword
+                            ? Icons.visibility
+                            : Icons.visibility_off),
+                        onPressed: () => setDialogState(
+                            () => obscurePassword = !obscurePassword),
+                      ),
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                ],
               ),
-              RadioListTile<String>(
-                title: const Text('s.bluemel@konzschaefer.de'),
-                value: 'bluemel',
-                groupValue: selectedUserOption,
-                onChanged: (val) =>
-                    setDialogState(() => selectedUserOption = val),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context, null),
-                child: const Text('Überspringen')),
-            ElevatedButton(
-              onPressed: selectedUserOption == null
-                  ? null
-                  : () {
-                      if (selectedUserOption == 'cabarcas') {
-                        Navigator.pop(context, {
-                          'username': "cabarcas@gottsberg.de",
-                          'password': "KINCHI_HiLdE21042017!"
-                        });
-                      } else {
-                        Navigator.pop(context, {
-                          'username': "s.bluemel@konzschaefer.de",
-                          'password': "Konz2006"
-                        });
-                      }
-                    },
-              child: const Text('Weiter'),
-            ),
-          ],
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, null),
+                    child: const Text('Überspringen')),
+                ElevatedButton(
+                  onPressed: !canSubmit
+                      ? null
+                      : () => Navigator.pop(context, {
+                            'username': usernameController.text.trim(),
+                            'password': passwordController.text,
+                          }),
+                  child: const Text('Weiter'),
+                ),
+              ],
+            );
+          },
         ),
-      ),
-    );
+      );
+    } finally {
+      usernameController.dispose();
+      passwordController.dispose();
+    }
   }
 
   Future<int?> _showDirectorySelectionDialog(List<dynamic> directories) async {
@@ -623,8 +637,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           builder: (context) => AlertDialog(
             title: const Text('Alle Auftragsdaten löschen?'),
             content: const Text(
-              'Dies wird ALLE Aufträge, Prüfungsdetails und Fehlerzuordnungen löschen.\n\n'
-              'Türen (Stammdaten) und der Fehlerkatalog bleiben erhalten.',
+              'Dies wird ALLE Aufträge, Prüfungsdetails und Fehlerzuordnungen (Türen, Fenster und RWA-Anlagen) löschen.\n\n'
+              'Stammdaten (Türen, Fenster, RWA-Anlagen) und der Fehlerkatalog bleiben erhalten.',
             ),
             actions: [
               TextButton(

@@ -34,7 +34,8 @@ class PropertyPhotoHelper {
     bool promptSaveLocation = true,
     ImagePicker? imagePicker,
   }) async {
-    final bool isDoorPhoto = propertyName.toLowerCase() == 'tuer' || propertyName.toLowerCase() == 'tür';
+    final bool isDoorPhoto = propertyName.toLowerCase() == 'tuer' ||
+        propertyName.toLowerCase() == 'tür';
     final bool isWindowPhoto = propertyName.toLowerCase() == 'fenster';
     final String displayTitle = isWindowPhoto
         ? 'Fensterfoto'
@@ -97,13 +98,15 @@ class PropertyPhotoHelper {
       debugPrint('PropertyPhotoHelper: ImagePicker error: $e');
       if (source == ImageSource.gallery) {
         try {
-          final result = await FilePicker.platform.pickFiles(type: FileType.image);
+          final result =
+              await FilePicker.platform.pickFiles(type: FileType.image);
           if (result != null && result.files.single.path != null) {
             final file = File(result.files.single.path!);
             imageBytes = await file.readAsBytes();
           }
         } catch (fileErr) {
-          debugPrint('PropertyPhotoHelper: FilePicker fallback error: $fileErr');
+          debugPrint(
+              'PropertyPhotoHelper: FilePicker fallback error: $fileErr');
         }
       } else {
         if (context.mounted) {
@@ -142,7 +145,9 @@ class PropertyPhotoHelper {
     String? savePath;
     if (promptSaveLocation) {
       // 4. Prompt user for save destination
-      final String saveDialogTitle = isDoorPhoto ? 'Türfoto speichern unter...' : 'Foto speichern unter...';
+      final String saveDialogTitle = isDoorPhoto
+          ? 'Türfoto speichern unter...'
+          : 'Foto speichern unter...';
       savePath = await FilePicker.platform.saveFile(
         dialogTitle: saveDialogTitle,
         fileName: defaultFileName,
@@ -151,11 +156,17 @@ class PropertyPhotoHelper {
         bytes: imageBytes,
       );
 
-      // Ensure bytes are physically written to disk if location chosen
+      // Ensure bytes are physically written to disk if location chosen.
+      // On desktop platforms, saveFile only returns the chosen path and does not write
+      // the payload, so we must always overwrite even when the target file already exists.
       if (savePath != null && savePath.isNotEmpty) {
         try {
           final targetFile = File(savePath);
-          if (!await targetFile.exists() || (await targetFile.length()) == 0) {
+          final bool isDesktop =
+              Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+          if (isDesktop ||
+              !await targetFile.exists() ||
+              (await targetFile.length()) == 0) {
             await targetFile.writeAsBytes(imageBytes, flush: true);
           }
         } catch (e) {
