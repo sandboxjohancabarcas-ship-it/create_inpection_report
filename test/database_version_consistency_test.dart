@@ -12,13 +12,13 @@ void main() {
 
   group('Database Schema Version & SSOT Consistency Tests', () {
     test('Master DB canonical version constant matches active schema migration version', () {
-      expect(DatabaseService.currentDatabaseVersion, equals(29),
-          reason: 'Master DB schema version must be 29 (v29 includes Windows tables)');
+      expect(DatabaseService.currentDatabaseVersion, equals(31),
+          reason: 'Master DB schema version must be 31 (includes Windows, RWA, and buildingSection)');
     });
 
     test('Local DB canonical version constant matches active schema migration version', () {
-      expect(LocalDatabaseService.currentDatabaseVersion, equals(19),
-          reason: 'Local DB schema version must be 19 (v19 includes Windows tables)');
+      expect(LocalDatabaseService.currentDatabaseVersion, equals(21),
+          reason: 'Local DB schema version must be 21 (includes Windows, RWA, and buildingSection)');
     });
 
     test('Master DB PRAGMA user_version matches currentDatabaseVersion on getDb()', () async {

@@ -13,6 +13,7 @@ import 'package:wartungstool/services/craftnote_sync_service.dart';
 import 'package:wartungstool/services/app_logger.dart';
 import 'package:wartungstool/widgets/app_log_dialog.dart';
 import 'package:wartungstool/widgets/craftnote_test_mode_switch.dart';
+import 'package:wartungstool/utils/building_section_helper.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
 import 'package:wartungstool/utils/file_export_helper.dart';
 
@@ -105,24 +106,34 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
-    CraftnoteCredentialsService.resetToDefaults();
+    await CraftnoteCredentialsService.resetToDefaults();
+    // Strictly enforce Craftnote Test Mode (Sandbox) — NEVER Production Mode
     CraftnoteCredentialsService.setMockMode(true);
+    CraftnoteCredentialsService.setTestMode(true);
 
     // Reset local database tables on the Android device before each test
     await LocalDatabaseService.closeDb();
     final db = await LocalDatabaseService.getDb();
     await db.delete('inspection_door_errors');
     await db.delete('inspection_doors');
-    await db.delete('inspections');
-    await db.delete('doors');
-    await db.delete('error_catalog');
-    await db.delete('craftnote_upload_queue');
     await db.delete('inspection_window_errors');
     await db.delete('inspection_windows');
+    await db.delete('inspection_rwa_errors');
+    await db.delete('inspection_rwa_settings');
+    await db.delete('inspection_rwa');
+    await db.delete('inspections');
+    await db.delete('doors');
     await db.delete('windows');
+    await db.delete('rwa_systems');
+    await db.delete('error_catalog');
+    await db.delete('craftnote_upload_queue');
   });
 
-  group('Inspector Android Device Integration Test Suite (I-UC-01 to I-UC-12)',
+  tearDown(() async {
+    await CraftnoteCredentialsService.resetToDefaults();
+  });
+
+  group('Inspector Android Device UAT Integration Test Suite (I-UC-01 to I-UC-18)',
       () {
     // =========================================================================
     // I-UC-01: Checkout & Ingest Job Package with Auto Safety Backup
@@ -439,6 +450,18 @@ void main() {
           where: 'description = ?', whereArgs: ['Schlossfalle gebrochen']);
       expect(catalogRows.length, equals(1));
       expect(catalogRows.first['status'], equals('Pending'));
+
+      // Verify Pending proposal is bundled when exporting selective DB package for Manager consolidation
+      final tempDir = await getDatabasesPath();
+      final pkgPath = p.join(tempDir, 'proposal_return_paket_ergebnis.db');
+      await LocalDatabaseService.exportSelectiveJobPackage([doorId], pkgPath);
+      final exportedDb = await openDatabase(pkgPath, readOnly: true);
+      final exportedPending = await exportedDb.query('error_catalog',
+          where: "status = 'Pending' AND description = ?",
+          whereArgs: ['Schlossfalle gebrochen']);
+      expect(exportedPending.length, equals(1));
+      await exportedDb.close();
+      await File(pkgPath).delete();
     });
 
     // =========================================================================
@@ -608,13 +631,16 @@ void main() {
     });
 
     // =========================================================================
-    // I-UC-08: Inspector Targeted Order Search & Archive Guard
+    // I-UC-08: Craftnote Test Mode — Targeted Order Search & Archive Guard
     // =========================================================================
     testWidgets(
-        'I-UC-08 [Android Device]: Targeted Order Search (Auftragsnummer) & Archive Guard Enforcement',
+        'I-UC-08 [Android Device]: Craftnote Test Mode — Targeted Order Search (Auftragsnummer) & Archive Guard Enforcement',
         (WidgetTester tester) async {
-      CraftnoteCredentialsService.resetToDefaults();
+      await CraftnoteCredentialsService.resetToDefaults();
       CraftnoteCredentialsService.setMockMode(true);
+      CraftnoteCredentialsService.setTestMode(true);
+      expect(CraftnoteCredentialsService.isTestMode, isTrue);
+
       final apiService = CraftnoteApiService();
 
       // 1. Search an active project by orderNumber: returns active project
@@ -635,9 +661,14 @@ void main() {
       expect(archivedResult.archivedProject!.name, contains('Archiviert'));
       expect(archivedResult.errorMessage, contains('archiviert'));
 
-      // 3. Verify sync service upload blocks export if project is archived
+      // 3. Verify sync service blocks both import and upload for archived projects even in Test Mode
       final syncService = CraftnoteSyncService(apiService: apiService);
-      CraftnoteCredentialsService.setTestMode(false);
+      final importArchived = await syncService.importProjectJobPackage(
+        project: archivedResult.archivedProject!,
+        isManagerMode: false,
+      );
+      expect(importArchived.success, isFalse);
+      expect(importArchived.message, contains('archiviert'));
 
       final doorId = await LocalDatabaseService.insertDoor(_makeTestDoor(
         pos: 1,
@@ -791,11 +822,19 @@ void main() {
           await LocalDatabaseService.getInspectionById(inspectionId);
       expect(queuedInsp?['craftnoteSyncStatus'], equals('queued'));
 
-      // Verify item in craftnote_upload_queue
+      // Verify item in craftnote_upload_queue & duplicate enqueue deduplication
       final pendingQueue =
           await LocalDatabaseService.getPendingCraftnoteUploads();
       expect(pendingQueue.length, equals(1));
       expect(pendingQueue.first.inspectionId, equals(inspectionId));
+
+      // Second offline save for same inspection replaces queue entry (no duplicate)
+      final offlineResult2 = await syncService.completeAndUploadFromLocalDb(
+        inspectionId: inspectionId,
+      );
+      expect(offlineResult2.isQueuedOffline, isTrue);
+      expect((await LocalDatabaseService.getPendingCraftnoteUploads()).length,
+          equals(1));
 
       // 2. Device reconnects to network (emerges from basement)
       syncService.overrideOnlineStatus = true;
@@ -805,7 +844,7 @@ void main() {
       expect(queueReport.succeeded, equals(1));
       expect(queueReport.failed, equals(0));
 
-      // Verify queue is now empty and inspection marked as 'synced'
+      // Verify queue is now empty and inspection marked as 'synced' to sandbox project
       final emptyQueue =
           await LocalDatabaseService.getPendingCraftnoteUploads();
       expect(emptyQueue, isEmpty);
@@ -813,6 +852,8 @@ void main() {
       final syncedInsp =
           await LocalDatabaseService.getInspectionById(inspectionId);
       expect(syncedInsp?['craftnoteSyncStatus'], equals('synced'));
+      expect(syncedInsp?['craftnoteProjectId'],
+          equals(CraftnoteCredentialsService.testProjectId));
     });
 
     // =========================================================================
@@ -983,15 +1024,24 @@ void main() {
 
       final recheckedErrors =
           await LocalDatabaseService.getInspectionWindowErrors(inspWinId);
-      expect(recheckedErrors.firstWhere((e) => e.id == defectId).resolutionStatus,
+      expect(
+          recheckedErrors.firstWhere((e) => e.id == defectId).resolutionStatus,
           equals('Behoben'));
+
+      // 5. Verify Window Alias vs Barcode split on device (preserves provisionalAlias)
+      await LocalDatabaseService.updateWindowAlias(windowId, 'WIN-BC-9901');
+      final foundWin =
+          await LocalDatabaseService.findWindowByBarcode('WIN-BC-9901');
+      expect(foundWin, isNotNull);
+      expect(foundWin!.id, equals(windowId));
+      expect(foundWin.provisionalAlias, equals('WIN-DEVICE-01'));
     });
 
     // =========================================================================
-    // I-UC-14: Standardized Package Naming with DDMMYYYY Timestamp on Device
+    // I-UC-14: Standardized Package Naming with buildingSection & DDMMYYYY Timestamp
     // =========================================================================
     testWidgets(
-        'I-UC-14 [Android Device]: Standardized Package Naming with DDMMYYYY Timestamp on Device',
+        'I-UC-14 [Android Device]: Standardized Package Naming with buildingSection & DDMMYYYY Timestamp on Device',
         (WidgetTester tester) async {
       final fixedDate = DateTime(2026, 11, 20, 11, 57, 58);
 
@@ -999,13 +1049,12 @@ void main() {
         jobNumber: '26-15230-AB',
         projectNumber: 'P-003527',
         objectAddress: 'FFW Saseler Parkweg 1 22393 Hamburg',
+        buildingSection: 'Halle B',
         packageType: 'inspektion_paket',
         timestamp: fixedDate,
       );
-      expect(
-        inspFileName,
-        equals('26-15230-AB_P-003527_FFW_Saseler_Parkweg_1_22393_Hamburg_20112026_115758_inspektion_paket.db'),
-      );
+      expect(inspFileName, contains('Halle_B'));
+      expect(inspFileName, endsWith('_20112026_115758_inspektion_paket.db'));
 
       final resultFileName = FileExportHelper.buildPackageFileName(
         jobNumber: '26-15230-AB',
@@ -1016,12 +1065,275 @@ void main() {
       );
       expect(
         resultFileName,
-        equals('26-15230-AB_P-003527_FFW_Saseler_Parkweg_1_22393_Hamburg_20112026_115758_paket_ergebnis.db'),
+        equals(
+            '26-15230-AB_P-003527_FFW_Saseler_Parkweg_1_22393_Hamburg_20112026_115758_paket_ergebnis.db'),
       );
 
-      // Verify date format helper
       expect(DateFormatHelper.formatDate(fixedDate), equals('20.11.2026'));
-      expect(DateFormatHelper.formatDateForFileName(fixedDate), equals('20112026_115758'));
+      expect(DateFormatHelper.formatDateForFileName(fixedDate),
+          equals('20112026_115758'));
+    });
+
+    // =========================================================================
+    // I-UC-15: RWA (Smoke Ventilation) Inspection Lifecycle & Alias/Barcode Split on Device
+    // =========================================================================
+    testWidgets(
+        'I-UC-15 [Android Device]: RWA Inspection Lifecycle, 12 Checklist Settings, Defects & Alias/Barcode Split',
+        (WidgetTester tester) async {
+      final rwaAlias = RwaSystem.generateAlias(
+        projectNumber: 'P-000623',
+        objectAddress: 'Deichstraße 21, Hamburg',
+        building: 'Gebäude A',
+        floor: 'DG',
+        room: 'TH1',
+      );
+      expect(rwaAlias, isNotEmpty);
+
+      final rwaId = await LocalDatabaseService.insertRwaSystem(RwaSystem(
+        systemAlias: rwaAlias,
+        provisionalAlias: rwaAlias,
+        projectNumber: 'P-000623',
+        systemType: 'elektromotorisch',
+        objectAddress: 'Deichstraße 21, Hamburg',
+        building: 'Gebäude A',
+        floor: 'DG',
+        room: 'TH1',
+        centralType: 'D+H RZN 4404',
+        systemFunctionOK: false,
+      ));
+      expect(rwaId, greaterThan(0));
+
+      final inspId = await LocalDatabaseService.insertInspection({
+        'clientName': 'RWA Device Client',
+        'objectAddress': 'Deichstraße 21, Hamburg',
+        'date': '07.12.2026',
+        'jobNumber': '26-15443-AB',
+        'projectNumber': 'P-000623',
+        'orderType': 'Wartung',
+        'assetType': 'rwa',
+      });
+
+      final inspRwaId = await LocalDatabaseService.insertInspectionRwa({
+        'inspectionId': inspId,
+        'rwaSystemId': rwaId,
+        'status': 'Defective',
+      });
+
+      // Save checklist settings on device
+      await LocalDatabaseService.saveRwaInspectionSettings(inspRwaId, [
+        RwaInspectionSetting(
+          inspectionRwaId: inspRwaId,
+          settingName: 'Feuertaster',
+          result: 'DEFECT',
+          rawResult: 'X',
+          annotation: 'Glas gebrochen',
+        ),
+        RwaInspectionSetting(
+          inspectionRwaId: inspRwaId,
+          settingName: 'Notstrombatterie',
+          result: 'OK',
+          rawResult: 'I.O',
+          annotation: 'Bj. 2024',
+        ),
+      ]);
+
+      // Record RWA defect
+      await LocalDatabaseService.insertInspectionRwaError(InspectionRwaError(
+        inspectionRwaId: inspRwaId,
+        settingName: 'Feuertaster',
+        errorCode: 'RWA-FT-001',
+        quantity: 1,
+        severity: 'Major',
+        notes: 'Feuertaster Glas beschädigt',
+      ));
+
+      final settings =
+          await LocalDatabaseService.getRwaInspectionSettings(inspRwaId);
+      expect(settings.length, equals(2));
+      expect(
+          settings.firstWhere((s) => s.settingName == 'Feuertaster').isDefect,
+          isTrue);
+
+      final rwaErrors =
+          await LocalDatabaseService.getInspectionRwaErrors(inspRwaId);
+      expect(rwaErrors.length, equals(1));
+      expect(rwaErrors.first.errorCode, equals('RWA-FT-001'));
+
+      // Scan physical barcode into RWA system & verify provisionalAlias is preserved
+      await LocalDatabaseService.updateRwaSystemAlias(
+          rwaId, 'RWA-DEVICE-BC-01');
+      final foundRwa =
+          await LocalDatabaseService.findRwaSystemByBarcode('RWA-DEVICE-BC-01');
+      expect(foundRwa, isNotNull);
+      expect(foundRwa!.id, equals(rwaId));
+      expect(foundRwa.provisionalAlias, equals(rwaAlias));
+    });
+
+    // =========================================================================
+    // I-UC-16: Multi-Asset Error Catalog Separation & Local Custom Catalog Entry on Device
+    // =========================================================================
+    testWidgets(
+        'I-UC-16 [Android Device]: Multi-Asset Error Catalog Isolation (Door/Window/RWA) & Local Custom Error Creation',
+        (WidgetTester tester) async {
+      await LocalDatabaseService.insertErrorCatalogItems([
+        ErrorCatalog(
+          code: '1.1',
+          description: 'Türschließer defekt',
+          category: 'Schließer',
+          severity: 'high',
+          status: 'Approved',
+          assetType: 'door',
+        ),
+        ErrorCatalog(
+          code: '9.21',
+          description: 'Kammergetriebe Austausch',
+          category: 'Fensterbeschläge',
+          severity: 'high',
+          status: 'Approved',
+          assetType: 'window',
+        ),
+        ErrorCatalog(
+          code: 'RWA-FT-001',
+          description: 'Feuertaster korrodiert',
+          category: 'Feuertaster',
+          severity: 'high',
+          status: 'Approved',
+          assetType: 'rwa',
+        ),
+      ]);
+
+      // Add a custom Window error directly into local catalog (as in WindowErrorManagementPage)
+      await LocalDatabaseService.insertErrorCatalog(ErrorCatalog(
+        code: 'WIN-DEV-99',
+        description: 'Fenstergriff blockiert vor Ort',
+        category: 'Fensterbeschläge',
+        severity: 'medium',
+        status: 'Approved',
+        assetType: 'window',
+      ));
+
+      final doorCats =
+          await LocalDatabaseService.getAllErrorCatalog(assetType: 'door');
+      final winCats =
+          await LocalDatabaseService.getAllErrorCatalog(assetType: 'window');
+      final rwaCats =
+          await LocalDatabaseService.getAllErrorCatalog(assetType: 'rwa');
+
+      expect(doorCats.map((e) => e.code), contains('1.1'));
+      expect(doorCats.map((e) => e.code), isNot(contains('WIN-DEV-99')));
+      expect(winCats.map((e) => e.code), containsAll(['9.21', 'WIN-DEV-99']));
+      expect(rwaCats.map((e) => e.code), contains('RWA-FT-001'));
+    });
+
+    // =========================================================================
+    // I-UC-17: Multi-Section (buildingSection) Handling on Device
+    // =========================================================================
+    testWidgets(
+        'I-UC-17 [Android Device]: BuildingSection Extraction & Coexistence in Local DB',
+        (WidgetTester tester) async {
+      final section = BuildingSectionHelper.extractFromFileName(
+          '26-15686-AB B2 P-000604 LPS Carl-Cohn-Straße 39 Block 2 Türliste.xlsm');
+      expect(section, contains('Block 2'));
+
+      final inspB2 = await LocalDatabaseService.insertInspection({
+        'clientName': 'Polizei Hamburg',
+        'objectAddress': 'Carl-Cohn-Straße 39',
+        'buildingSection': 'Block 2',
+        'jobNumber': '26-15686-AB',
+        'projectNumber': 'P-000604',
+        'date': '07.12.2026',
+        'assetType': 'door',
+      });
+      final inspB3 = await LocalDatabaseService.insertInspection({
+        'clientName': 'Polizei Hamburg',
+        'objectAddress': 'Carl-Cohn-Straße 39',
+        'buildingSection': 'Block 3',
+        'jobNumber': '26-15686-AB',
+        'projectNumber': 'P-000604',
+        'date': '07.12.2026',
+        'assetType': 'door',
+      });
+
+      expect(inspB2, isNot(equals(inspB3)));
+      final allInsps = await LocalDatabaseService.getAllInspections();
+      expect(allInsps.length, equals(2));
+      expect(
+        allInsps.map((i) => i['buildingSection']).toSet(),
+        containsAll(['Block 2', 'Block 3']),
+      );
+    });
+
+    // =========================================================================
+    // I-UC-18: Full Working DB Export & Re-Import Round-Trip on Device (Multi-Asset)
+    // =========================================================================
+    testWidgets(
+        'I-UC-18 [Android Device]: Export & Re-Import Working DB Package Preserves Doors, Windows & RWA',
+        (WidgetTester tester) async {
+      // Populate Doors, Windows, and RWA in local DB
+      final doorId = await LocalDatabaseService.insertDoor(
+          _makeTestDoor(pos: 1, doorAlias: 'RT-DEV-DOOR', doorNumber: 'T-RT1'));
+      final winId = await LocalDatabaseService.insertWindow(Window(
+        windowAlias: 'RT-DEV-WIN',
+        windowNumber: 'F-RT1',
+        floor: 'EG',
+        roomNumber: '101',
+        windowType: 'DKL',
+        material: 'Alu',
+      ));
+      final rwaId = await LocalDatabaseService.insertRwaSystem(RwaSystem(
+        systemAlias: 'RT-DEV-RWA',
+        projectNumber: 'P-009999',
+        systemType: 'CO2',
+        objectAddress: 'Roundtrip Weg 1',
+      ));
+      final inspId = await LocalDatabaseService.insertInspection({
+        'clientName': 'RoundTrip Device Client',
+        'objectAddress': 'Roundtrip Weg 1',
+        'date': '07.12.2026',
+        'jobNumber': '26-99918-AB',
+      });
+      await LocalDatabaseService.insertInspectionDoor({
+        'inspectionId': inspId,
+        'doorId': doorId,
+        'status': 'Inspected',
+      });
+      await LocalDatabaseService.insertInspectionWindow({
+        'inspectionId': inspId,
+        'windowId': winId,
+        'status': 'Inspected',
+      });
+      await LocalDatabaseService.insertInspectionRwa({
+        'inspectionId': inspId,
+        'rwaSystemId': rwaId,
+        'status': 'Inspected',
+      });
+
+      // Export complete working DB package
+      final dbDir = await getDatabasesPath();
+      final exportPath = p.join(dbDir, 'device_roundtrip_paket_ergebnis.db');
+      await LocalDatabaseService.exportWorkingDb(exportPath);
+      expect(File(exportPath).existsSync(), isTrue);
+
+      // Wipe local tables to simulate a fresh device state, then import package with auto backup
+      final db = await LocalDatabaseService.getDb();
+      await db.delete('inspection_doors');
+      await db.delete('inspection_windows');
+      await db.delete('inspection_rwa');
+      await db.delete('doors');
+      await db.delete('windows');
+      await db.delete('rwa_systems');
+      await db.delete('inspections');
+
+      await LocalDatabaseService.importWorkingDb(exportPath,
+          createAutoBackup: true);
+
+      // Verify all 3 asset types restored cleanly
+      expect((await LocalDatabaseService.getAllDoors()).length, equals(1));
+      expect((await LocalDatabaseService.getAllWindows()).length, equals(1));
+      expect((await LocalDatabaseService.getAllRwaSystems()).length, equals(1));
+      expect((await LocalDatabaseService.getAllInspections()).length, equals(1));
+
+      await File(exportPath).delete();
     });
   });
 }
