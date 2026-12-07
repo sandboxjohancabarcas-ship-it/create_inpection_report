@@ -118,6 +118,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
     if (query.isNotEmpty) {
       result = result.where((s) {
         final alias = s.displayAlias.toLowerCase();
+        final provAlias = (s.provisionalAlias ?? '').toLowerCase();
         final addr = s.objectAddress.toLowerCase();
         final b = s.building.toLowerCase();
         final f = s.floor.toLowerCase();
@@ -125,6 +126,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
         final z = s.centralType.toLowerCase();
         final st = s.systemType.toLowerCase();
         return alias.contains(query) ||
+            provAlias.contains(query) ||
             addr.contains(query) ||
             b.contains(query) ||
             f.contains(query) ||

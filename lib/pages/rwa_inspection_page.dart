@@ -48,7 +48,9 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   DateTime _inspectionDate = DateTime.now();
 
   // Controllers & state for Category 2: RWA-System (Identification & Specs)
-  late TextEditingController _aliasCtrl;
+  late TextEditingController _provisionalAliasCtrl;
+  late TextEditingController _barcodeCtrl;
+  bool _isBarcodeManuallyEdited = false;
   late TextEditingController _buildingCtrl;
   late TextEditingController _floorCtrl;
   late TextEditingController _roomCtrl;
@@ -82,7 +84,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     _projectNumberCtrl = TextEditingController();
     _inspectorNameCtrl = TextEditingController();
 
-    _aliasCtrl = TextEditingController();
+    _provisionalAliasCtrl = TextEditingController();
+    _barcodeCtrl = TextEditingController();
     _buildingCtrl = TextEditingController();
     _floorCtrl = TextEditingController();
     _roomCtrl = TextEditingController();
@@ -100,7 +103,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     _projectNumberCtrl.dispose();
     _inspectorNameCtrl.dispose();
 
-    _aliasCtrl.dispose();
+    _provisionalAliasCtrl.dispose();
+    _barcodeCtrl.dispose();
     _buildingCtrl.dispose();
     _floorCtrl.dispose();
     _roomCtrl.dispose();
@@ -152,7 +156,27 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
       }
 
       if (system != null) {
-        _aliasCtrl.text = system.systemAlias ?? '';
+        final existingProv = system.provisionalAlias?.trim() ?? '';
+        final existingBarcode = system.systemAlias?.trim() ?? '';
+        final fallbackProv = existingProv.isNotEmpty
+            ? existingProv
+            : (existingBarcode.isNotEmpty
+                ? existingBarcode
+                : RwaSystem.generateAlias(
+                    projectNumber: _projectNumberCtrl.text.trim().isNotEmpty
+                        ? _projectNumberCtrl.text.trim()
+                        : system.projectNumber,
+                    objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
+                        ? _customerAddressCtrl.text.trim()
+                        : system.objectAddress,
+                    building: system.building,
+                    floor: system.floor,
+                    room: system.room,
+                  ));
+        _provisionalAliasCtrl.text = fallbackProv;
+        _barcodeCtrl.text =
+            existingBarcode.isNotEmpty ? existingBarcode : fallbackProv;
+        _isBarcodeManuallyEdited = existingBarcode.isNotEmpty;
         if (_customerAddressCtrl.text.isEmpty && system.objectAddress.isNotEmpty) {
           _customerAddressCtrl.text = system.objectAddress;
         }
@@ -316,9 +340,91 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     }
   }
 
+  void _onAutoAliasUpdate() {
+    final prov = _provisionalAliasCtrl.text.trim();
+    final gen = prov.isNotEmpty
+        ? prov
+        : RwaSystem.generateAlias(
+            projectNumber: _projectNumberCtrl.text.trim().isNotEmpty
+                ? _projectNumberCtrl.text.trim()
+                : (_rwaSystem?.projectNumber ?? ''),
+            objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
+                ? _customerAddressCtrl.text.trim()
+                : (_rwaSystem?.objectAddress ?? ''),
+            building: _buildingCtrl.text.trim(),
+            floor: _floorCtrl.text.trim(),
+            room: _roomCtrl.text.trim(),
+          );
+    if (prov.isEmpty) {
+      _provisionalAliasCtrl.text = gen;
+    }
+    if (!_isBarcodeManuallyEdited) {
+      _barcodeCtrl.text = gen;
+    }
+  }
+
+  /// Checks if the entered or scanned barcode is already assigned to another RWA system.
+  Future<bool> _validateBarcodeUniqueness([String? customBarcode]) async {
+    final barcodeToTest = (customBarcode ?? _barcodeCtrl.text).trim();
+    if (barcodeToTest.isEmpty) return true;
+
+    final int excludeId = _rwaSystem?.id ?? widget.rwaSystemId;
+    final RwaSystem? existingSystem = widget.isManagerMode
+        ? await DatabaseService.findRwaSystemByBarcode(
+            barcodeToTest,
+            excludeRwaSystemId: excludeId,
+          )
+        : await LocalDatabaseService.findRwaSystemByBarcode(
+            barcodeToTest,
+            excludeRwaSystemId: excludeId,
+          );
+
+    if (existingSystem != null) {
+      if (mounted) {
+        final sysDesc = existingSystem.displayAlias;
+        final locationInfo = [
+          if (existingSystem.building.isNotEmpty) existingSystem.building,
+          if (existingSystem.floor.isNotEmpty) existingSystem.floor,
+          if (existingSystem.room.isNotEmpty) existingSystem.room,
+        ].join(', ');
+        final locationText = locationInfo.isNotEmpty ? ' ($locationInfo)' : '';
+
+        await showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.red, size: 28),
+                SizedBox(width: 8),
+                Expanded(child: Text('Barcode bereits vergeben')),
+              ],
+            ),
+            content: Text(
+              'Der Barcode "$barcodeToTest" wird bereits für RWA-Anlage "$sysDesc"$locationText verwendet.\n\n'
+              'Ein Barcode darf nicht mehrfach vergeben werden.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
   Future<void> _saveAll() async {
     final junctionId = _inspectionRwaId;
     if (widget.isReadOnly || junctionId == null) return;
+
+    if (!await _validateBarcodeUniqueness()) {
+      return;
+    }
+
     setState(() => _isSaving = true);
     try {
       // 1. Save Inspection metadata
@@ -359,8 +465,30 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
       // 3. Save RWA-System properties & dropdown values
       if (_rwaSystem != null) {
+        String prov = _provisionalAliasCtrl.text.trim();
+        String barcode = _barcodeCtrl.text.trim();
+        if (prov.isEmpty && barcode.isNotEmpty) {
+          prov = barcode;
+        } else if (prov.isEmpty) {
+          prov = RwaSystem.generateAlias(
+            projectNumber: _projectNumberCtrl.text.trim().isNotEmpty
+                ? _projectNumberCtrl.text.trim()
+                : _rwaSystem!.projectNumber,
+            objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
+                ? _customerAddressCtrl.text.trim()
+                : _rwaSystem!.objectAddress,
+            building: _buildingCtrl.text.trim(),
+            floor: _floorCtrl.text.trim(),
+            room: _roomCtrl.text.trim(),
+          );
+        }
+        if (barcode.isEmpty) {
+          barcode = prov;
+        }
+
         final updatedRwa = _rwaSystem!.copyWith(
-          systemAlias: _aliasCtrl.text.trim(),
+          systemAlias: barcode,
+          provisionalAlias: prov,
           objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
               ? _customerAddressCtrl.text.trim()
               : _rwaSystem!.objectAddress,
@@ -424,7 +552,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     final junctionId = _inspectionRwaId;
     if (junctionId == null) return;
     final sysId = _rwaSystem?.id ?? widget.rwaSystemId;
-    final sysAlias = _rwaSystem?.displayAlias ?? _aliasCtrl.text;
+    final sysAlias = _rwaSystem?.displayAlias ??
+        (_barcodeCtrl.text.trim().isNotEmpty
+            ? _barcodeCtrl.text.trim()
+            : _provisionalAliasCtrl.text.trim());
 
     final changed = await Navigator.push<bool>(
       context,
@@ -446,14 +577,21 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   }
 
   Future<void> _scanBarcode() async {
+    if (widget.isReadOnly) return;
     final scanned = await BarcodeScannerDialog.show(
       context,
       title: 'RWA-Barcode scannen',
     );
     if (scanned != null && scanned.trim().isNotEmpty) {
-      setState(() {
-        _aliasCtrl.text = scanned.trim();
-      });
+      final cleanScan = scanned.trim();
+      final isUnique = await _validateBarcodeUniqueness(cleanScan);
+      if (!isUnique) return;
+      if (mounted) {
+        setState(() {
+          _barcodeCtrl.text = cleanScan;
+          _isBarcodeManuallyEdited = true;
+        });
+      }
     }
   }
 
@@ -641,17 +779,42 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
               ),
               const SizedBox(height: 10),
 
-              // Barcode / Alias
+              // Alias (Generated/Permanent Alias — Manager editable, Inspector read-only)
               TextField(
-                controller: _aliasCtrl,
-                enabled: !widget.isReadOnly,
+                controller: _provisionalAliasCtrl,
+                enabled: widget.isManagerMode && !widget.isReadOnly,
                 decoration: InputDecoration(
-                  labelText: 'Anlagen-Alias / Barcode',
-                  helperText: 'Physischer Barcode / Kennzeichnung der RWA-Anlage',
+                  labelText: 'Alias',
+                  helperText: widget.isManagerMode
+                      ? 'Automatisch erzeugter Alias (vom Manager bearbeitbar)'
+                      : 'Automatisch erzeugter Alias (schreibgeschützt für Inspektor)',
+                  prefixIcon: const Icon(Icons.pin, color: Colors.grey),
+                ),
+              ),
+              const SizedBox(height: 8),
+
+              // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
+              TextField(
+                controller: _barcodeCtrl,
+                enabled: !widget.isReadOnly,
+                maxLength: 32,
+                onChanged: (val) {
+                  if (val.trim().isEmpty) {
+                    _isBarcodeManuallyEdited = false;
+                    _onAutoAliasUpdate();
+                  } else {
+                    _isBarcodeManuallyEdited = true;
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Barcode',
+                  helperText:
+                      'Physischer Barcode / QR-Code der RWA-Anlage (jederzeit bearbeitbar)',
                   suffixIcon: IconButton(
-                    icon: const Icon(Icons.qr_code_scanner, color: Colors.deepPurple),
+                    icon: const Icon(Icons.qr_code_scanner,
+                        color: Colors.deepPurple),
                     tooltip: 'Barcode / QR-Code scannen',
-                    onPressed: _scanBarcode,
+                    onPressed: widget.isReadOnly ? null : _scanBarcode,
                   ),
                 ),
               ),
