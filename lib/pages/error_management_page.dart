@@ -62,12 +62,19 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
             junctions.where((j) => j['doorId'] == widget.doorId).firstOrNull;
         _inspectionDoorId = junction?['id'] as int?;
 
-        final catalogSuggestions =
-            await DatabaseService.getAllErrorCatalog(status: 'Approved');
+        final catalogSuggestions = await DatabaseService.getAllErrorCatalog(
+            status: 'Approved', assetType: 'door');
         final inspectionErrors = _inspectionDoorId != null
             ? await DatabaseService.getErrorsForInspectionDoor(
                 _inspectionDoorId!)
             : <InspectionDoorError>[];
+
+        final door = await DatabaseService.getDoorById(widget.doorId);
+        final resolvedAlias = door?.doorAlias?.trim().isNotEmpty == true
+            ? door!.doorAlias!.trim()
+            : (door?.provisionalAlias?.trim().isNotEmpty == true
+                ? door!.provisionalAlias!.trim()
+                : widget.doorNumber);
 
         print('[Manager] Loaded ${catalogSuggestions.length} catalog errors');
         print(
@@ -76,6 +83,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
         setState(() {
           availableErrors = catalogSuggestions;
           doorErrors = inspectionErrors;
+          _doorAlias = resolvedAlias;
           isLoading = false;
         });
       } else {
@@ -94,7 +102,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
         }
 
         final catalogSuggestions =
-            await LocalDatabaseService.getAllErrorCatalog();
+            await LocalDatabaseService.getAllErrorCatalog(assetType: 'door');
         final inspectionErrors = _inspectionDoorId != null
             ? await LocalDatabaseService.getErrorsForInspectionDoor(
                 _inspectionDoorId!)

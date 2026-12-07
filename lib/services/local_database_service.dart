@@ -14,7 +14,7 @@ import '../utils/building_section_helper.dart';
 class LocalDatabaseService {
   /// Canonical Local Database Schema Version (Single Source of Truth).
   /// Increment this ONLY when modifying schema tables/columns and adding onUpgrade handlers.
-  static const int currentDatabaseVersion = 21;
+  static const int currentDatabaseVersion = 22;
 
   static Database? _db;
 
@@ -198,25 +198,30 @@ class LocalDatabaseService {
 
         // ErrorRequests table removed - functionality moved to error_catalog
 
-        // Local error catalog (subset or copy from main, if needed)
+        // Local error catalog (independent per assetType: door, window, rwa)
         await db.execute('''
           CREATE TABLE error_catalog (
             errorId INTEGER PRIMARY KEY AUTOINCREMENT,
-            code TEXT UNIQUE,
+            code TEXT NOT NULL,
             description TEXT,
             category TEXT,
             severity TEXT DEFAULT 'medium',
             recommendation TEXT DEFAULT '',
             normReference TEXT DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Approved',
-            assetType TEXT DEFAULT 'door',
+            assetType TEXT NOT NULL DEFAULT 'door',
             requestedBy TEXT,
             requestDate TEXT,
             sourceInspectionDoorId INTEGER,
             sourceInspectionWindowId INTEGER,
-            sourceInspectionRwaId INTEGER
+            sourceInspectionRwaId INTEGER,
+            UNIQUE(code, assetType)
           );
         ''');
+        await db.execute(
+            'CREATE INDEX idx_local_ec_code_asset ON error_catalog (code, assetType)');
+        await db.execute(
+            'CREATE INDEX idx_local_ec_asset ON error_catalog (assetType)');
 
         // RWA-Systeme tables (local copy)
         await db.execute('''
@@ -801,6 +806,67 @@ class LocalDatabaseService {
             print('Local DB migration warning (v21 buildingSection): $e');
           }
         }
+
+        if (oldVersion < 22) {
+          try {
+            await db.execute('DROP TABLE IF EXISTS error_catalog_v22');
+            await db.execute('''
+              CREATE TABLE error_catalog_v22 (
+                errorId INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL,
+                description TEXT,
+                category TEXT,
+                severity TEXT DEFAULT 'medium',
+                recommendation TEXT DEFAULT '',
+                normReference TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'Approved',
+                assetType TEXT NOT NULL DEFAULT 'door',
+                requestedBy TEXT,
+                requestDate TEXT,
+                sourceInspectionDoorId INTEGER,
+                sourceInspectionWindowId INTEGER,
+                sourceInspectionRwaId INTEGER,
+                UNIQUE(code, assetType)
+              );
+            ''');
+            await db.execute('''
+              INSERT OR IGNORE INTO error_catalog_v22 (
+                errorId, code, description, category, severity, recommendation,
+                normReference, status, assetType, requestedBy, requestDate,
+                sourceInspectionDoorId, sourceInspectionWindowId, sourceInspectionRwaId
+              )
+              SELECT
+                errorId,
+                COALESCE(code, ''),
+                description,
+                category,
+                COALESCE(severity, 'medium'),
+                COALESCE(recommendation, ''),
+                COALESCE(normReference, ''),
+                COALESCE(status, 'Approved'),
+                LOWER(COALESCE(NULLIF(TRIM(assetType), ''), 'door')),
+                requestedBy,
+                requestDate,
+                sourceInspectionDoorId,
+                sourceInspectionWindowId,
+                sourceInspectionRwaId
+              FROM error_catalog
+            ''');
+            await db.execute('DROP TABLE error_catalog');
+            await db.execute(
+                'ALTER TABLE error_catalog_v22 RENAME TO error_catalog');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_ec_code_asset ON error_catalog (code, assetType)');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_ec_asset ON error_catalog (assetType)');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_ec_description ON error_catalog (description)');
+            print(
+                '[LocalDatabaseService] Local Database upgraded to version 22: error_catalog migrated to UNIQUE(code, assetType).');
+          } catch (e) {
+            print('Local DB migration warning (v22 error_catalog): $e');
+          }
+        }
       },
     );
 
@@ -1122,14 +1188,16 @@ class LocalDatabaseService {
         await _batchInsertCatalog(
             txn, masterCatalog, ConflictAlgorithm.replace);
 
-        // Build a code → local errorId mapping for FK remapping
+        // Build a `(assetType|code) -> local errorId` mapping for FK remapping
         final localCatalogRows = await txn.query('error_catalog');
         final Map<String, int> codeToLocalErrorId = {};
         for (final row in localCatalogRows) {
           final code = row['code'] as String? ?? '';
+          final assetType =
+              _normalizeCatalogAssetType(row['assetType']?.toString());
           final localId = row['errorId'] as int;
           if (code.isNotEmpty) {
-            codeToLocalErrorId[code] = localId;
+            codeToLocalErrorId['$assetType|$code'] = localId;
           }
         }
 
@@ -1139,11 +1207,11 @@ class LocalDatabaseService {
             ..remove('code')
             ..remove('description');
 
-          // Remap errorId to the local catalog's ID using the errorCode natural key
+          // Remap errorId to the local door catalog's ID using the errorCode natural key
           final String errorCode = data['errorCode'] as String? ?? '';
           if (errorCode.isNotEmpty &&
-              codeToLocalErrorId.containsKey(errorCode)) {
-            data['errorId'] = codeToLocalErrorId[errorCode];
+              codeToLocalErrorId.containsKey('door|$errorCode')) {
+            data['errorId'] = codeToLocalErrorId['door|$errorCode'];
           }
 
           await txn.insert('inspection_door_errors', data,
@@ -1535,7 +1603,10 @@ class LocalDatabaseService {
       FROM windows w
       INNER JOIN inspection_windows iw ON w.id = iw.windowId
       LEFT JOIN inspection_window_errors iwe ON iw.id = iwe.inspectionWindowId
-      LEFT JOIN error_catalog ec ON (iwe.errorId = ec.errorId OR (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
+      )
       WHERE iw.inspectionId IN ($idString)
         AND (
           w.windowNumber LIKE ? 
@@ -1640,7 +1711,10 @@ class LocalDatabaseService {
         ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_windows iw
       LEFT JOIN inspection_window_errors iwe ON iw.id = iwe.inspectionWindowId
-      LEFT JOIN error_catalog ec ON (iwe.errorId = ec.errorId OR (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
+      )
       WHERE iw.inspectionId = ?
       GROUP BY iw.windowId
     ''', [inspectionId]);
@@ -1763,9 +1837,9 @@ class LocalDatabaseService {
           ec.recommendation AS catalogRecommendation,
           ec.normReference AS catalogNormReference
         FROM inspection_window_errors iwe
-        LEFT JOIN error_catalog ec ON (
-          iwe.errorId = ec.errorId OR 
-          (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code)
+        LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+          (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+          (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
         )
         WHERE iwe.inspectionWindowId = ?
       ''', [junctionId]);
@@ -2007,7 +2081,10 @@ class LocalDatabaseService {
     return await db.rawQuery('''
       SELECT iwe.*, ec.code, ec.description, ec.category
       FROM inspection_window_errors iwe
-      LEFT JOIN error_catalog ec ON (iwe.errorId = ec.errorId OR (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
+      )
       WHERE iwe.inspectionWindowId IN ($idString)
     ''');
   }
@@ -2375,7 +2452,7 @@ class LocalDatabaseService {
       final matches = await db.query(
         'error_catalog',
         columns: ['errorId'],
-        where: 'code = ?',
+        where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'rwa'",
         whereArgs: [error.errorCode],
         limit: 1,
       );
@@ -2734,7 +2811,10 @@ class LocalDatabaseService {
       FROM doors d
       INNER JOIN inspection_doors id ON d.id = id.doorId
       LEFT JOIN inspection_door_errors ide ON id.id = ide.inspectionDoorId
-      LEFT JOIN error_catalog ec ON (ide.errorId = ec.errorId OR (ide.errorCode IS NOT NULL AND ide.errorCode != '' AND ide.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+      )
       WHERE id.inspectionId = ?
         AND (
           d.doorNumber LIKE ? 
@@ -2828,7 +2908,10 @@ class LocalDatabaseService {
         ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_doors id
       LEFT JOIN inspection_door_errors ide ON id.id = ide.inspectionDoorId
-      LEFT JOIN error_catalog ec ON (ide.errorId IS NOT NULL AND ide.errorId = ec.errorId) OR (ide.errorId IS NULL AND ide.errorCode != '' AND ide.errorCode = ec.code)
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+      )
       WHERE id.inspectionId = ?
       GROUP BY id.doorId
     ''', [inspectionId]);
@@ -3772,7 +3855,12 @@ class LocalDatabaseService {
     return ErrorCatalog.fromMap(maps.first);
   }
 
-  /// Insert a list of error catalog items into the local DB.
+  static String _normalizeCatalogAssetType(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    return normalized.isEmpty ? 'door' : normalized;
+  }
+
+  /// Insert a list of error catalog items into the local DB, strictly scoped by `(code, assetType)`.
   /// Used for synchronizing from the Main DB or saving provisional local errors.
   static Future<void> insertErrorCatalogItems(List<ErrorCatalog> items) async {
     final db = await getDb();
@@ -3782,22 +3870,95 @@ class LocalDatabaseService {
     print('Inserted ${items.length} error catalog items into local DB.');
   }
 
-  // This helper method needs to be inside the class.
+  // Upserts catalog entries scoped strictly by (code, assetType) so Door, Window, and RWA
+  // catalogs remain completely independent even when sharing identical error codes.
   static Future<void> _batchInsertCatalog(DatabaseExecutor db,
       List<ErrorCatalog> items, ConflictAlgorithm algorithm) async {
-    final batch = db.batch();
     for (final item in items) {
-      final data = item.toMap();
-      batch.insert('error_catalog', data, conflictAlgorithm: algorithm);
+      final assetType = _normalizeCatalogAssetType(item.assetType);
+      final data = item.copyWith(assetType: assetType).toMap();
+      final existing = await db.query(
+        'error_catalog',
+        columns: ['errorId'],
+        where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [item.code, assetType],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final existingId = existing.first['errorId'] as int;
+        final updateData = Map<String, dynamic>.from(data)..remove('errorId');
+        await db.update(
+          'error_catalog',
+          updateData,
+          where: 'errorId = ?',
+          whereArgs: [existingId],
+        );
+      } else {
+        final insertData = Map<String, dynamic>.from(data);
+        if (insertData['errorId'] != null) {
+          final idConflict = await db.query(
+            'error_catalog',
+            columns: ['errorId'],
+            where: 'errorId = ?',
+            whereArgs: [insertData['errorId']],
+            limit: 1,
+          );
+          if (idConflict.isNotEmpty) {
+            insertData.remove('errorId');
+          }
+        }
+        await db.insert('error_catalog', insertData,
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
     }
-    await batch.commit(noResult: true);
   }
 
-  /// Inserts or replaces a single error catalog entry into local DB.
+  /// Inserts or updates a single error catalog entry into local DB scoped by `(code, assetType)`.
   static Future<void> insertErrorCatalog(ErrorCatalog item) async {
     final db = await getDb();
-    await db.insert('error_catalog', item.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace);
+    final assetType = _normalizeCatalogAssetType(item.assetType);
+    final data = item.copyWith(assetType: assetType).toMap();
+    if (item.errorId != null) {
+      final existingById = await db.query(
+        'error_catalog',
+        columns: ['errorId'],
+        where: 'errorId = ?',
+        whereArgs: [item.errorId],
+        limit: 1,
+      );
+      if (existingById.isNotEmpty) {
+        final updateData = Map<String, dynamic>.from(data)..remove('errorId');
+        await db.update(
+          'error_catalog',
+          updateData,
+          where: 'errorId = ?',
+          whereArgs: [item.errorId],
+        );
+        return;
+      }
+    }
+
+    final existingByCodeAndAsset = await db.query(
+      'error_catalog',
+      columns: ['errorId'],
+      where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+      whereArgs: [item.code, assetType],
+      limit: 1,
+    );
+    if (existingByCodeAndAsset.isNotEmpty) {
+      final existingId = existingByCodeAndAsset.first['errorId'] as int;
+      final updateData = Map<String, dynamic>.from(data)..remove('errorId');
+      await db.update(
+        'error_catalog',
+        updateData,
+        where: 'errorId = ?',
+        whereArgs: [existingId],
+      );
+      return;
+    }
+
+    await db.insert('error_catalog', data,
+        conflictAlgorithm: ConflictAlgorithm.abort);
   }
 
   /// Closes the database connection to allow file-level operations.
@@ -4193,23 +4354,37 @@ class LocalDatabaseService {
           ));
         }
 
-        // 1. Merge catalog
+        // 1. Merge catalog strictly scoped by (code, assetType)
         final localCatalogColumns =
             await _getTableColumns(txn, 'error_catalog');
         final catalogList =
             pCatalog.map((m) => ErrorCatalog.fromMap(m)).toList();
         for (var cat in catalogList) {
-          final existing = await txn.query('error_catalog',
-              where: 'code = ?', whereArgs: [cat.code], limit: 1);
+          final assetType = _normalizeCatalogAssetType(cat.assetType);
+          final existing = await txn.query(
+            'error_catalog',
+            columns: ['errorId'],
+            where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+            whereArgs: [cat.code, assetType],
+            limit: 1,
+          );
           if (existing.isEmpty && cat.status == 'Pending') {
             newCatalogProposals.add('${cat.code}: ${cat.description}');
           }
-        }
-        for (final cat in catalogList) {
-          final catData = cat.toMap();
+          final catData = cat.copyWith(assetType: assetType).toMap()
+            ..remove('errorId');
           catData.removeWhere((k, _) => !localCatalogColumns.contains(k));
-          await txn.insert('error_catalog', catData,
-              conflictAlgorithm: ConflictAlgorithm.replace);
+          if (existing.isNotEmpty) {
+            await txn.update(
+              'error_catalog',
+              catData,
+              where: 'errorId = ?',
+              whereArgs: [existing.first['errorId']],
+            );
+          } else {
+            await txn.insert('error_catalog', catData,
+                conflictAlgorithm: ConflictAlgorithm.ignore);
+          }
         }
 
         // 2. Merge inspections

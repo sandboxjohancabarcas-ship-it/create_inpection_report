@@ -374,8 +374,8 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       );
 
       final allCatalog = widget.isManagerMode
-          ? await DatabaseService.getAllErrorCatalog()
-          : await LocalDatabaseService.getAllErrorCatalog();
+          ? await DatabaseService.getAllErrorCatalog(assetType: 'door')
+          : await LocalDatabaseService.getAllErrorCatalog(assetType: 'door');
 
       if (junctionResults.isNotEmpty) {
         final rawAtt = (junctionResults.first['attachments'] ?? '').toString();

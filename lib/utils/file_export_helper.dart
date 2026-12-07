@@ -111,20 +111,39 @@ class FileExportHelper {
       return null; // User dismissed or cancelled the save dialog
     }
 
-    // On desktop platforms (Windows, Linux, macOS) or certain Android targets where saveFile
-    // returns a physical filesystem path but doesn't write bytes automatically:
+    // On desktop platforms (Windows, Linux, macOS), FilePicker.platform.saveFile only
+    // returns the selected destination path without writing bytes. Always write bytes on
+    // desktop so overwriting an existing non-empty file succeeds instead of keeping stale data.
+    // On mobile (Android SAF / iOS), saveFile already writes bytes when non-empty.
     if (bytes != null && selectedPath.isNotEmpty) {
-      try {
-        final targetFile = File(selectedPath);
-        if (!await targetFile.exists() || (await targetFile.length()) == 0) {
-          await targetFile.writeAsBytes(bytes, flush: true);
-        }
-      } catch (e) {
-        debugPrint('FileExportHelper target write notice: $e');
-      }
+      await writeBytesToTargetPath(selectedPath, bytes);
     }
 
     return selectedPath;
+  }
+
+  /// Writes [bytes] to [selectedPath].
+  /// On Desktop platforms (Windows/Linux/macOS), always writes (overwriting any existing
+  /// file) because the OS save dialog only returns the target path without writing bytes.
+  /// On Mobile platforms (Android SAF/iOS), only writes if the target file does not yet
+  /// exist or is 0 bytes (to avoid clobbering SAF-written streams).
+  static Future<void> writeBytesToTargetPath(
+    String selectedPath,
+    Uint8List bytes, {
+    bool? isDesktopOverride,
+  }) async {
+    try {
+      final targetFile = File(selectedPath);
+      final bool isDesktop = isDesktopOverride ??
+          (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+      if (isDesktop ||
+          !await targetFile.exists() ||
+          (await targetFile.length()) == 0) {
+        await targetFile.writeAsBytes(bytes, flush: true);
+      }
+    } catch (e) {
+      debugPrint('FileExportHelper target write notice: $e');
+    }
   }
 
   /// Creates a temporary file path inside the system temporary directory.
