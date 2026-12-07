@@ -385,7 +385,7 @@ class RwaExcelImporter {
       if (room.isEmpty) room = _getJoinedProp(propMap, 'Raum');
       if (room.isEmpty) {
         final rMatch =
-            RegExp(r'Anlage\s+\d+?\s*-\s*([^\n\r]+)', caseSensitive: false)
+            RegExp(r'Anlage[ \t]+\d+?[ \t]*-[ \t]*([^\n\r]+)', caseSensitive: false)
                 .firstMatch(objectAddress);
         if (rMatch != null) room = rMatch.group(1)!.trim();
       }
@@ -470,52 +470,97 @@ class RwaExcelImporter {
 
       // Create or update Master RWA Asset on the first sheet (or update with latest specs)
       if (rwaSystemId == null) {
-        // Derive system alias from filename or room/building
-        String alias = p
-            .basenameWithoutExtension(fileName)
-            .replaceAll(RegExp(r'\.xlsx|\.xlsm', caseSensitive: false), '')
-            .replaceAll('Wartungsprotokoll RWA', '')
-            .replaceAll('Wartungsprotokoll', '')
-            .replaceAll(projectNumber, '')
-            .replaceAll(RegExp(r'[_-]+'), ' ')
-            .trim();
-        if (alias.isEmpty) {
-          final secToken =
-              BuildingSectionHelper.toAliasToken(sheetBuildingSection);
-          alias = room.isNotEmpty
-              ? (secToken.isNotEmpty ? '$secToken-$room' : room)
-              : (secToken.isNotEmpty
-                  ? 'RWA-$projectNumber-$secToken-01'
-                  : 'RWA-$projectNumber-01');
-        }
-
-        final initialRwa = RwaSystem(
+        // Build stable alias from Project Number + Address + Building/Floor/Room
+        // (never Auftragsnummer, "RWA", or "Kunde")
+        String alias = RwaSystem.generateAlias(
           projectNumber: projectNumber,
-          systemAlias: alias,
-          systemType: systemType,
           objectAddress: objectAddress,
           building: building,
           floor: floor,
           room: room,
-          centralType: centralType,
-          fireButtonSpec: fireButtonSpec,
-          smokeDetectorSpec: smokeDetectorSpec,
-          actuatorSpec: actuatorSpec,
-          ventilationButtonSpec: ventilationButtonSpec,
-          emergencyPowerSpec: emergencyPowerSpec,
-          co2BottleSpec: co2BottleSpec,
-          thermalBottleSpec: thermalBottleSpec,
-          rwaFlapSpec: rwaFlapSpec,
-          ventilationFlapSpec: ventilationFlapSpec,
-          damperSpec: damperSpec,
-          systemFunctionOK: true,
         );
+        if (alias.isEmpty) {
+          alias = await DatabaseService.ensureUniqueRwaAlias('000000');
+        }
 
-        rwaSystemId = await DatabaseService.insertRwaSystem(initialRwa);
-        currentRwa = initialRwa.copyWith(id: rwaSystemId);
-        rwaSystemsImported++;
-        logs.add(
-            'RWA-Anlage angelegt (ID: $rwaSystemId, Alias: "$alias", Projekt: $projectNumber)');
+        // Reuse existing RWA system if same stable alias already exists in Master DB
+        // (preserves scanned physical barcode & links new inspections to same asset)
+        final existingRwa = await DatabaseService.getRwaSystemByAlias(alias);
+        if (existingRwa != null && existingRwa.id != null) {
+          rwaSystemId = existingRwa.id!;
+          currentRwa = existingRwa.copyWith(
+            objectAddress: objectAddress.isNotEmpty
+                ? objectAddress
+                : existingRwa.objectAddress,
+            building: building.isNotEmpty ? building : existingRwa.building,
+            floor: floor.isNotEmpty ? floor : existingRwa.floor,
+            room: room.isNotEmpty ? room : existingRwa.room,
+            systemType:
+                systemType.isNotEmpty ? systemType : existingRwa.systemType,
+            centralType:
+                centralType.isNotEmpty ? centralType : existingRwa.centralType,
+            fireButtonSpec: fireButtonSpec.isNotEmpty
+                ? fireButtonSpec
+                : existingRwa.fireButtonSpec,
+            smokeDetectorSpec: smokeDetectorSpec.isNotEmpty
+                ? smokeDetectorSpec
+                : existingRwa.smokeDetectorSpec,
+            actuatorSpec: actuatorSpec.isNotEmpty
+                ? actuatorSpec
+                : existingRwa.actuatorSpec,
+            ventilationButtonSpec: ventilationButtonSpec.isNotEmpty
+                ? ventilationButtonSpec
+                : existingRwa.ventilationButtonSpec,
+            emergencyPowerSpec: emergencyPowerSpec.isNotEmpty
+                ? emergencyPowerSpec
+                : existingRwa.emergencyPowerSpec,
+            co2BottleSpec: co2BottleSpec.isNotEmpty
+                ? co2BottleSpec
+                : existingRwa.co2BottleSpec,
+            thermalBottleSpec: thermalBottleSpec.isNotEmpty
+                ? thermalBottleSpec
+                : existingRwa.thermalBottleSpec,
+            rwaFlapSpec:
+                rwaFlapSpec.isNotEmpty ? rwaFlapSpec : existingRwa.rwaFlapSpec,
+            ventilationFlapSpec: ventilationFlapSpec.isNotEmpty
+                ? ventilationFlapSpec
+                : existingRwa.ventilationFlapSpec,
+            damperSpec:
+                damperSpec.isNotEmpty ? damperSpec : existingRwa.damperSpec,
+          );
+          await DatabaseService.updateRwaSystem(currentRwa);
+          logs.add(
+              'Bestehende RWA-Anlage wiederverwendet (ID: $rwaSystemId, Alias: "${currentRwa.displayAlias}", Projekt: $projectNumber)');
+        } else {
+          final initialRwa = RwaSystem(
+            projectNumber: projectNumber,
+            systemAlias: alias,
+            provisionalAlias: alias,
+            systemType: systemType,
+            objectAddress: objectAddress,
+            building: building,
+            floor: floor,
+            room: room,
+            centralType: centralType,
+            fireButtonSpec: fireButtonSpec,
+            smokeDetectorSpec: smokeDetectorSpec,
+            actuatorSpec: actuatorSpec,
+            ventilationButtonSpec: ventilationButtonSpec,
+            emergencyPowerSpec: emergencyPowerSpec,
+            co2BottleSpec: co2BottleSpec,
+            thermalBottleSpec: thermalBottleSpec,
+            rwaFlapSpec: rwaFlapSpec,
+            ventilationFlapSpec: ventilationFlapSpec,
+            damperSpec: damperSpec,
+            systemFunctionOK: true,
+          );
+
+          rwaSystemId = await DatabaseService.insertRwaSystem(initialRwa);
+          currentRwa = initialRwa.copyWith(id: rwaSystemId);
+          rwaSystemsImported++;
+          logs.add(
+              'RWA-Anlage angelegt (ID: $rwaSystemId, Alias: "$alias", Projekt: $projectNumber)');
+        }
       } else {
         // Update specs from subsequent sheets if they have more detailed information
         currentRwa = currentRwa!.copyWith(

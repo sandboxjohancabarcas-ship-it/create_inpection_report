@@ -1731,26 +1731,42 @@ class DatabaseService {
     return RwaSystem.fromMap(maps.first);
   }
 
-  static Future<RwaSystem?> findRwaSystemByBarcode(String barcode,
-      {String? projectNumber}) async {
+  static Future<RwaSystem?> findRwaSystemByBarcode(
+    String barcode, {
+    String? projectNumber,
+    int? excludeRwaSystemId,
+  }) async {
     final db = await getDb();
     final clean = barcode.trim();
     if (clean.isEmpty) return null;
 
+    final String exactWhere = excludeRwaSystemId != null
+        ? '(systemAlias = ? OR provisionalAlias = ?) AND id != ?'
+        : 'systemAlias = ? OR provisionalAlias = ?';
+    final List<dynamic> exactArgs = excludeRwaSystemId != null
+        ? [clean, clean, excludeRwaSystemId]
+        : [clean, clean];
+
     final exact = await db.query(
       'rwa_systems',
-      where: 'systemAlias = ? OR provisionalAlias = ?',
-      whereArgs: [clean, clean],
+      where: exactWhere,
+      whereArgs: exactArgs,
       limit: 1,
     );
     if (exact.isNotEmpty) return RwaSystem.fromMap(exact.first);
 
     if (projectNumber != null && projectNumber.trim().isNotEmpty) {
+      final String projWhere = excludeRwaSystemId != null
+          ? 'projectNumber = ? AND (systemAlias LIKE ? OR provisionalAlias LIKE ?) AND id != ?'
+          : 'projectNumber = ? AND (systemAlias LIKE ? OR provisionalAlias LIKE ?)';
+      final List<dynamic> projArgs = excludeRwaSystemId != null
+          ? [projectNumber.trim(), '%$clean%', '%$clean%', excludeRwaSystemId]
+          : [projectNumber.trim(), '%$clean%', '%$clean%'];
+
       final inProj = await db.query(
         'rwa_systems',
-        where:
-            'projectNumber = ? AND (systemAlias LIKE ? OR provisionalAlias LIKE ?)',
-        whereArgs: [projectNumber.trim(), '%$clean%', '%$clean%'],
+        where: projWhere,
+        whereArgs: projArgs,
         limit: 1,
       );
       if (inProj.isNotEmpty) return RwaSystem.fromMap(inProj.first);
@@ -1758,6 +1774,8 @@ class DatabaseService {
     return null;
   }
 
+  /// Updates the systemAlias (barcode) for a specific RWA system in Master DB.
+  /// Preserves the existing alias into provisionalAlias if provisionalAlias is not set.
   static Future<int> updateRwaSystemAlias(int rwaId, String newAlias) async {
     final db = await getDb();
     final cleanAlias = newAlias.trim();
@@ -1766,8 +1784,8 @@ class DatabaseService {
       final conflict = await db.query(
         'rwa_systems',
         columns: ['id'],
-        where: 'systemAlias = ? AND id != ?',
-        whereArgs: [cleanAlias, rwaId],
+        where: '(systemAlias = ? OR provisionalAlias = ?) AND id != ?',
+        whereArgs: [cleanAlias, cleanAlias, rwaId],
         limit: 1,
       );
       if (conflict.isNotEmpty) {
@@ -1776,12 +1794,47 @@ class DatabaseService {
       }
     }
 
+    final current = await getRwaSystemById(rwaId);
+    final String? provisional = (current != null &&
+            current.provisionalAlias != null &&
+            current.provisionalAlias!.trim().isNotEmpty)
+        ? current.provisionalAlias
+        : (current?.systemAlias != null &&
+                current!.systemAlias!.trim().isNotEmpty)
+            ? current.systemAlias
+            : (cleanAlias.isNotEmpty ? cleanAlias : null);
+
     return await db.update(
       'rwa_systems',
-      {'systemAlias': cleanAlias.isEmpty ? null : cleanAlias},
+      {
+        'systemAlias': cleanAlias.isEmpty ? null : cleanAlias,
+        'provisionalAlias': provisional,
+      },
       where: 'id = ?',
       whereArgs: [rwaId],
     );
+  }
+
+  /// Ensures an auto-generated RWA alias is unique in Master DB by appending
+  /// `-2`, `-3`, etc. if [baseAlias] is already taken by another RWA system.
+  static Future<String> ensureUniqueRwaAlias(
+    String baseAlias, {
+    int? excludeRwaSystemId,
+  }) async {
+    final cleanBase = baseAlias.trim();
+    if (cleanBase.isEmpty) return '';
+
+    String candidate = cleanBase;
+    int suffix = 2;
+    while (await findRwaSystemByBarcode(
+          candidate,
+          excludeRwaSystemId: excludeRwaSystemId,
+        ) !=
+        null) {
+      candidate = '$cleanBase-$suffix';
+      suffix++;
+    }
+    return candidate;
   }
 
   static Future<int> insertInspectionRwa(Map<String, dynamic> data) async {

@@ -3,6 +3,7 @@ import '../models/models.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../services/rwa_options_service.dart';
+import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/editable_dropdown_field.dart';
 
 class NewRwaPage extends StatefulWidget {
@@ -26,7 +27,10 @@ class NewRwaPage extends StatefulWidget {
 class _NewRwaPageState extends State<NewRwaPage> {
   final _formKey = GlobalKey<FormState>();
 
-  late TextEditingController _aliasCtrl;
+  late TextEditingController _provisionalAliasCtrl;
+  late TextEditingController _barcodeCtrl;
+  bool _isBarcodeManuallyEdited = false;
+  bool _isProvisionalAliasManuallyEdited = false;
   late TextEditingController _objectAddressCtrl;
   late TextEditingController _buildingCtrl;
   late TextEditingController _floorCtrl;
@@ -58,21 +62,48 @@ class _NewRwaPageState extends State<NewRwaPage> {
   Future<void> _initFields() async {
     final existing = widget.rwaSystem;
 
-    // Load inspection projectNumber if creating new
+    // Load inspection projectNumber & objectAddress if creating new
+    String initialAddress = existing?.objectAddress ?? '';
     if (existing == null) {
-      if (widget.isManagerMode) {
-        final insp = await DatabaseService.getInspectionById(widget.inspectionId);
-        _projectNumber = insp?['projectNumber'] ?? '';
-      } else {
-        final insp = await LocalDatabaseService.getInspectionById(widget.inspectionId);
-        _projectNumber = insp?['projectNumber'] ?? '';
+      final insp = widget.isManagerMode
+          ? await DatabaseService.getInspectionById(widget.inspectionId)
+          : await LocalDatabaseService.getInspectionById(widget.inspectionId);
+      _projectNumber = (insp?['projectNumber'] ?? '').toString();
+      if (initialAddress.isEmpty) {
+        initialAddress = (insp?['objectAddress'] ?? '').toString();
       }
     } else {
       _projectNumber = existing.projectNumber;
     }
 
-    _aliasCtrl = TextEditingController(text: existing?.systemAlias ?? '');
-    _objectAddressCtrl = TextEditingController(text: existing?.objectAddress ?? '');
+    final existingProv = existing?.provisionalAlias?.trim() ?? '';
+    final existingBarcode = existing?.systemAlias?.trim() ?? '';
+    String initialProv = existingProv.isNotEmpty
+        ? existingProv
+        : (existingBarcode.isNotEmpty
+            ? existingBarcode
+            : RwaSystem.generateAlias(
+                projectNumber: _projectNumber,
+                objectAddress: initialAddress,
+                building: existing?.building ?? '',
+                floor: existing?.floor ?? '',
+                room: existing?.room ?? '',
+              ));
+    if (existing == null && initialProv.isNotEmpty) {
+      initialProv = widget.isManagerMode
+          ? await DatabaseService.ensureUniqueRwaAlias(initialProv)
+          : await LocalDatabaseService.ensureUniqueRwaAlias(initialProv);
+    }
+    final initialBarcode =
+        existingBarcode.isNotEmpty ? existingBarcode : initialProv;
+
+    _provisionalAliasCtrl = TextEditingController(text: initialProv);
+    _barcodeCtrl = TextEditingController(text: initialBarcode);
+    _isBarcodeManuallyEdited = existingBarcode.isNotEmpty;
+    _isProvisionalAliasManuallyEdited =
+        existing != null && (existingProv.isNotEmpty || existingBarcode.isNotEmpty);
+
+    _objectAddressCtrl = TextEditingController(text: initialAddress);
     _buildingCtrl = TextEditingController(text: existing?.building ?? '');
     _floorCtrl = TextEditingController(text: existing?.floor ?? '');
     _roomCtrl = TextEditingController(text: existing?.room ?? '');
@@ -94,9 +125,100 @@ class _NewRwaPageState extends State<NewRwaPage> {
     setState(() => _isLoading = false);
   }
 
+  void _onAutoAliasUpdate() {
+    final gen = RwaSystem.generateAlias(
+      projectNumber: _projectNumber,
+      objectAddress: _objectAddressCtrl.text.trim(),
+      building: _buildingCtrl.text.trim(),
+      floor: _floorCtrl.text.trim(),
+      room: _roomCtrl.text.trim(),
+    );
+    if (!_isProvisionalAliasManuallyEdited) {
+      _provisionalAliasCtrl.text = gen;
+    }
+    if (!_isBarcodeManuallyEdited) {
+      _barcodeCtrl.text = _provisionalAliasCtrl.text.trim().isNotEmpty
+          ? _provisionalAliasCtrl.text.trim()
+          : gen;
+    }
+  }
+
+  /// Checks if the entered or scanned barcode is already assigned to another RWA system.
+  Future<bool> _validateBarcodeUniqueness([String? customBarcode]) async {
+    final barcodeToTest = (customBarcode ?? _barcodeCtrl.text).trim();
+    if (barcodeToTest.isEmpty) return true;
+
+    final RwaSystem? existingSystem = widget.isManagerMode
+        ? await DatabaseService.findRwaSystemByBarcode(
+            barcodeToTest,
+            excludeRwaSystemId: widget.rwaSystem?.id,
+          )
+        : await LocalDatabaseService.findRwaSystemByBarcode(
+            barcodeToTest,
+            excludeRwaSystemId: widget.rwaSystem?.id,
+          );
+
+    if (existingSystem != null) {
+      if (mounted) {
+        final sysDesc = existingSystem.displayAlias;
+        final locationInfo = [
+          if (existingSystem.building.isNotEmpty) existingSystem.building,
+          if (existingSystem.floor.isNotEmpty) existingSystem.floor,
+          if (existingSystem.room.isNotEmpty) existingSystem.room,
+        ].join(', ');
+        final locationText = locationInfo.isNotEmpty ? ' ($locationInfo)' : '';
+
+        await showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.red, size: 28),
+                SizedBox(width: 8),
+                Expanded(child: Text('Barcode bereits vergeben')),
+              ],
+            ),
+            content: Text(
+              'Der Barcode "$barcodeToTest" wird bereits für RWA-Anlage "$sysDesc"$locationText verwendet.\n\n'
+              'Ein Barcode darf nicht mehrfach vergeben werden.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _scanBarcode() async {
+    if (widget.isReadOnly) return;
+    final scanned = await BarcodeScannerDialog.show(
+      context,
+      title: 'RWA-Barcode scannen',
+    );
+    if (scanned != null && scanned.trim().isNotEmpty) {
+      final cleanScan = scanned.trim();
+      final isUnique = await _validateBarcodeUniqueness(cleanScan);
+      if (!isUnique) return;
+      if (mounted) {
+        setState(() {
+          _barcodeCtrl.text = cleanScan;
+          _isBarcodeManuallyEdited = true;
+        });
+      }
+    }
+  }
+
   @override
   void dispose() {
-    _aliasCtrl.dispose();
+    _provisionalAliasCtrl.dispose();
+    _barcodeCtrl.dispose();
     _objectAddressCtrl.dispose();
     _buildingCtrl.dispose();
     _floorCtrl.dispose();
@@ -106,19 +228,54 @@ class _NewRwaPageState extends State<NewRwaPage> {
   }
 
   Future<void> _save() async {
+    if (widget.isReadOnly) return;
     if (!_formKey.currentState!.validate()) return;
 
-    final alias = _aliasCtrl.text.trim();
     final address = _objectAddressCtrl.text.trim();
     final building = _buildingCtrl.text.trim();
     final floor = _floorCtrl.text.trim();
     final room = _roomCtrl.text.trim();
     final notes = _notesCtrl.text.trim();
 
+    String prov = _provisionalAliasCtrl.text.trim();
+    String barcode = _barcodeCtrl.text.trim();
+    if (prov.isEmpty && barcode.isNotEmpty) {
+      prov = barcode;
+    } else if (prov.isEmpty) {
+      prov = RwaSystem.generateAlias(
+        projectNumber: _projectNumber,
+        objectAddress: address,
+        building: building,
+        floor: floor,
+        room: room,
+      );
+    }
+
+    // Deduplicate auto-generated alias for brand-new systems when not manually edited
+    if (widget.rwaSystem == null &&
+        !_isProvisionalAliasManuallyEdited &&
+        !_isBarcodeManuallyEdited &&
+        prov.isNotEmpty) {
+      final uniqueProv = widget.isManagerMode
+          ? await DatabaseService.ensureUniqueRwaAlias(prov)
+          : await LocalDatabaseService.ensureUniqueRwaAlias(prov);
+      prov = uniqueProv;
+      barcode = uniqueProv;
+      _provisionalAliasCtrl.text = uniqueProv;
+      _barcodeCtrl.text = uniqueProv;
+    } else if (barcode.isEmpty) {
+      barcode = prov;
+    }
+
+    if (!await _validateBarcodeUniqueness(barcode)) {
+      return;
+    }
+
     final rwa = RwaSystem(
       id: widget.rwaSystem?.id,
       projectNumber: _projectNumber.isNotEmpty ? _projectNumber : 'P-RWA',
-      systemAlias: alias.isNotEmpty ? alias : null,
+      systemAlias: barcode.isNotEmpty ? barcode : null,
+      provisionalAlias: prov.isNotEmpty ? prov : null,
       systemType: _systemType.isNotEmpty ? _systemType : 'elektromotorisch',
       objectAddress: address,
       building: building,
@@ -206,16 +363,57 @@ class _NewRwaPageState extends State<NewRwaPage> {
                   children: [
                     const Text('Standort & Identifikation', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     const SizedBox(height: 12),
+                    // Alias (Generated/Permanent Alias — Manager editable, Inspector read-only)
                     TextFormField(
-                      controller: _aliasCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Anlagen-Alias / Bezeichnung (z.B. Treppenhaus Ost)',
-                        border: OutlineInputBorder(),
+                      controller: _provisionalAliasCtrl,
+                      enabled: widget.isManagerMode && !widget.isReadOnly,
+                      onChanged: (val) {
+                        _isProvisionalAliasManuallyEdited =
+                            val.trim().isNotEmpty;
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Alias',
+                        hintText: 'z. B. 000893-HoheScharStr36-G-TH2',
+                        helperText: widget.isManagerMode
+                            ? 'Automatisch erzeugter Alias (vom Manager bearbeitbar)'
+                            : 'Automatisch erzeugter Alias (schreibgeschützt für Inspektor)',
+                        prefixIcon: const Icon(Icons.pin, color: Colors.grey),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
+                    TextFormField(
+                      controller: _barcodeCtrl,
+                      enabled: !widget.isReadOnly,
+                      maxLength: 32,
+                      onChanged: (val) {
+                        if (val.trim().isEmpty) {
+                          _isBarcodeManuallyEdited = false;
+                          _onAutoAliasUpdate();
+                        } else {
+                          _isBarcodeManuallyEdited = true;
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Barcode',
+                        helperText:
+                            'Physischer Barcode / QR-Code der RWA-Anlage (jederzeit bearbeitbar)',
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.qr_code_scanner,
+                              color: Colors.deepPurple),
+                          tooltip: 'Barcode / QR-Code scannen',
+                          onPressed: widget.isReadOnly ? null : _scanBarcode,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _objectAddressCtrl,
+                      enabled: !widget.isReadOnly,
+                      onChanged: (_) => _onAutoAliasUpdate(),
                       decoration: const InputDecoration(
                         labelText: 'Objektadresse',
                         border: OutlineInputBorder(),
@@ -227,6 +425,8 @@ class _NewRwaPageState extends State<NewRwaPage> {
                         Expanded(
                           child: TextFormField(
                             controller: _buildingCtrl,
+                            enabled: !widget.isReadOnly,
+                            onChanged: (_) => _onAutoAliasUpdate(),
                             decoration: const InputDecoration(labelText: 'Gebäude', border: OutlineInputBorder()),
                           ),
                         ),
@@ -234,6 +434,8 @@ class _NewRwaPageState extends State<NewRwaPage> {
                         Expanded(
                           child: TextFormField(
                             controller: _floorCtrl,
+                            enabled: !widget.isReadOnly,
+                            onChanged: (_) => _onAutoAliasUpdate(),
                             decoration: const InputDecoration(labelText: 'Geschoss', border: OutlineInputBorder()),
                           ),
                         ),
@@ -241,6 +443,8 @@ class _NewRwaPageState extends State<NewRwaPage> {
                         Expanded(
                           child: TextFormField(
                             controller: _roomCtrl,
+                            enabled: !widget.isReadOnly,
+                            onChanged: (_) => _onAutoAliasUpdate(),
                             decoration: const InputDecoration(labelText: 'Raum', border: OutlineInputBorder()),
                           ),
                         ),
