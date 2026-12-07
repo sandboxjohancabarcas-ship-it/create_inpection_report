@@ -8,14 +8,16 @@ import 'package:wartungstool/services/craftnote_credentials_service.dart';
 
 void main() {
   group('CraftnoteCredentialsService Tests', () {
-    setUp(() {
-      CraftnoteCredentialsService.resetToDefaults();
+    setUp(() async {
+      await CraftnoteCredentialsService.resetToDefaults();
     });
 
-    test('Initial defaults use configured default keys and isConfigured is true', () {
-      expect(CraftnoteCredentialsService.apiKey, '64045d24-397a-407b-b4ae-2ceef59018dd');
-      expect(CraftnoteCredentialsService.clientId, 'd04f732b-6c89-4804-97d8-63a0ea7c1199');
-      expect(CraftnoteCredentialsService.isConfigured, isTrue);
+    test('In non-release test environment, defaultTestMode is true and no hardcoded secrets are in source', () {
+      expect(CraftnoteCredentialsService.defaultTestMode, isTrue);
+      expect(CraftnoteCredentialsService.isTestMode, isTrue);
+      // Without --dart-define-from-file, compile-time defaults are empty (never hardcoded in Git)
+      expect(CraftnoteCredentialsService.defaultApiKey, isEmpty);
+      expect(CraftnoteCredentialsService.defaultClientId, isEmpty);
     });
 
     test('isConfigured is false for placeholder or empty keys', () {
