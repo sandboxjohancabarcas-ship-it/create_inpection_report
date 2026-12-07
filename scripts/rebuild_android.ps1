@@ -1,4 +1,4 @@
-# WartungsTool - Android Build Script with Automated Pre-Build Integration Test Gate
+﻿# WartungsTool - Android Build Script with Automated Pre-Build Integration Test Gate
 param(
     [switch]$SkipTests = $false,
     [switch]$Install = $false,
@@ -93,8 +93,15 @@ if (Test-Path $transformMain) {
     cmd /c "rd /s /q `"$transformMain`"" 2>$null
 }
 
-# Build with --no-build-cache flag
-flutter build apk --release --obfuscate --split-debug-info=build/app/outputs/symbols
+# Build with --no-build-cache flag and inject gitignored Craftnote secrets if present
+$apkBuildArgs = @("build", "apk", "--release", "--obfuscate", "--split-debug-info=build/app/outputs/symbols")
+if (Test-Path "$rootDir\craftnote_secrets.json") {
+    Write-Host "  Injecting Craftnote credentials from gitignored craftnote_secrets.json..." -ForegroundColor DarkGray
+    $apkBuildArgs += "--dart-define-from-file=craftnote_secrets.json"
+} else {
+    Write-Warning "craftnote_secrets.json not found in project root! Craftnote API credentials will not be bundled."
+}
+& flutter @apkBuildArgs
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "Android build completed successfully." -ForegroundColor Green

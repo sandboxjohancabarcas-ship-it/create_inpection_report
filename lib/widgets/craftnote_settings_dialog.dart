@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:wartungstool/services/craftnote_api_service.dart';
 import 'package:wartungstool/services/craftnote_credentials_service.dart';
 
-/// Modal dialog allowing users and managers to view and edit Craftnote API credentials,
-/// test cloud connectivity, and toggle the mock development adapter.
+/// Modal dialog allowing users and managers to configure Craftnote sync mode,
+/// base URL, target folder, and test connectivity.
+///
+/// Security Policy (P0-1): API Key and Client ID are injected securely at build time
+/// and are never exposed or editable in the user interface.
 class CraftnoteSettingsDialog extends StatefulWidget {
   const CraftnoteSettingsDialog({super.key});
 
@@ -22,14 +25,11 @@ class CraftnoteSettingsDialog extends StatefulWidget {
 class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
   final _formKey = GlobalKey<FormState>();
 
-  late TextEditingController _apiKeyController;
-  late TextEditingController _clientIdController;
   late TextEditingController _baseUrlController;
   late TextEditingController _folderController;
 
   bool _isMockMode = false;
-  bool _isTestMode = false;
-  bool _obscureApiKey = true;
+  bool _isTestMode = CraftnoteCredentialsService.defaultTestMode;
   bool _isTesting = false;
   bool _isSaving = false;
   String? _testStatusMessage;
@@ -38,10 +38,6 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
   @override
   void initState() {
     super.initState();
-    _apiKeyController =
-        TextEditingController(text: CraftnoteCredentialsService.apiKey);
-    _clientIdController =
-        TextEditingController(text: CraftnoteCredentialsService.clientId);
     _baseUrlController =
         TextEditingController(text: CraftnoteCredentialsService.baseUrl);
     _folderController =
@@ -52,8 +48,6 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
 
   @override
   void dispose() {
-    _apiKeyController.dispose();
-    _clientIdController.dispose();
     _baseUrlController.dispose();
     _folderController.dispose();
     super.dispose();
@@ -67,8 +61,6 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
 
     try {
       final tempService = CraftnoteApiService(
-        apiKey: _apiKeyController.text.trim(),
-        clientId: _clientIdController.text.trim(),
         baseUrl: _baseUrlController.text.trim(),
       );
 
@@ -94,8 +86,6 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
     setState(() => _isSaving = true);
     try {
       await CraftnoteCredentialsService.saveCredentials(
-        apiKey: _apiKeyController.text.trim(),
-        clientId: _clientIdController.text.trim(),
         folder: _folderController.text.trim(),
         baseUrl: _baseUrlController.text.trim(),
         mockMode: _isMockMode,
@@ -128,7 +118,7 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isPlaceholder = !CraftnoteCredentialsService.isConfigured;
+    final isConfigured = CraftnoteCredentialsService.isConfigured;
 
     return AlertDialog(
       title: Row(
@@ -147,31 +137,50 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (isPlaceholder)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.amber.shade50,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.amber.shade400),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.info_outline,
-                            color: Colors.amber.shade800, size: 22),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Aktuell sind Platzhalter-Zugangsdaten aktiv. Sobald Gottsberg die echten API-Schlüssel bereitstellt, können diese hier ohne Code-Anpassung hinterlegt werden.',
-                            style: TextStyle(
-                                fontSize: 13, color: Colors.amber.shade900),
-                          ),
-                        ),
-                      ],
+                // Protected Credential Status Banner (never displays API Key or Client ID)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isConfigured
+                        ? Colors.green.shade50
+                        : Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isConfigured
+                          ? Colors.green.shade400
+                          : Colors.amber.shade400,
                     ),
                   ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        isConfigured
+                            ? Icons.verified_user
+                            : Icons.warning_amber_rounded,
+                        color: isConfigured
+                            ? Colors.green.shade800
+                            : Colors.amber.shade800,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          isConfigured
+                              ? 'API-Zugangsdaten (API-Key & Client-ID): Sicher im Build hinterlegt und vor Einsicht geschützt.'
+                              : 'API-Zugangsdaten sind in diesem Build nicht hinterlegt. Bitte mit lokaler craftnote_secrets.json kompilieren.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isConfigured
+                                ? Colors.green.shade900
+                                : Colors.amber.shade900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
 
                 // Mock Mode Switch
                 Card(
@@ -202,45 +211,6 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
                   ),
                 ),
                 const SizedBox(height: 16),
-
-                // API Key
-                TextFormField(
-                  controller: _apiKeyController,
-                  obscureText: _obscureApiKey,
-                  decoration: InputDecoration(
-                    labelText: 'API-Key (X-CN-API-KEY)',
-                    hintText: 'CRAFTNOTE_API_KEY_...',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        _obscureApiKey
-                            ? Icons.visibility
-                            : Icons.visibility_off,
-                      ),
-                      onPressed: () {
-                        setState(() => _obscureApiKey = !_obscureApiKey);
-                      },
-                    ),
-                  ),
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Bitte geben Sie einen API-Key ein.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                // Client ID
-                TextFormField(
-                  controller: _clientIdController,
-                  decoration: const InputDecoration(
-                    labelText: 'Client-ID (X-CN-CLIENT-ID, optional)',
-                    hintText: 'CRAFTNOTE_CLIENT_ID_...',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
 
                 // Base URL
                 TextFormField(

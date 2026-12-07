@@ -5,6 +5,7 @@ import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/app_logger.dart';
 import 'package:wartungstool/services/app_version_service.dart';
+import 'package:wartungstool/services/craftnote_credentials_service.dart';
 import 'package:wartungstool/pages/DoorListPage.dart';
 import 'package:wartungstool/pages/main_navigation_page.dart';
 
@@ -23,6 +24,8 @@ void main() async {
     FlutterError.presentError(details);
   };
 
+  // Load persisted Craftnote sync settings & protected build-time credentials
+  await CraftnoteCredentialsService.loadCredentials();
   AppLogger.info(
     'App',
     'WartungsTool gestartet (Version: ${AppVersionService.fullVersion}, OS: ${Platform.operatingSystem}, '
