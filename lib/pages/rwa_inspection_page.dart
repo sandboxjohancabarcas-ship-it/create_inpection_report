@@ -557,7 +557,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
             ? _barcodeCtrl.text.trim()
             : _provisionalAliasCtrl.text.trim());
 
-    final changed = await Navigator.push<bool>(
+    await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => RwaErrorManagementPage(
@@ -571,9 +571,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         ),
       ),
     );
-    if (changed == true) {
-      await _refreshDefectsOnly();
-    }
+    // Always refresh defect counts on return (defense-in-depth alongside PopScope result)
+    await _refreshDefectsOnly();
   }
 
   Future<void> _scanBarcode() async {
