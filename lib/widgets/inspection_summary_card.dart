@@ -16,6 +16,7 @@ class InspectionSummaryCard extends StatelessWidget {
   final int? doorCount;
   final String? assetType;
   final int? windowCount;
+  final int? rwaCount;
   final dynamic isLocked;
   final VoidCallback? onEdit;
   final VoidCallback? onTap;
@@ -38,6 +39,7 @@ class InspectionSummaryCard extends StatelessWidget {
     this.doorCount,
     this.assetType,
     this.windowCount,
+    this.rwaCount,
     this.isLocked,
     this.craftnoteSyncStatus,
     this.onEdit,
@@ -308,7 +310,11 @@ class InspectionSummaryCard extends StatelessWidget {
               )
             else
               Text('Prüfdatum: $formattedDate'),
-            if (isWindow && windowCount != null)
+            if (isRwa)
+              Text(rwaCount != null
+                  ? 'RWA-Anlagen gesamt: $rwaCount'
+                  : 'RWA-Anlagen')
+            else if (isWindow && windowCount != null)
               Text('Fenster gesamt: $windowCount')
             else if (doorCount != null)
               Text('Türen gesamt: $doorCount'),
