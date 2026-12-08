@@ -745,7 +745,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
   bool _isLocked = false;
 
   bool get _isFormReadOnly {
-    if (_isFormReadOnly) return true;
+    if (widget.isReadOnly) return true;
     if (widget.isManagerMode) return false;
     return _isLocked;
   }
