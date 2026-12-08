@@ -310,7 +310,7 @@ class CraftnoteProjectCacheService {
       // Check newest archived projects as secondary fallback
       onProgress?.call('Prüfe kürzlich archivierte Projekte...');
       final recentArchived =
-          await service.getProjects(limit: 100, status: 'archived');
+          await service.getProjects(limit: 100, status: 'archive');
       if (recentArchived.isNotEmpty) {
         await upsertProjects(recentArchived);
 
