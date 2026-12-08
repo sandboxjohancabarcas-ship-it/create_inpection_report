@@ -1677,27 +1677,30 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                       recommendation: recommendationController.text.trim(),
                       normReference: normReferenceController.text.trim(),
                       status: 'Pending',
+                      assetType: 'door',
+                      sourceInspectionDoorId: _inspectionDoorId,
                     );
 
                     try {
                       ErrorCatalog insertedError;
                       if (widget.isManagerMode) {
-                        await DatabaseService.insertErrorCatalog(
-                            provisionalError);
-                        final errors = await DatabaseService.searchErrorCatalog(
-                            provisionalError.code);
-                        insertedError = errors.firstWhere(
-                          (e) => e.code == provisionalError.code,
-                          orElse: () => provisionalError,
-                        );
+                        final insertedId =
+                            await DatabaseService.insertErrorCatalog(
+                                provisionalError);
+                        insertedError =
+                            provisionalError.copyWith(errorId: insertedId);
                       } else {
                         await LocalDatabaseService.insertErrorCatalogItems(
                             [provisionalError]);
                         final errors =
                             await LocalDatabaseService.searchErrorCatalog(
-                                provisionalError.code);
+                          provisionalError.code,
+                          assetType: 'door',
+                        );
                         insertedError = errors.firstWhere(
-                          (e) => e.code == provisionalError.code,
+                          (e) =>
+                              e.code == provisionalError.code &&
+                              e.assetType.toLowerCase() == 'door',
                           orElse: () => provisionalError,
                         );
                       }

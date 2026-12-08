@@ -1908,6 +1908,166 @@ class LocalDatabaseService {
         notes: notes,
       );
 
+  static Future<List<String>> getAllDoorAliases() async {
+    final db = await getDb();
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT TRIM(COALESCE(NULLIF(doorAlias, ''), NULLIF(provisionalAlias, ''))) AS alias
+      FROM doors
+      WHERE TRIM(COALESCE(NULLIF(doorAlias, ''), NULLIF(provisionalAlias, ''))) != ''
+      ORDER BY alias ASC
+    ''');
+    return rows
+        .map((r) => (r['alias'] ?? '').toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  static Future<Map<String, dynamic>?> getDoorHistoryData({
+    int? doorId,
+    String? doorAlias,
+  }) async {
+    final db = await getDb();
+
+    // 1. Fetch Door from local DB
+    List<Map<String, dynamic>> doorRows = [];
+    if (doorId != null) {
+      doorRows = await db.query(
+        'doors',
+        where: 'id = ?',
+        whereArgs: [doorId],
+        limit: 1,
+      );
+    } else if (doorAlias != null && doorAlias.isNotEmpty) {
+      doorRows = await db.query(
+        'doors',
+        where: 'doorAlias = ?',
+        whereArgs: [doorAlias],
+        limit: 1,
+      );
+      if (doorRows.isEmpty) {
+        doorRows = await db.query(
+          'doors',
+          where: 'provisionalAlias = ?',
+          whereArgs: [doorAlias],
+          limit: 1,
+        );
+      }
+    }
+
+    if (doorRows.isEmpty) return null;
+    final doorMap = doorRows.first;
+    final targetDoorId = doorMap['id'] as int;
+    final door = Door.fromMap(doorMap);
+
+    // 2. Fetch all inspection_doors entries linked to this door, joined with inspections
+    final List<Map<String, dynamic>> inspectionRows = await db.rawQuery('''
+      SELECT 
+        id.id AS junctionId,
+        id.status AS junctionStatus,
+        id.notes AS junctionNotes,
+        id.attachments AS junctionAttachments,
+        i.inspectionId,
+        i.clientName,
+        i.objectAddress,
+        i.date,
+        i.contactPerson,
+        i.inspectorName,
+        i.jobNumber,
+        i.projectNumber,
+        i.orderType,
+        i.repairDate
+      FROM inspection_doors id
+      INNER JOIN inspections i ON id.inspectionId = i.inspectionId
+      WHERE id.doorId = ?
+      ORDER BY i.date DESC, i.inspectionId DESC
+    ''', [targetDoorId]);
+
+    // 3. For each inspection, fetch associated defects (strictly scoped to 'door' catalog)
+    final List<Map<String, dynamic>> historyItems = [];
+    int totalLifetimeErrors = 0;
+    int currentOpenErrors = 0;
+    int resolvedErrors = 0;
+
+    for (final row in inspectionRows) {
+      final junctionId = row['junctionId'] as int;
+      final errors = await db.rawQuery('''
+        SELECT 
+          ide.id AS errorInstanceId,
+          ide.errorCode,
+          ide.quantity,
+          ide.severity,
+          ide.notes,
+          ide.resolutionStatus,
+          ide.attachments,
+          ec.description AS catalogDescription,
+          ec.category AS catalogCategory,
+          ec.recommendation AS catalogRecommendation,
+          ec.normReference AS catalogNormReference
+        FROM inspection_door_errors ide
+        LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+          (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+          (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+        )
+        WHERE ide.inspectionDoorId = ?
+      ''', [junctionId]);
+
+      final int rowErrorCount = errors.length;
+      totalLifetimeErrors += rowErrorCount;
+
+      for (final e in errors) {
+        final status =
+            (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
+        if (status == 'resolved' ||
+            status == 'behoben' ||
+            status == 'beholfen' ||
+            status == 'gelöst') {
+          resolvedErrors++;
+        } else {
+          currentOpenErrors++;
+        }
+      }
+
+      historyItems.add({
+        'inspection': row,
+        'errors': errors,
+        'errorCount': rowErrorCount,
+      });
+    }
+
+    // 4. Compute Health Status
+    String healthStatus = 'green';
+    if (currentOpenErrors > 0) {
+      final bool hasHighSeverity = historyItems.any((item) {
+        final errors = item['errors'] as List<Map<String, dynamic>>;
+        return errors.any((e) {
+          final sev = (e['severity']?.toString() ?? 'medium').toLowerCase();
+          final status =
+              (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
+          final isResolved = (status == 'resolved' ||
+              status == 'behoben' ||
+              status == 'beholfen' ||
+              status == 'gelöst');
+          return (sev == 'high' ||
+                  sev == 'critical' ||
+                  sev == 'hoch' ||
+                  sev == 'kritisch') &&
+              !isResolved;
+        });
+      });
+      healthStatus = hasHighSeverity ? 'red' : 'yellow';
+    }
+
+    return {
+      'door': door,
+      'historyItems': historyItems,
+      'totalInspections': historyItems.length,
+      'totalLifetimeErrors': totalLifetimeErrors,
+      'currentOpenErrors': currentOpenErrors,
+      'resolvedErrors': resolvedErrors,
+      'healthStatus': healthStatus,
+    };
+  }
+
   static Future<Map<String, dynamic>?> getWindowHistoryData(
       {int? windowId, String? windowAlias}) async {
     final db = await getDb();
@@ -4031,12 +4191,22 @@ class LocalDatabaseService {
   }
 
   static Future<List<ErrorCatalog>> getErrorCatalogByCategory(
-      String category) async {
+    String category, {
+    String? assetType,
+  }) async {
     final db = await getDb();
+    String where = 'category = ?';
+    final List<dynamic> args = [category];
+    if (assetType != null &&
+        assetType.isNotEmpty &&
+        assetType.toLowerCase() != 'all') {
+      where += " AND LOWER(COALESCE(assetType, 'door')) = ?";
+      args.add(assetType.toLowerCase());
+    }
     final maps = await db.query(
       'error_catalog',
-      where: 'category = ?',
-      whereArgs: [category],
+      where: where,
+      whereArgs: args,
       orderBy: 'code',
     );
     return maps.map((m) => ErrorCatalog.fromMap(m)).toList();

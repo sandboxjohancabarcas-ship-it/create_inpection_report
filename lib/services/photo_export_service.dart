@@ -20,6 +20,32 @@ class PhotoExportResult {
 }
 
 class PhotoExportService {
+  /// Splits a comma-separated attachment string into individual photo entries
+  /// WITHOUT splitting `data:image/...;base64,<payload>` at its internal comma.
+  /// Also handles optional `timestamp#data:image/...;base64,<payload>` prefixes.
+  static List<String> splitAttachmentEntries(String rawAttachments) {
+    if (rawAttachments.trim().isEmpty) return const [];
+    final rawParts = rawAttachments.split(',');
+    final List<String> entries = [];
+    for (int i = 0; i < rawParts.length; i++) {
+      final token = rawParts[i].trim();
+      if (token.isEmpty) continue;
+      final lower = token.toLowerCase();
+      final isDataUriHeader =
+          (lower.startsWith('data:') || lower.contains('#data:')) &&
+              lower.endsWith(';base64');
+      if (isDataUriHeader && i + 1 < rawParts.length) {
+        final payload = rawParts[++i].trim();
+        if (payload.isNotEmpty) {
+          entries.add('$token,$payload');
+        }
+      } else {
+        entries.add(token);
+      }
+    }
+    return entries;
+  }
+
   /// Default export directory for photos.
   static Future<String> getDefaultExportDirectory({String? subFolder}) async {
     Directory? baseDir;
@@ -103,10 +129,15 @@ class PhotoExportService {
 
       try {
         List<int>? bytes;
-        if (await File(rawData).exists()) {
-          bytes = await File(rawData).readAsBytes();
+        final trimmed = rawData.trim();
+        final bool looksLikeFilePath =
+            !trimmed.toLowerCase().startsWith('data:') &&
+                trimmed.length < 512 &&
+                !trimmed.contains('\n');
+        if (looksLikeFilePath && await File(trimmed).exists()) {
+          bytes = await File(trimmed).readAsBytes();
         } else {
-          String cleanBase64 = rawData.trim();
+          String cleanBase64 = trimmed;
           if (cleanBase64.contains(',')) {
             cleanBase64 = cleanBase64.split(',').last.trim();
           }
@@ -177,11 +208,7 @@ class PhotoExportService {
                     ? window!.windowNumber.trim()
                     : 'Fenster'));
 
-        final windowPhotos = rawAttachments
-            .split(',')
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty)
-            .toList();
+        final windowPhotos = splitAttachmentEntries(rawAttachments);
 
         for (int i = 0; i < windowPhotos.length; i++) {
           final photoEntry = windowPhotos[i];
@@ -229,11 +256,7 @@ class PhotoExportService {
             ? rawErrorCode
             : (errRow['code'] ?? 'Fehler').toString();
 
-        final photos = rawAttachments
-            .split(',')
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty)
-            .toList();
+        final photos = splitAttachmentEntries(rawAttachments);
 
         for (int i = 0; i < photos.length; i++) {
           final photoEntry = photos[i];
@@ -307,11 +330,7 @@ class PhotoExportService {
                   ? door!.doorNumber.trim()
                   : 'Tuer'));
 
-      final doorPhotos = rawDoorAttachments
-          .split(',')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
+      final doorPhotos = splitAttachmentEntries(rawDoorAttachments);
 
       for (int i = 0; i < doorPhotos.length; i++) {
         final photoEntry = doorPhotos[i];
@@ -332,43 +351,11 @@ class PhotoExportService {
           extension: 'jpg',
         );
 
-        String uniqueFileName = fileName;
-        int duplicateCounter = 1;
-        while (exportedFiles.contains(uniqueFileName)) {
-          final baseNameNoExt = fileName.endsWith('.jpg')
-              ? fileName.substring(0, fileName.length - 4)
-              : fileName;
-          uniqueFileName = '${baseNameNoExt}_$duplicateCounter.jpg';
-          duplicateCounter++;
-        }
-
-        try {
-          List<int>? bytes;
-          if (await File(rawData).exists()) {
-            bytes = await File(rawData).readAsBytes();
-          } else {
-            String cleanBase64 = rawData.trim();
-            if (cleanBase64.contains(',')) {
-              cleanBase64 = cleanBase64.split(',').last.trim();
-            }
-            bytes = base64Decode(cleanBase64);
-          }
-
-          if (bytes.isNotEmpty) {
-            final filePath = p.join(targetDir, uniqueFileName);
-            final file = File(filePath);
-            await file.writeAsBytes(bytes);
-            exportedFiles.add(uniqueFileName);
-            photoCounter++;
-          }
-        } catch (e) {
-          print(
-              '[PhotoExportService] Error saving general door photo "$uniqueFileName": $e');
-        }
+        await savePhotoBytes(rawData: rawData, baseFileName: fileName);
       }
     }
 
-    // 6b. Extract defect error photos
+    // 6b. Extract defect error photos (routed through savePhotoBytes for duplicate dedup)
     for (final errRow in errorRows) {
       final rawAttachments = (errRow['attachments'] ?? '').toString();
       if (rawAttachments.trim().isEmpty) continue;
@@ -389,14 +376,10 @@ class PhotoExportService {
           ? rawErrorCode
           : (errRow['code'] ?? 'Fehler').toString();
 
-      final photos = rawAttachments
-          .split(',')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
+      final photos = splitAttachmentEntries(rawAttachments);
 
       for (int i = 0; i < photos.length; i++) {
-        final photoBase64 = photos[i];
+        final photoEntry = photos[i];
         final fileName = PhotoNameHelper.formatPhotoName(
           doorAlias: resolvedAlias,
           errorCode: errorCode,
@@ -404,20 +387,7 @@ class PhotoExportService {
           extension: 'jpg',
         );
 
-        try {
-          String cleanBase64 = photoBase64.trim();
-          if (cleanBase64.contains(',')) {
-            cleanBase64 = cleanBase64.split(',').last.trim();
-          }
-          final bytes = base64Decode(cleanBase64);
-          final filePath = p.join(targetDir, fileName);
-          final file = File(filePath);
-          await file.writeAsBytes(bytes);
-          exportedFiles.add(fileName);
-          photoCounter++;
-        } catch (e) {
-          print('[PhotoExportService] Error saving photo "$fileName": $e');
-        }
+        await savePhotoBytes(rawData: photoEntry, baseFileName: fileName);
       }
     }
 
