@@ -437,64 +437,146 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   }
 
   Future<void> _confirmAndReloadCatalog() async {
-    final confirmed = await showDialog<bool>(
+    String scope = selectedAssetType; // 'door', 'window', 'rwa', or 'all'
+    String mode = 'prune'; // 'prune' (remove test/custom only) or 'reset' (factory reset)
+
+    final result = await showDialog<Map<String, String>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 28),
-            SizedBox(width: 8),
-            Text('Fehlerkatalog neu laden?'),
-          ],
-        ),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Achtung: Dieser Vorgang liest die Fehlerkataloge aus den Vorlagen (Türen, Fenster & RWA-Anlagen) neu ein.\n',
-              style: TextStyle(fontWeight: FontWeight.bold),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.restore_page, color: Colors.orange, size: 28),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text('Katalog bereinigen / zurücksetzen'),
+                ),
+              ],
             ),
-            Text(
-              '• Alle Standard-Fehlerbeschreibungen, Kategorien und Normverweise werden auf die Standardwerte zurückgesetzt.\n'
-              '• Eigene Textanpassungen an Standardfehlern werden dabei überschrieben.\n'
-              '• Bestehende Prüfungen, Mängelfotos und selbst erstellte Fehlercodes bleiben erhalten.\n\n'
-              'Möchten Sie den Katalog wirklich auf die Standardwerte zurücksetzen?',
+            content: SizedBox(
+              width: 520,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '1. Katalog-Bereich wählen:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: scope,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'door', child: Text('Nur Türen-Katalog')),
+                      DropdownMenuItem(value: 'window', child: Text('Nur Fenster-Katalog')),
+                      DropdownMenuItem(value: 'rwa', child: Text('Nur RWA-Katalog')),
+                      DropdownMenuItem(
+                          value: 'all',
+                          child: Text('Alle Kataloge (Türen, Fenster & RWA)')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => scope = val);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '2. Aktion wählen:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  RadioListTile<String>(
+                    contentPadding: EdgeInsets.zero,
+                    value: 'prune',
+                    groupValue: mode,
+                    title: const Text(
+                        'Nur Test- & Benutzerfehler entfernen (Empfohlen)'),
+                    subtitle: const Text(
+                      'Entfernt selbst angelegte/Test-Fehler sowie offene Anfragen. '
+                      'Alle Standardfehler, IDs und bestehenden Prüfungen bleiben erhalten.',
+                    ),
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => mode = val);
+                    },
+                  ),
+                  RadioListTile<String>(
+                    contentPadding: EdgeInsets.zero,
+                    value: 'reset',
+                    groupValue: mode,
+                    title: const Text('Vollständig auf Werkszustand zurücksetzen'),
+                    subtitle: const Text(
+                      'Entfernt alle Test-/Benutzerfehler UND setzt alle Standardtexte, '
+                      'Kategorien und Normverweise auf die JSON-Vorlagen zurück.',
+                    ),
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => mode = val);
+                    },
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Abbrechen'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => Navigator.pop(ctx, true),
-            icon: const Icon(Icons.restore_page, size: 18),
-            label: const Text('Auf Standard zurücksetzen'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.orange.shade800,
-              foregroundColor: Colors.white,
-            ),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, null),
+                child: const Text('Abbrechen'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () =>
+                    Navigator.pop(ctx, {'scope': scope, 'mode': mode}),
+                icon: Icon(
+                  mode == 'prune' ? Icons.cleaning_services : Icons.restore_page,
+                  size: 18,
+                ),
+                label: Text(
+                  mode == 'prune'
+                      ? 'Testfehler entfernen'
+                      : 'Auf Werkszustand zurücksetzen',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: mode == 'prune'
+                      ? Colors.indigo.shade700
+                      : Colors.orange.shade800,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
 
-    if (confirmed != true) return;
+    if (result == null) return;
+
+    final selectedScope = result['scope'] ?? 'all';
+    final selectedMode = result['mode'] ?? 'prune';
+    final String? assetParam = selectedScope == 'all' ? null : selectedScope;
 
     setState(() => isLoading = true);
     try {
-      await DatabaseService.checkAndInitializeCatalog(force: true);
-      await DatabaseService.resetWindowCatalog();
+      final int removedCount;
+      if (selectedMode == 'prune') {
+        removedCount = await DatabaseService.pruneNonDefaultCatalogErrors(
+            assetType: assetParam);
+      } else {
+        removedCount = await DatabaseService.resetCatalogToDefault(
+            assetType: assetParam);
+      }
       try {
         await LocalDatabaseService.refreshLocalCatalogFromMain();
       } catch (_) {}
       await _loadErrors();
       if (mounted) {
+        final msg = selectedMode == 'prune'
+            ? '$removedCount Test-/Benutzerfehler entfernt. Standardkatalog unverändert.'
+            : 'Katalog auf Werkszustand zurückgesetzt ($removedCount Test-/Benutzerfehler entfernt).';
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Fehlerkatalog erfolgreich auf Standardwerte zurückgesetzt.'),
+          SnackBar(
+            content: Text(msg),
             backgroundColor: Colors.green,
           ),
         );
@@ -504,7 +586,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         setState(() => isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Fehler beim Neuladen: $e'),
+            content: Text('Fehler beim Zurücksetzen: $e'),
             backgroundColor: Colors.red,
           ),
         );

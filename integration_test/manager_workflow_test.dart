@@ -986,21 +986,21 @@ void main() {
         (WidgetTester tester) async {
       CraftnoteCredentialsService.resetToDefaults();
 
-      // Test Mode toggling (Default is false / Production mode)
-      expect(CraftnoteCredentialsService.isTestMode, isFalse);
-      CraftnoteCredentialsService.setTestMode(true);
+      // In non-release/test builds, Craftnote safely defaults to Test/Sandbox Mode (P0-1)
       expect(CraftnoteCredentialsService.isTestMode, isTrue);
       CraftnoteCredentialsService.setTestMode(false);
       expect(CraftnoteCredentialsService.isTestMode, isFalse);
+      CraftnoteCredentialsService.setTestMode(true);
+      expect(CraftnoteCredentialsService.isTestMode, isTrue);
 
-      // Verify Test Mode Widget toggle rendering
-      bool toggled = false;
+      // Verify Test Mode Widget toggle rendering (starts in Test Mode)
+      bool? lastToggled;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: CraftnoteTestModeSwitch(
               compact: true,
-              onChanged: (val) => toggled = val,
+              onChanged: (val) => lastToggled = val,
             ),
           ),
         ),
@@ -1008,12 +1008,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(CraftnoteTestModeSwitch), findsOneWidget);
-      expect(find.textContaining('Live'), findsOneWidget);
+      expect(find.textContaining('Test'), findsOneWidget);
 
+      // Toggle off -> Live
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
+      expect(lastToggled, isFalse);
+      expect(CraftnoteCredentialsService.isTestMode, isFalse);
+      expect(find.textContaining('Live'), findsOneWidget);
 
-      expect(toggled, isTrue);
+      // Toggle back on -> Test
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(lastToggled, isTrue);
       expect(CraftnoteCredentialsService.isTestMode, isTrue);
       expect(find.textContaining('Test'), findsOneWidget);
 

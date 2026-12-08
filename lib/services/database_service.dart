@@ -6186,6 +6186,171 @@ class DatabaseService {
     }
   }
 
+  /// Loads the canonical default error codes for a given [assetType] (`door`, `window`, or `rwa`)
+  /// from its bundled/project JSON template (ignoring dynamic `temp_error_catalog.json`).
+  static Future<Set<String>> _loadDefaultCatalogCodes(String assetType) async {
+    final normalized = _normalizeCatalogAssetType(assetType);
+    final String fileName = normalized == 'window'
+        ? 'window_error_catalog.json'
+        : (normalized == 'rwa' ? 'rwa_error_catalog.json' : 'error_catalog.json');
+
+    List<ErrorCatalog> defaults = [];
+    final projectFile = File(join(Directory.current.path, fileName));
+    if (await projectFile.exists()) {
+      try {
+        defaults = _parseJsonCatalog(await projectFile.readAsString(),
+            defaultAssetType: normalized);
+      } catch (_) {}
+    }
+    if (defaults.isEmpty) {
+      try {
+        final content = await rootBundle.loadString(fileName);
+        defaults = _parseJsonCatalog(content, defaultAssetType: normalized);
+      } catch (_) {}
+    }
+    return defaults.map((e) => e.code.trim().toLowerCase()).toSet();
+  }
+
+  /// Removes dynamic debug catalog overrides (`temp_error_catalog.json`) so pruned/reset
+  /// door test errors are not re-imported on the next startup.
+  static Future<void> _deleteDynamicDoorCatalogOverride() async {
+    try {
+      final dbPath = await getDatabasesPath();
+      final tempFile =
+          File(join(dirname(dbPath), 'WartungsTool', 'temp_error_catalog.json'));
+      if (await tempFile.exists()) {
+        await tempFile.delete();
+      }
+    } catch (_) {}
+  }
+
+  /// Non-destructively removes only non-default (user/test-created or Pending/Rejected)
+  /// catalog errors for [assetType] (`'door'`, `'window'`, `'rwa'`, or `null`/`'all'` for all 3),
+  /// while preserving all canonical standard catalog rows and their `errorId`s.
+  /// Returns the number of removed entries.
+  static Future<int> pruneNonDefaultCatalogErrors({String? assetType}) async {
+    final targetAssets = (assetType == null ||
+            assetType.trim().isEmpty ||
+            assetType.trim().toLowerCase() == 'all')
+        ? const ['door', 'window', 'rwa']
+        : [_normalizeCatalogAssetType(assetType)];
+
+    final db = await getDb();
+    int totalRemoved = 0;
+
+    for (final target in targetAssets) {
+      final defaultCodes = await _loadDefaultCatalogCodes(target);
+      if (defaultCodes.isEmpty) continue;
+
+      final rows = await db.query(
+        'error_catalog',
+        columns: ['errorId', 'code', 'status'],
+        where: "LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [target],
+      );
+
+      await db.transaction((txn) async {
+        for (final row in rows) {
+          final code = (row['code']?.toString() ?? '').trim().toLowerCase();
+          final status = (row['status']?.toString() ?? 'Approved').trim();
+          final isNonDefault =
+              !defaultCodes.contains(code) || status != 'Approved';
+          if (isNonDefault) {
+            await txn.delete(
+              'error_catalog',
+              where: 'errorId = ?',
+              whereArgs: [row['errorId']],
+            );
+            totalRemoved++;
+          }
+        }
+      });
+
+      if (target == 'door') {
+        await _deleteDynamicDoorCatalogOverride();
+      }
+    }
+
+    return totalRemoved;
+  }
+
+  /// Non-destructively removes only non-default Window catalog errors while preserving
+  /// existing standard catalog rows & errorIds.
+  static Future<int> pruneNonDefaultWindowCatalogErrors() async {
+    return pruneNonDefaultCatalogErrors(assetType: 'window');
+  }
+
+  /// Resets the specified catalog(s) (`'door'`, `'window'`, `'rwa'`, or `null`/`'all'`)
+  /// completely back to the canonical JSON templates:
+  /// 1. Removes all non-default / user-created / Pending / Rejected test entries.
+  /// 2. Restores all canonical standard descriptions, categories, severities, and norm references
+  ///    in-place (preserving canonical `errorId`s so existing inspections keep valid links).
+  /// Returns the number of non-default entries removed.
+  static Future<int> resetCatalogToDefault({String? assetType}) async {
+    final targetAssets = (assetType == null ||
+            assetType.trim().isEmpty ||
+            assetType.trim().toLowerCase() == 'all')
+        ? const ['door', 'window', 'rwa']
+        : [_normalizeCatalogAssetType(assetType)];
+
+    final removed = await pruneNonDefaultCatalogErrors(assetType: assetType);
+
+    for (final target in targetAssets) {
+      if (target == 'door') {
+        await _deleteDynamicDoorCatalogOverride();
+        // Reload Door baseline entries in-place
+        final db = await getDb();
+        List<ErrorCatalog> doorDefaults = [];
+        final projectFile = File(join(Directory.current.path, 'error_catalog.json'));
+        if (await projectFile.exists()) {
+          try {
+            doorDefaults = _parseJsonCatalog(await projectFile.readAsString(),
+                defaultAssetType: 'door');
+          } catch (_) {}
+        }
+        if (doorDefaults.isEmpty) {
+          try {
+            doorDefaults = _parseJsonCatalog(
+                await rootBundle.loadString('error_catalog.json'),
+                defaultAssetType: 'door');
+          } catch (_) {}
+        }
+        await db.transaction((txn) async {
+          for (final error in doorDefaults) {
+            final doorError = error.copyWith(assetType: 'door');
+            final existing = await txn.query(
+              'error_catalog',
+              columns: ['errorId'],
+              where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'door'",
+              whereArgs: [doorError.code],
+              limit: 1,
+            );
+            if (existing.isNotEmpty) {
+              await txn.update(
+                'error_catalog',
+                doorError.toMap()..remove('errorId'),
+                where: 'errorId = ?',
+                whereArgs: [existing.first['errorId']],
+              );
+            } else {
+              await txn.insert(
+                'error_catalog',
+                doorError.toMap()..remove('errorId'),
+                conflictAlgorithm: ConflictAlgorithm.ignore,
+              );
+            }
+          }
+        });
+      } else if (target == 'window') {
+        await checkAndInitializeWindowCatalog(force: true);
+      } else if (target == 'rwa') {
+        await checkAndInitializeRwaCatalog(force: true);
+      }
+    }
+
+    return removed;
+  }
+
   /// Resets the Window Error Catalog back to the baseline template (window_error_catalog.json).
   /// Completely removes any custom/imported window errors from previous test runs.
   /// Door errors (assetType: 'door') remain untouched.

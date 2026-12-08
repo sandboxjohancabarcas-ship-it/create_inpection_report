@@ -898,15 +898,16 @@ void main() {
         'I-UC-12 [Android Device]: Craftnote Test Mode Switch & Safe Sandbox Guard',
         (WidgetTester tester) async {
       CraftnoteCredentialsService.resetToDefaults();
-      expect(CraftnoteCredentialsService.isTestMode, isFalse);
+      // In non-release/test builds, Craftnote safely defaults to Test/Sandbox Mode (P0-1)
+      expect(CraftnoteCredentialsService.isTestMode, isTrue);
 
-      bool switchTriggered = false;
+      bool? lastSwitchValue;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: CraftnoteTestModeSwitch(
               compact: true,
-              onChanged: (val) => switchTriggered = val,
+              onChanged: (val) => lastSwitchValue = val,
             ),
           ),
         ),
@@ -914,16 +915,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(CraftnoteTestModeSwitch), findsOneWidget);
-      expect(find.textContaining('Live'), findsOneWidget);
+      expect(find.textContaining('Test'), findsOneWidget);
 
+      // Toggle off -> Live
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
+      expect(lastSwitchValue, isFalse);
+      expect(CraftnoteCredentialsService.isTestMode, isFalse);
+      expect(find.textContaining('Live'), findsOneWidget);
 
-      expect(switchTriggered, isTrue);
+      // Toggle back on -> Test
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(lastSwitchValue, isTrue);
       expect(CraftnoteCredentialsService.isTestMode, isTrue);
       expect(find.textContaining('Test'), findsOneWidget);
 
-      // Return to default
+      // Return to default (Test Mode in debug/test)
       CraftnoteCredentialsService.resetToDefaults();
     });
 

@@ -32,6 +32,7 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
   List<InspectionRwaError> _errors = [];
   List<ErrorCatalog> _catalog = [];
   bool _isLoading = true;
+  bool _hasChanges = false;
 
   @override
   void initState() {
@@ -223,6 +224,7 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
         }
       }
 
+      _hasChanges = true;
       await _loadData();
     }
   }
@@ -250,6 +252,7 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
       } else {
         await LocalDatabaseService.deleteInspectionRwaError(errorId);
       }
+      _hasChanges = true;
       await _loadData();
     }
   }
@@ -257,10 +260,17 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: true,
-      onPopInvokedWithResult: (_, __) {},
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_hasChanges);
+        }
+      },
       child: Scaffold(
         appBar: AppBar(
+          leading: BackButton(
+            onPressed: () => Navigator.of(context).pop(_hasChanges),
+          ),
           title: Text('Mängel: ${widget.systemAlias}'),
         ),
         floatingActionButton: widget.isReadOnly

@@ -44,7 +44,14 @@ if (-not $SkipTests) {
 
 # 6. Build Windows Release Application
 Write-Host "`n[5/5] Building Windows application in Release Mode..." -ForegroundColor Cyan
-flutter build windows --release
+$buildArgs = @("build", "windows", "--release")
+if (Test-Path "$rootDir\craftnote_secrets.json") {
+    Write-Host "  Injecting Craftnote credentials from gitignored craftnote_secrets.json..." -ForegroundColor DarkGray
+    $buildArgs += "--dart-define-from-file=craftnote_secrets.json"
+} else {
+    Write-Warning "craftnote_secrets.json not found in project root! Craftnote API credentials will not be bundled."
+}
+& flutter @buildArgs
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Build failed." -ForegroundColor Red
