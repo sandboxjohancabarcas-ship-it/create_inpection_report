@@ -15,8 +15,16 @@ extension CraftnoteSyncStatusExt on CraftnoteSyncStatus {
 
   static CraftnoteSyncStatus fromDbString(String? val) {
     if (val == null) return CraftnoteSyncStatus.none;
+    final clean = val.trim();
+    final lower = clean.toLowerCase();
+    if (lower == 'synced' || lower == 'uploaded') {
+      return CraftnoteSyncStatus.uploaded;
+    }
+    if (lower == 'queued' || lower == 'pendingupload' || lower == 'pending_upload') {
+      return CraftnoteSyncStatus.pendingUpload;
+    }
     for (final s in CraftnoteSyncStatus.values) {
-      if (s.name == val) return s;
+      if (s.name == clean || s.name.toLowerCase() == lower) return s;
     }
     return CraftnoteSyncStatus.none;
   }
