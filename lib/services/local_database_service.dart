@@ -4284,7 +4284,8 @@ class LocalDatabaseService {
   }
 
   /// Inserts or updates a single error catalog entry into local DB scoped by `(code, assetType)`.
-  static Future<void> insertErrorCatalog(ErrorCatalog item) async {
+  /// Returns the resulting `errorId`.
+  static Future<int> insertErrorCatalog(ErrorCatalog item) async {
     final db = await getDb();
     final assetType = _normalizeCatalogAssetType(item.assetType);
     final data = item.copyWith(assetType: assetType).toMap();
@@ -4304,7 +4305,7 @@ class LocalDatabaseService {
           where: 'errorId = ?',
           whereArgs: [item.errorId],
         );
-        return;
+        return item.errorId!;
       }
     }
 
@@ -4324,11 +4325,148 @@ class LocalDatabaseService {
         where: 'errorId = ?',
         whereArgs: [existingId],
       );
-      return;
+      return existingId;
     }
 
-    await db.insert('error_catalog', data,
+    return await db.insert('error_catalog', data,
         conflictAlgorithm: ConflictAlgorithm.abort);
+  }
+
+  /// Returns single-inspection export payload from the local Inspector DB
+  /// (mirroring `DatabaseService.getSingleInspectionExportData` for Doors, Windows, and RWA).
+  static Future<Map<String, dynamic>> getSingleInspectionExportData(
+      int inspectionId) async {
+    final db = await getDb();
+
+    final inspRows = await db.query(
+      'inspections',
+      where: 'inspectionId = ?',
+      whereArgs: [inspectionId],
+      limit: 1,
+    );
+    if (inspRows.isEmpty) return {};
+
+    final insp = inspRows.first;
+    final assetType = (insp['assetType']?.toString() ?? 'door').toLowerCase();
+    final isRwa = assetType == 'rwa';
+    final isWindow = assetType == 'window';
+
+    if (isRwa) {
+      final List<Map<String, dynamic>> rwaRows = await db.rawQuery('''
+        SELECT r.*, ir.id as junctionId, ir.status as junctionStatus, ir.notes as junctionNotes
+        FROM rwa_systems r
+        INNER JOIN inspection_rwa ir ON r.id = ir.rwaSystemId
+        WHERE ir.inspectionId = ?
+        ORDER BY r.id ASC
+      ''', [inspectionId]);
+
+      final List<Map<String, dynamic>> processedRwas = [];
+      for (final r in rwaRows) {
+        final junctionId = r['junctionId'] as int;
+        final settings = await db.query(
+          'inspection_rwa_settings',
+          where: 'inspectionRwaId = ?',
+          whereArgs: [junctionId],
+          orderBy: 'id ASC',
+        );
+        final errors = await db.rawQuery('''
+          SELECT ire.*,
+                 COALESCE(NULLIF(ire.errorCode, ''), ec.code, '') as errorCode,
+                 ec.description as errorDesc,
+                 ec.category as errorCat
+          FROM inspection_rwa_errors ire
+          LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+            (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ire.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'rwa' LIMIT 1),
+            (SELECT c.errorId FROM error_catalog c WHERE ire.errorCode IS NOT NULL AND ire.errorCode != '' AND c.code = ire.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'rwa' LIMIT 1)
+          )
+          WHERE ire.inspectionRwaId = ?
+        ''', [junctionId]);
+
+        final rwaData = Map<String, dynamic>.from(r);
+        rwaData['settings'] = settings;
+        rwaData['errors'] = errors;
+        processedRwas.add(rwaData);
+      }
+
+      return {
+        'inspection': insp,
+        'rwaSystems': processedRwas,
+        'windows': const <Map<String, dynamic>>[],
+        'doors': const <Map<String, dynamic>>[],
+      };
+    }
+
+    if (isWindow) {
+      final List<Map<String, dynamic>> windowRows = await db.rawQuery('''
+        SELECT w.*, iw.id as junctionId, iw.status as junctionStatus, iw.notes as junctionNotes
+        FROM windows w
+        INNER JOIN inspection_windows iw ON w.id = iw.windowId
+        WHERE iw.inspectionId = ?
+        ORDER BY w.windowNumber ASC
+      ''', [inspectionId]);
+
+      final List<Map<String, dynamic>> processedWindows = [];
+      for (final w in windowRows) {
+        final junctionId = w['junctionId'] as int;
+        final errors = await db.rawQuery('''
+          SELECT iwe.*,
+                 COALESCE(NULLIF(iwe.errorCode, ''), ec.code, '') as errorCode,
+                 ec.description as errorDesc,
+                 ec.category as errorCat
+          FROM inspection_window_errors iwe
+          LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+            (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+            (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
+          )
+          WHERE iwe.inspectionWindowId = ?
+        ''', [junctionId]);
+
+        final windowData = Map<String, dynamic>.from(w);
+        windowData['errors'] = errors;
+        processedWindows.add(windowData);
+      }
+
+      return {
+        'inspection': insp,
+        'windows': processedWindows,
+        'doors': const <Map<String, dynamic>>[],
+      };
+    }
+
+    final List<Map<String, dynamic>> doorRows = await db.rawQuery('''
+      SELECT d.*, id.id as junctionId, id.status as junctionStatus, id.notes as junctionNotes
+      FROM doors d
+      INNER JOIN inspection_doors id ON d.id = id.doorId
+      WHERE id.inspectionId = ?
+      ORDER BY d.pos ASC, d.doorNumber ASC
+    ''', [inspectionId]);
+
+    final List<Map<String, dynamic>> processedDoors = [];
+    for (final d in doorRows) {
+      final junctionId = d['junctionId'] as int;
+      final errors = await db.rawQuery('''
+        SELECT ide.*,
+               COALESCE(NULLIF(ide.errorCode, ''), ec.code, '') as errorCode,
+               ec.description as errorDesc,
+               ec.category as errorCat
+        FROM inspection_door_errors ide
+        LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+          (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+          (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+        )
+        WHERE ide.inspectionDoorId = ?
+      ''', [junctionId]);
+
+      final doorData = Map<String, dynamic>.from(d);
+      doorData['errors'] = errors;
+      processedDoors.add(doorData);
+    }
+
+    return {
+      'inspection': insp,
+      'doors': processedDoors,
+      'windows': const <Map<String, dynamic>>[],
+    };
   }
 
   /// Closes the database connection to allow file-level operations.
