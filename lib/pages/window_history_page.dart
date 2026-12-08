@@ -119,6 +119,7 @@ class _WindowHistoryPageState extends State<WindowHistoryPage> {
       final exportedFile = await ExcelExportService.exportSingleWindowInspection(
         inspId,
         outputPath,
+        isManagerMode: widget.isManagerMode,
       );
 
       final savedPath = await FileExportHelper.saveFileSafely(

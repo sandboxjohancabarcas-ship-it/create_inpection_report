@@ -1151,6 +1151,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       label: 'Etage',
                       currentValue: _floor,
                       options: WindowOptionsService.getStringOptions('floor'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) => setState(() => _floor = val),
                     ),
                     const SizedBox(height: 8),
@@ -1159,6 +1160,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _roomNumber,
                       options:
                           WindowOptionsService.getStringOptions('roomNumber'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) => setState(() => _roomNumber = val),
                     ),
                     const SizedBox(height: 8),
@@ -1167,6 +1169,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _roomDesignation,
                       options: WindowOptionsService.getStringOptions(
                           'roomDesignation'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) =>
                           setState(() => _roomDesignation = val),
                     ),
@@ -1203,6 +1206,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _windowType,
                       options:
                           WindowOptionsService.getStringOptions('windowType'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) => setState(() => _windowType = val),
                     ),
                     const SizedBox(height: 8),
@@ -1211,6 +1215,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _material,
                       options:
                           WindowOptionsService.getStringOptions('material'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) => setState(() => _material = val),
                     ),
                     const SizedBox(height: 8),
@@ -1219,6 +1224,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _wingDimensions,
                       options: WindowOptionsService.getStringOptions(
                           'wingDimensions'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) => setState(() => _wingDimensions = val),
                     ),
                     const SizedBox(height: 8),
@@ -1227,6 +1233,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _fittings,
                       options:
                           WindowOptionsService.getStringOptions('fittings'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) => setState(() => _fittings = val),
                     ),
                   ],
@@ -1332,6 +1339,8 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     TextFormField(
                       controller: _notesCtrl,
                       maxLines: 3,
+                      enabled: !widget.isReadOnly,
+                      readOnly: widget.isReadOnly,
                       decoration: const InputDecoration(
                         hintText: 'Freie Notizen zum Fenster oder Zustand...',
                         border: OutlineInputBorder(),

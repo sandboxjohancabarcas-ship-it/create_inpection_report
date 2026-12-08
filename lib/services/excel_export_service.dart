@@ -6,6 +6,7 @@ import 'package:excel/excel.dart';
 import 'package:path/path.dart' as p;
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
+import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/utils/building_section_helper.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
 
@@ -278,8 +279,14 @@ class ExcelExportService {
 
   /// Exports a single inspection job to a dynamically formatted Excel workbook (.xlsx / .xlsm compatible)
   /// matching the exact layout and visual appearance of the reference master templates.
-  static Future<File> exportSingleInspection(int inspectionId, String outputPath) async {
-    final data = await DatabaseService.getSingleInspectionExportData(inspectionId);
+  static Future<File> exportSingleInspection(
+    int inspectionId,
+    String outputPath, {
+    bool isManagerMode = true,
+  }) async {
+    final data = isManagerMode
+        ? await DatabaseService.getSingleInspectionExportData(inspectionId)
+        : await LocalDatabaseService.getSingleInspectionExportData(inspectionId);
     if (data.isEmpty) {
       throw Exception('Inspektionsdaten nicht gefunden.');
     }
@@ -288,13 +295,23 @@ class ExcelExportService {
     final isRwa = (insp['assetType']?.toString().toLowerCase() == 'rwa') ||
         (data['rwaSystems'] != null && (data['rwaSystems'] as List).isNotEmpty);
     if (isRwa) {
-      return exportSingleRwaInspection(inspectionId, outputPath, data: data);
+      return exportSingleRwaInspection(
+        inspectionId,
+        outputPath,
+        data: data,
+        isManagerMode: isManagerMode,
+      );
     }
 
     final isWindow = (insp['assetType']?.toString().toLowerCase() == 'window') ||
         (data['windows'] != null && (data['windows'] as List).isNotEmpty);
     if (isWindow) {
-      return exportSingleWindowInspection(inspectionId, outputPath, data: data);
+      return exportSingleWindowInspection(
+        inspectionId,
+        outputPath,
+        data: data,
+        isManagerMode: isManagerMode,
+      );
     }
 
     final excel = Excel.createExcel();
@@ -2105,9 +2122,13 @@ class ExcelExportService {
     int inspectionId,
     String outputPath, {
     Map<String, dynamic>? data,
+    bool isManagerMode = true,
   }) async {
-    final exportData =
-        data ?? await DatabaseService.getSingleInspectionExportData(inspectionId);
+    final exportData = data ??
+        (isManagerMode
+            ? await DatabaseService.getSingleInspectionExportData(inspectionId)
+            : await LocalDatabaseService.getSingleInspectionExportData(
+                inspectionId));
     if (exportData.isEmpty) {
       throw Exception('Inspektionsdaten nicht gefunden.');
     }
@@ -2168,8 +2189,13 @@ class ExcelExportService {
     int inspectionId,
     String outputPath, {
     Map<String, dynamic>? data,
+    bool isManagerMode = true,
   }) async {
-    final exportData = data ?? await DatabaseService.getSingleInspectionExportData(inspectionId);
+    final exportData = data ??
+        (isManagerMode
+            ? await DatabaseService.getSingleInspectionExportData(inspectionId)
+            : await LocalDatabaseService.getSingleInspectionExportData(
+                inspectionId));
     if (exportData.isEmpty) {
       throw Exception('Inspektionsdaten nicht gefunden.');
     }
