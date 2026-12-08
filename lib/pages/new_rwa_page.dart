@@ -470,7 +470,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'RWA-Systemtyp',
                       currentValue: _systemType,
                       options: RwaOptionsService.getOptions('systemType'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _systemType = val);
                         RwaOptionsService.addCustomOption('systemType', val);
                       },
@@ -481,7 +483,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Zentrale Fabrikat / Typ',
                       currentValue: _centralType,
                       options: RwaOptionsService.getOptions('centralType'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _centralType = val);
                         RwaOptionsService.addCustomOption('centralType', val);
                       },
@@ -492,7 +496,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Feuertaster',
                       currentValue: _fireButtonSpec,
                       options: RwaOptionsService.getOptions('fireButton'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _fireButtonSpec = val);
                         RwaOptionsService.addCustomOption('fireButton', val);
                       },
@@ -503,7 +509,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Rauch-/Wärmemelder',
                       currentValue: _smokeDetectorSpec,
                       options: RwaOptionsService.getOptions('smokeDetector'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _smokeDetectorSpec = val);
                         RwaOptionsService.addCustomOption('smokeDetector', val);
                       },
@@ -514,7 +522,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Antriebe',
                       currentValue: _actuatorSpec,
                       options: RwaOptionsService.getOptions('actuator'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _actuatorSpec = val);
                         RwaOptionsService.addCustomOption('actuator', val);
                       },
@@ -525,7 +535,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Lüftungstaster',
                       currentValue: _ventilationButtonSpec,
                       options: RwaOptionsService.getOptions('ventilationButton'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _ventilationButtonSpec = val);
                         RwaOptionsService.addCustomOption('ventilationButton', val);
                       },
@@ -536,7 +548,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Notstrombatterie',
                       currentValue: _emergencyPowerSpec,
                       options: RwaOptionsService.getOptions('emergencyPower'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _emergencyPowerSpec = val);
                         RwaOptionsService.addCustomOption('emergencyPower', val);
                       },
@@ -547,7 +561,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'CO2-Flaschen',
                       currentValue: _co2BottleSpec,
                       options: RwaOptionsService.getOptions('co2Bottles'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _co2BottleSpec = val);
                         RwaOptionsService.addCustomOption('co2Bottles', val);
                       },
@@ -558,7 +574,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Thermoflasche',
                       currentValue: _thermalBottleSpec,
                       options: RwaOptionsService.getOptions('thermalBottle'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _thermalBottleSpec = val);
                         RwaOptionsService.addCustomOption('thermalBottle', val);
                       },
@@ -569,7 +587,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'RWA-Klappen',
                       currentValue: _rwaFlapSpec,
                       options: RwaOptionsService.getOptions('rwaFlaps'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _rwaFlapSpec = val);
                         RwaOptionsService.addCustomOption('rwaFlaps', val);
                       },
@@ -580,7 +600,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Lüftungsklappen',
                       currentValue: _ventilationFlapSpec,
                       options: RwaOptionsService.getOptions('ventilationFlaps'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _ventilationFlapSpec = val);
                         RwaOptionsService.addCustomOption('ventilationFlaps', val);
                       },
@@ -591,7 +613,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Dämpfer',
                       currentValue: _damperSpec,
                       options: RwaOptionsService.getOptions('dampers'),
+                      enabled: !widget.isReadOnly,
                       onChanged: (val) {
+                        if (widget.isReadOnly) return;
                         setState(() => _damperSpec = val);
                         RwaOptionsService.addCustomOption('dampers', val);
                       },
@@ -608,6 +632,8 @@ class _NewRwaPageState extends State<NewRwaPage> {
                 padding: const EdgeInsets.all(16),
                 child: TextFormField(
                   controller: _notesCtrl,
+                  enabled: !widget.isReadOnly,
+                  readOnly: widget.isReadOnly,
                   maxLines: 3,
                   decoration: const InputDecoration(
                     labelText: 'Allgemeine Notizen / Bemerkungen',
