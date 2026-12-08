@@ -214,7 +214,20 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
       }
 
       if (found != null && mounted) {
-        _openInspection(found);
+        final belongsToCurrentInspection =
+            _rwaSystems.any((s) => s.id != null && s.id == found!.id);
+        if (belongsToCurrentInspection) {
+          _openInspection(found);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'RWA-Anlage "${found.displayAlias}" gehört zu einem anderen Auftrag und wird nicht verknüpft.',
+              ),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Keine RWA-Anlage mit Barcode "$scanned" gefunden.')),
