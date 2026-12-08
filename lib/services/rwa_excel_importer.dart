@@ -4,6 +4,7 @@ import 'package:spreadsheet_decoder/spreadsheet_decoder.dart';
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/rwa_options_service.dart';
+import 'package:wartungstool/utils/building_section_helper.dart';
 
 class RwaImportResult {
   final int sheetsProcessed;
@@ -14,6 +15,7 @@ class RwaImportResult {
   final String jobNumber;
   final String clientName;
   final String objectAddress;
+  final String buildingSection;
   final String inspectionDate;
   final List<String> warnings;
   final List<String> logs;
@@ -28,6 +30,7 @@ class RwaImportResult {
     this.jobNumber = '',
     this.clientName = '',
     this.objectAddress = '',
+    this.buildingSection = '',
     this.inspectionDate = '',
     required this.warnings,
     required this.logs,
@@ -207,6 +210,7 @@ class RwaExcelImporter {
   static Future<RwaImportResult> importFromFile(
     File excelFile, {
     String? jobNumber,
+    String? buildingSection,
   }) async {
     final logs = <String>[];
     final warnings = <String>[];
@@ -289,6 +293,10 @@ class RwaExcelImporter {
     int? rwaSystemId;
     String latestClientName = '';
     String latestObjectAddress = '';
+    String latestBuildingSection = BuildingSectionHelper.resolve(
+      explicitSection: buildingSection,
+      fileName: fileName,
+    );
     String latestInspectionDate = '';
 
     for (final entry in sortedSheetEntries) {
@@ -450,6 +458,15 @@ class RwaExcelImporter {
         ventilationFlapSpec: ventilationFlapSpec,
         damperSpec: damperSpec,
       );
+
+      final String sheetBuildingSection = BuildingSectionHelper.resolve(
+        explicitSection: buildingSection,
+        fileName: fileName,
+        objectAddress: objectAddress.isNotEmpty ? objectAddress : building,
+      );
+      if (sheetBuildingSection.isNotEmpty) {
+        latestBuildingSection = sheetBuildingSection;
+      }
 
       // Create or update Master RWA Asset on the first sheet (or update with latest specs)
       if (rwaSystemId == null) {
@@ -616,6 +633,7 @@ class RwaExcelImporter {
         'jobNumber': resolvedJobNumber,
         'clientName': technician,
         'objectAddress': objectAddress,
+        'buildingSection': sheetBuildingSection,
         'date': dateStr,
         'orderType': 'Wartung',
         'assetType': 'rwa',
@@ -741,6 +759,7 @@ class RwaExcelImporter {
       jobNumber: resolvedJobNumber,
       clientName: latestClientName,
       objectAddress: latestObjectAddress,
+      buildingSection: latestBuildingSection,
       inspectionDate: latestInspectionDate,
       warnings: warnings,
       logs: logs,

@@ -9,11 +9,12 @@ import 'package:path/path.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:intl/intl.dart';
+import '../utils/building_section_helper.dart';
 
 class LocalDatabaseService {
   /// Canonical Local Database Schema Version (Single Source of Truth).
   /// Increment this ONLY when modifying schema tables/columns and adding onUpgrade handlers.
-  static const int currentDatabaseVersion = 20;
+  static const int currentDatabaseVersion = 22;
 
   static Database? _db;
 
@@ -108,7 +109,8 @@ class LocalDatabaseService {
             craftnoteFileId TEXT,
             craftnoteSyncStatus TEXT DEFAULT 'none',
             craftnoteLastSyncTime TEXT,
-            assetType TEXT DEFAULT 'door'
+            assetType TEXT DEFAULT 'door',
+            buildingSection TEXT DEFAULT ''
           );
         ''');
 
@@ -196,25 +198,30 @@ class LocalDatabaseService {
 
         // ErrorRequests table removed - functionality moved to error_catalog
 
-        // Local error catalog (subset or copy from main, if needed)
+        // Local error catalog (independent per assetType: door, window, rwa)
         await db.execute('''
           CREATE TABLE error_catalog (
             errorId INTEGER PRIMARY KEY AUTOINCREMENT,
-            code TEXT UNIQUE,
+            code TEXT NOT NULL,
             description TEXT,
             category TEXT,
             severity TEXT DEFAULT 'medium',
             recommendation TEXT DEFAULT '',
             normReference TEXT DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Approved',
-            assetType TEXT DEFAULT 'door',
+            assetType TEXT NOT NULL DEFAULT 'door',
             requestedBy TEXT,
             requestDate TEXT,
             sourceInspectionDoorId INTEGER,
             sourceInspectionWindowId INTEGER,
-            sourceInspectionRwaId INTEGER
+            sourceInspectionRwaId INTEGER,
+            UNIQUE(code, assetType)
           );
         ''');
+        await db.execute(
+            'CREATE INDEX idx_local_ec_code_asset ON error_catalog (code, assetType)');
+        await db.execute(
+            'CREATE INDEX idx_local_ec_asset ON error_catalog (assetType)');
 
         // RWA-Systeme tables (local copy)
         await db.execute('''
@@ -784,6 +791,82 @@ class LocalDatabaseService {
             print('Local DB migration warning (v20 columns/tables): $e');
           }
         }
+
+        if (oldVersion < 21) {
+          try {
+            try {
+              await db.execute(
+                  "ALTER TABLE inspections ADD COLUMN buildingSection TEXT DEFAULT ''");
+            } catch (_) {}
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_insp_job_section_asset ON inspections (jobNumber, buildingSection, assetType)');
+            print(
+                '[LocalDatabaseService] Local Database upgraded to version 21: buildingSection column added.');
+          } catch (e) {
+            print('Local DB migration warning (v21 buildingSection): $e');
+          }
+        }
+
+        if (oldVersion < 22) {
+          try {
+            await db.execute('DROP TABLE IF EXISTS error_catalog_v22');
+            await db.execute('''
+              CREATE TABLE error_catalog_v22 (
+                errorId INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL,
+                description TEXT,
+                category TEXT,
+                severity TEXT DEFAULT 'medium',
+                recommendation TEXT DEFAULT '',
+                normReference TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'Approved',
+                assetType TEXT NOT NULL DEFAULT 'door',
+                requestedBy TEXT,
+                requestDate TEXT,
+                sourceInspectionDoorId INTEGER,
+                sourceInspectionWindowId INTEGER,
+                sourceInspectionRwaId INTEGER,
+                UNIQUE(code, assetType)
+              );
+            ''');
+            await db.execute('''
+              INSERT OR IGNORE INTO error_catalog_v22 (
+                errorId, code, description, category, severity, recommendation,
+                normReference, status, assetType, requestedBy, requestDate,
+                sourceInspectionDoorId, sourceInspectionWindowId, sourceInspectionRwaId
+              )
+              SELECT
+                errorId,
+                COALESCE(code, ''),
+                description,
+                category,
+                COALESCE(severity, 'medium'),
+                COALESCE(recommendation, ''),
+                COALESCE(normReference, ''),
+                COALESCE(status, 'Approved'),
+                LOWER(COALESCE(NULLIF(TRIM(assetType), ''), 'door')),
+                requestedBy,
+                requestDate,
+                sourceInspectionDoorId,
+                sourceInspectionWindowId,
+                sourceInspectionRwaId
+              FROM error_catalog
+            ''');
+            await db.execute('DROP TABLE error_catalog');
+            await db.execute(
+                'ALTER TABLE error_catalog_v22 RENAME TO error_catalog');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_ec_code_asset ON error_catalog (code, assetType)');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_ec_asset ON error_catalog (assetType)');
+            await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_local_ec_description ON error_catalog (description)');
+            print(
+                '[LocalDatabaseService] Local Database upgraded to version 22: error_catalog migrated to UNIQUE(code, assetType).');
+          } catch (e) {
+            print('Local DB migration warning (v22 error_catalog): $e');
+          }
+        }
       },
     );
 
@@ -1105,14 +1188,16 @@ class LocalDatabaseService {
         await _batchInsertCatalog(
             txn, masterCatalog, ConflictAlgorithm.replace);
 
-        // Build a code → local errorId mapping for FK remapping
+        // Build a `(assetType|code) -> local errorId` mapping for FK remapping
         final localCatalogRows = await txn.query('error_catalog');
         final Map<String, int> codeToLocalErrorId = {};
         for (final row in localCatalogRows) {
           final code = row['code'] as String? ?? '';
+          final assetType =
+              _normalizeCatalogAssetType(row['assetType']?.toString());
           final localId = row['errorId'] as int;
           if (code.isNotEmpty) {
-            codeToLocalErrorId[code] = localId;
+            codeToLocalErrorId['$assetType|$code'] = localId;
           }
         }
 
@@ -1122,11 +1207,11 @@ class LocalDatabaseService {
             ..remove('code')
             ..remove('description');
 
-          // Remap errorId to the local catalog's ID using the errorCode natural key
+          // Remap errorId to the local door catalog's ID using the errorCode natural key
           final String errorCode = data['errorCode'] as String? ?? '';
           if (errorCode.isNotEmpty &&
-              codeToLocalErrorId.containsKey(errorCode)) {
-            data['errorId'] = codeToLocalErrorId[errorCode];
+              codeToLocalErrorId.containsKey('door|$errorCode')) {
+            data['errorId'] = codeToLocalErrorId['door|$errorCode'];
           }
 
           await txn.insert('inspection_door_errors', data,
@@ -1139,37 +1224,91 @@ class LocalDatabaseService {
     }
   }
 
-  /// Creates a specific result package containing only the selected doors and their inspections.
-  /// This implements the "Inspector Export" requirement.
-  static Future<void> exportSelectiveJobPackage(
-      List<int> doorIds, String destinationPath) async {
-    if (doorIds.isEmpty) throw Exception('Keine Türen ausgewählt.');
+  /// Creates a selective result package containing only the chosen [inspectionIds]
+  /// (and optional per-asset ID subsets) across Doors, Windows, and RWA systems.
+  static Future<void> exportSelectiveInspectionsPackage(
+    List<int> inspectionIds,
+    String destinationPath, {
+    List<int>? doorIds,
+    List<int>? windowIds,
+    List<int>? rwaIds,
+  }) async {
+    if (inspectionIds.isEmpty) {
+      throw Exception('Keine Aufträge ausgewählt.');
+    }
 
     // 1. Create a full copy of the current working DB as a starting point
     await exportWorkingDb(destinationPath);
 
-    // 2. Open the copy and prune non-selected data
+    // 2. Open the copy and prune non-selected inspections & assets across all asset types
     final db = await openDatabase(destinationPath);
     try {
       await db.transaction((txn) async {
-        final idList = doorIds.join(',');
+        final inspIdList = inspectionIds.join(',');
 
-        // Remove doors not in selection
-        await txn.delete('doors', where: 'id NOT IN ($idList)');
+        // Keep only selected inspections
+        await txn.delete('inspections',
+            where: 'inspectionId NOT IN ($inspIdList)');
 
-        // Remove junctions not linked to these doors
-        await txn.delete('inspection_doors', where: 'doorId NOT IN ($idList)');
-
-        // Remove inspections that no longer have any linked doors in this package
+        // Prune Door junctions, doors, and door errors
+        if (doorIds != null && doorIds.isNotEmpty) {
+          final doorIdList = doorIds.join(',');
+          await txn.delete('inspection_doors',
+              where:
+                  'inspectionId NOT IN ($inspIdList) OR doorId NOT IN ($doorIdList)');
+        } else {
+          await txn.delete('inspection_doors',
+              where: 'inspectionId NOT IN ($inspIdList)');
+        }
         await txn.execute('''
-          DELETE FROM inspections 
-          WHERE inspectionId NOT IN (SELECT DISTINCT inspectionId FROM inspection_doors)
+          DELETE FROM doors
+          WHERE id NOT IN (SELECT DISTINCT doorId FROM inspection_doors WHERE doorId IS NOT NULL)
+        ''');
+        await txn.execute('''
+          DELETE FROM inspection_door_errors
+          WHERE inspectionDoorId NOT IN (SELECT id FROM inspection_doors)
         ''');
 
-        // Remove errors not linked to remaining junctions
+        // Prune Window junctions, windows, and window errors
+        if (windowIds != null && windowIds.isNotEmpty) {
+          final winIdList = windowIds.join(',');
+          await txn.delete('inspection_windows',
+              where:
+                  'inspectionId NOT IN ($inspIdList) OR windowId NOT IN ($winIdList)');
+        } else {
+          await txn.delete('inspection_windows',
+              where: 'inspectionId NOT IN ($inspIdList)');
+        }
         await txn.execute('''
-          DELETE FROM inspection_door_errors 
-          WHERE inspectionDoorId NOT IN (SELECT id FROM inspection_doors)
+          DELETE FROM windows
+          WHERE id NOT IN (SELECT DISTINCT windowId FROM inspection_windows WHERE windowId IS NOT NULL)
+        ''');
+        await txn.execute('''
+          DELETE FROM inspection_window_errors
+          WHERE inspectionWindowId NOT IN (SELECT id FROM inspection_windows)
+        ''');
+
+        // Prune RWA junctions, systems, settings, and errors
+        if (rwaIds != null && rwaIds.isNotEmpty) {
+          final rwaIdList = rwaIds.join(',');
+          await txn.delete('inspection_rwa',
+              where:
+                  'inspectionId NOT IN ($inspIdList) OR rwaSystemId NOT IN ($rwaIdList)');
+        } else {
+          await txn.delete('inspection_rwa',
+              where: 'inspectionId NOT IN ($inspIdList)');
+        }
+        await txn.execute('''
+          DELETE FROM rwa_systems
+          WHERE id NOT IN (SELECT DISTINCT rwaSystemId FROM inspection_rwa WHERE rwaSystemId IS NOT NULL)
+        ''');
+        await txn.execute('''
+          DELETE FROM inspection_rwa_settings
+          WHERE inspectionRwaId NOT IN (SELECT id FROM inspection_rwa)
+        ''');
+        await txn.execute('''
+          DELETE FROM inspection_rwa_errors
+          WHERE inspectionRwaId NOT IN (SELECT id FROM inspection_rwa)
         ''');
       });
     } finally {
@@ -1177,20 +1316,79 @@ class LocalDatabaseService {
     }
   }
 
-  // Clear local data after sync
+  /// Creates a specific result package containing only the selected doors and their inspections.
+  /// Preserved for backwards compatibility; delegates multi-asset cleanup properly.
+  static Future<void> exportSelectiveJobPackage(
+      List<int> doorIds, String destinationPath) async {
+    if (doorIds.isEmpty) throw Exception('Keine Türen ausgewählt.');
+
+    // Resolve inspectionIds linked to the selected doors
+    final localDb = await getDb();
+    final idList = doorIds.join(',');
+    final inspRows = await localDb.rawQuery(
+      'SELECT DISTINCT inspectionId FROM inspection_doors WHERE doorId IN ($idList)',
+    );
+    final inspIds = inspRows
+        .map((r) => r['inspectionId'] as int?)
+        .whereType<int>()
+        .toList();
+
+    if (inspIds.isEmpty) {
+      // Fallback: copy & prune directly when doors have no linked inspections
+      await exportWorkingDb(destinationPath);
+      final db = await openDatabase(destinationPath);
+      try {
+        await db.transaction((txn) async {
+          await txn.delete('doors', where: 'id NOT IN ($idList)');
+          await txn.delete('inspection_doors', where: 'doorId NOT IN ($idList)');
+          await txn.delete('inspection_door_errors');
+          await txn.delete('inspection_window_errors');
+          await txn.delete('inspection_windows');
+          await txn.delete('windows');
+          await txn.delete('inspection_rwa_errors');
+          await txn.delete('inspection_rwa_settings');
+          await txn.delete('inspection_rwa');
+          await txn.delete('rwa_systems');
+          await txn.delete('inspections');
+        });
+      } finally {
+        await db.close();
+      }
+      return;
+    }
+
+    await exportSelectiveInspectionsPackage(
+      inspIds,
+      destinationPath,
+      doorIds: doorIds,
+    );
+  }
+
+  // Clear local data after sync across Doors, Windows, RWA, and offline upload queue
   static Future<void> clearSyncedData() async {
     final db = await getDb();
-    await db.delete('doors'); // Clear all doors for a new job
-    await db.delete('inspections'); // Clear all inspections
-    await db.delete('inspection_doors'); // Clear all inspection_doors
-    await db
-        .delete('inspection_door_errors'); // Clear all inspection_door_errors
+    await db.transaction((txn) async {
+      await txn.delete('inspection_door_errors');
+      await txn.delete('inspection_doors');
+      await txn.delete('doors');
+      await txn.delete('inspection_window_errors');
+      await txn.delete('inspection_windows');
+      await txn.delete('windows');
+      await txn.delete('inspection_rwa_errors');
+      await txn.delete('inspection_rwa_settings');
+      await txn.delete('inspection_rwa');
+      await txn.delete('rwa_systems');
+      await txn.delete('inspections');
+      try {
+        await txn.delete('craftnote_upload_queue');
+      } catch (_) {}
+    });
 
     // Note: error_catalog is NOT deleted here as it is global app data
     print('Local working.db cleared.');
   }
 
-  /// Purges only the data associated with specific inspections (e.g., after a successful export).
+  /// Purges all data associated with specific inspections across Doors, Windows, and RWA.
   static Future<void> purgeExportedData(List<int> inspectionIds) async {
     if (inspectionIds.isEmpty) return;
     final db = await getDb();
@@ -1199,21 +1397,47 @@ class LocalDatabaseService {
     print('Purging exported data for inspections: $idStr');
 
     await db.transaction((txn) async {
-      // 1. Delete errors associated with the junctions of these inspections
+      // 1. Delete Door errors & junctions
       await txn.execute('''
         DELETE FROM inspection_door_errors 
         WHERE inspectionDoorId IN (SELECT id FROM inspection_doors WHERE inspectionId IN ($idStr))
       ''');
-
-      // 2. Delete the junctions
       await txn.delete('inspection_doors', where: 'inspectionId IN ($idStr)');
 
-      // 3. Delete the inspection records
+      // 2. Delete Window errors & junctions
+      await txn.execute('''
+        DELETE FROM inspection_window_errors
+        WHERE inspectionWindowId IN (SELECT id FROM inspection_windows WHERE inspectionId IN ($idStr))
+      ''');
+      await txn.delete('inspection_windows', where: 'inspectionId IN ($idStr)');
+
+      // 3. Delete RWA errors, settings & junctions
+      await txn.execute('''
+        DELETE FROM inspection_rwa_errors
+        WHERE inspectionRwaId IN (SELECT id FROM inspection_rwa WHERE inspectionId IN ($idStr))
+      ''');
+      await txn.execute('''
+        DELETE FROM inspection_rwa_settings
+        WHERE inspectionRwaId IN (SELECT id FROM inspection_rwa WHERE inspectionId IN ($idStr))
+      ''');
+      await txn.delete('inspection_rwa', where: 'inspectionId IN ($idStr)');
+
+      // 4. Delete Craftnote upload queue rows for these inspections
+      try {
+        await txn.delete('craftnote_upload_queue',
+            where: 'inspectionId IN ($idStr)');
+      } catch (_) {}
+
+      // 5. Delete the inspection records
       await txn.delete('inspections', where: 'inspectionId IN ($idStr)');
 
-      // 4. Delete doors that are no longer linked to ANY remaining inspection
+      // 6. Delete orphaned assets no longer linked to ANY remaining inspection
       await txn.execute(
-          'DELETE FROM doors WHERE id NOT IN (SELECT DISTINCT doorId FROM inspection_doors)');
+          'DELETE FROM doors WHERE id NOT IN (SELECT DISTINCT doorId FROM inspection_doors WHERE doorId IS NOT NULL)');
+      await txn.execute(
+          'DELETE FROM windows WHERE id NOT IN (SELECT DISTINCT windowId FROM inspection_windows WHERE windowId IS NOT NULL)');
+      await txn.execute(
+          'DELETE FROM rwa_systems WHERE id NOT IN (SELECT DISTINCT rwaSystemId FROM inspection_rwa WHERE rwaSystemId IS NOT NULL)');
     });
   }
 
@@ -1518,7 +1742,10 @@ class LocalDatabaseService {
       FROM windows w
       INNER JOIN inspection_windows iw ON w.id = iw.windowId
       LEFT JOIN inspection_window_errors iwe ON iw.id = iwe.inspectionWindowId
-      LEFT JOIN error_catalog ec ON (iwe.errorId = ec.errorId OR (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
+      )
       WHERE iw.inspectionId IN ($idString)
         AND (
           w.windowNumber LIKE ? 
@@ -1623,7 +1850,10 @@ class LocalDatabaseService {
         ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_windows iw
       LEFT JOIN inspection_window_errors iwe ON iw.id = iwe.inspectionWindowId
-      LEFT JOIN error_catalog ec ON (iwe.errorId = ec.errorId OR (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
+      )
       WHERE iw.inspectionId = ?
       GROUP BY iw.windowId
     ''', [inspectionId]);
@@ -1746,9 +1976,9 @@ class LocalDatabaseService {
           ec.recommendation AS catalogRecommendation,
           ec.normReference AS catalogNormReference
         FROM inspection_window_errors iwe
-        LEFT JOIN error_catalog ec ON (
-          iwe.errorId = ec.errorId OR 
-          (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code)
+        LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+          (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+          (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
         )
         WHERE iwe.inspectionWindowId = ?
       ''', [junctionId]);
@@ -1990,7 +2220,10 @@ class LocalDatabaseService {
     return await db.rawQuery('''
       SELECT iwe.*, ec.code, ec.description, ec.category
       FROM inspection_window_errors iwe
-      LEFT JOIN error_catalog ec ON (iwe.errorId = ec.errorId OR (iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND iwe.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = iwe.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE iwe.errorCode IS NOT NULL AND iwe.errorCode != '' AND c.code = iwe.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'window' LIMIT 1)
+      )
       WHERE iwe.inspectionWindowId IN ($idString)
     ''');
   }
@@ -2358,7 +2591,7 @@ class LocalDatabaseService {
       final matches = await db.query(
         'error_catalog',
         columns: ['errorId'],
-        where: 'code = ?',
+        where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'rwa'",
         whereArgs: [error.errorCode],
         limit: 1,
       );
@@ -2717,7 +2950,10 @@ class LocalDatabaseService {
       FROM doors d
       INNER JOIN inspection_doors id ON d.id = id.doorId
       LEFT JOIN inspection_door_errors ide ON id.id = ide.inspectionDoorId
-      LEFT JOIN error_catalog ec ON (ide.errorId = ec.errorId OR (ide.errorCode IS NOT NULL AND ide.errorCode != '' AND ide.errorCode = ec.code))
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+      )
       WHERE id.inspectionId = ?
         AND (
           d.doorNumber LIKE ? 
@@ -2811,7 +3047,10 @@ class LocalDatabaseService {
         ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_doors id
       LEFT JOIN inspection_door_errors ide ON id.id = ide.inspectionDoorId
-      LEFT JOIN error_catalog ec ON (ide.errorId IS NOT NULL AND ide.errorId = ec.errorId) OR (ide.errorId IS NULL AND ide.errorCode != '' AND ide.errorCode = ec.code)
+      LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+        (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+        (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+      )
       WHERE id.inspectionId = ?
       GROUP BY id.doorId
     ''', [inspectionId]);
@@ -3246,14 +3485,33 @@ class LocalDatabaseService {
   /// - Inherits open defects with resolutionStatus 'Open'.
   /// - Solved defects ("gelöst", "Resolved", etc.) are omitted and resolved notes cleared.
   /// If no previous event exists, creates a blank event (0 doors, 0 errors).
+  static Future<List<String>> getExistingBuildingSectionsForProject(
+      String projectNumber) async {
+    final cleanProj = projectNumber.trim();
+    if (cleanProj.isEmpty) return [];
+    final db = await getDb();
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT TRIM(buildingSection) as sec
+      FROM inspections
+      WHERE LOWER(TRIM(projectNumber)) = LOWER(?)
+        AND TRIM(COALESCE(buildingSection, '')) != ''
+      ORDER BY sec ASC
+    ''', [cleanProj]);
+    return rows
+        .map((r) => (r['sec'] ?? '').toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
   static Future<int> createAuftragFromLatestInspection({
     required String projectNumber,
     required String objectAddress,
     required String clientName,
     required String jobNumber,
     required DateTime date,
+    String buildingSection = '',
     String orderType = 'Wartung', // 'Wartung' or 'Reparatur'
-    String assetType = 'door', // 'door' or 'window'
+    String assetType = 'door', // 'door', 'window', 'rwa', 'gate'
     DateTime? repairDate,
     String contactPerson = '',
     String inspectorName = '',
@@ -3265,22 +3523,26 @@ class LocalDatabaseService {
     final cleanAddr = objectAddress.trim();
     final cleanClient = clientName.trim();
     final cleanJob = jobNumber.trim();
+    final cleanSection = BuildingSectionHelper.normalize(buildingSection);
     final cleanAssetType = assetType.trim().toLowerCase();
 
     if (cleanJob.isEmpty) {
       throw ArgumentError('Bitte eine Auftragsnummer eingeben.');
     }
 
-    // 1. Validate Job Number Uniqueness in Local DB
+    // 1. Validate composite uniqueness (jobNumber, buildingSection, assetType) in Local DB
     final existingJobs = await db.query(
       'inspections',
-      where: 'jobNumber = ?',
-      whereArgs: [cleanJob],
+      where:
+          "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+      whereArgs: [cleanJob, cleanSection, cleanAssetType],
       limit: 1,
     );
     if (existingJobs.isNotEmpty) {
+      final secInfo =
+          cleanSection.isNotEmpty ? ' (Bereich "$cleanSection")' : '';
       throw ArgumentError(
-          'Ein Auftrag mit der Auftragsnummer "$cleanJob" existiert bereits. Bitte eine neue, eindeutige Nummer vergeben.');
+          'Ein Auftrag mit der Auftragsnummer "$cleanJob"$secInfo existiert bereits. Bitte einen anderen Gebäudeteil oder eine neue Nummer angeben.');
     }
 
     // 2. Locate base previous inspection/event
@@ -3295,37 +3557,40 @@ class LocalDatabaseService {
       if (found.isNotEmpty) baseInspection = found.first;
     }
     if (baseInspection == null && cleanProj.isNotEmpty) {
-      final found = await db.query(
+      final foundSection = await db.query(
         'inspections',
-        where: "projectNumber = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [cleanProj, cleanAssetType],
+        where:
+            "projectNumber = ? AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [cleanProj, cleanSection, cleanAssetType],
         orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
         limit: 1,
       );
-      if (found.isNotEmpty) baseInspection = found.first;
+      if (foundSection.isNotEmpty) {
+        baseInspection = foundSection.first;
+      } else if (cleanSection.isEmpty) {
+        final found = await db.query(
+          'inspections',
+          where: "projectNumber = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+          whereArgs: [cleanProj, cleanAssetType],
+          orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
+          limit: 1,
+        );
+        if (found.isNotEmpty) baseInspection = found.first;
+      }
     }
     if (baseInspection == null && cleanAddr.isNotEmpty) {
       final found = await db.query(
         'inspections',
-        where: "objectAddress = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [cleanAddr, cleanAssetType],
+        where:
+            "objectAddress = ? AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [cleanAddr, cleanSection, cleanAssetType],
         orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
         limit: 1,
       );
       if (found.isNotEmpty) baseInspection = found.first;
     }
-    if (baseInspection == null && cloneDoors) {
-      final allLocal = await db.query(
-        'inspections',
-        where: "LOWER(COALESCE(assetType, 'door')) = ?",
-        whereArgs: [cleanAssetType],
-        orderBy: "COALESCE(repairDate, date) DESC, inspectionId DESC",
-        limit: 1,
-      );
-      if (allLocal.isNotEmpty) {
-        baseInspection = allLocal.first;
-      }
-    }
+    // Note: Never fall back to an arbitrary unrelated project/client when neither
+    // projectNumber nor objectAddress matches (prevents cross-client asset leakage).
 
     // 3. Validate Date Sequencing (subsequent event cannot be earlier than previous event)
     final DateTime newEffectiveDate =
@@ -3371,11 +3636,18 @@ class LocalDatabaseService {
             : '');
 
     // 4. Create the new inspection record
+    final resolvedSection = cleanSection.isNotEmpty
+        ? cleanSection
+        : (baseInspection != null
+            ? BuildingSectionHelper.normalize(
+                baseInspection['buildingSection']?.toString())
+            : '');
     final inspectionData = {
       'projectNumber': resolvedProj,
       'objectAddress': resolvedAddr,
       'clientName': resolvedClient,
       'jobNumber': cleanJob,
+      'buildingSection': resolvedSection,
       'date': _normalizeDate(date),
       'contactPerson': contactPerson.trim().isNotEmpty
           ? contactPerson.trim()
@@ -3583,15 +3855,25 @@ class LocalDatabaseService {
       // Fetch current master list from main DB
       final masterCatalog =
           await DatabaseService.getAllErrorCatalog(status: 'Approved');
+      if (masterCatalog.isEmpty) {
+        print(
+            'Master error catalog is empty; preserving existing local catalog.');
+        return;
+      }
 
-      // Clear local window catalog entries so any deleted/reset window entries do not linger
+      // Only clear local window catalog entries if the Master DB actually
+      // carries window catalog entries (prevents wiping imported mobile data).
+      final hasMasterWindows = masterCatalog
+          .any((e) => e.assetType.toLowerCase() == 'window');
       final db = await getDb();
-      try {
-        await db.delete(
-          'error_catalog',
-          where: "LOWER(COALESCE(assetType, 'door')) = 'window'",
-        );
-      } catch (_) {}
+      if (hasMasterWindows) {
+        try {
+          await db.delete(
+            'error_catalog',
+            where: "LOWER(COALESCE(assetType, 'door')) = 'window'",
+          );
+        } catch (_) {}
+      }
 
       // Delegate the insertion to the standard catalog update routine
       await insertErrorCatalogItems(masterCatalog);
@@ -3712,7 +3994,12 @@ class LocalDatabaseService {
     return ErrorCatalog.fromMap(maps.first);
   }
 
-  /// Insert a list of error catalog items into the local DB.
+  static String _normalizeCatalogAssetType(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    return normalized.isEmpty ? 'door' : normalized;
+  }
+
+  /// Insert a list of error catalog items into the local DB, strictly scoped by `(code, assetType)`.
   /// Used for synchronizing from the Main DB or saving provisional local errors.
   static Future<void> insertErrorCatalogItems(List<ErrorCatalog> items) async {
     final db = await getDb();
@@ -3722,22 +4009,95 @@ class LocalDatabaseService {
     print('Inserted ${items.length} error catalog items into local DB.');
   }
 
-  // This helper method needs to be inside the class.
+  // Upserts catalog entries scoped strictly by (code, assetType) so Door, Window, and RWA
+  // catalogs remain completely independent even when sharing identical error codes.
   static Future<void> _batchInsertCatalog(DatabaseExecutor db,
       List<ErrorCatalog> items, ConflictAlgorithm algorithm) async {
-    final batch = db.batch();
     for (final item in items) {
-      final data = item.toMap();
-      batch.insert('error_catalog', data, conflictAlgorithm: algorithm);
+      final assetType = _normalizeCatalogAssetType(item.assetType);
+      final data = item.copyWith(assetType: assetType).toMap();
+      final existing = await db.query(
+        'error_catalog',
+        columns: ['errorId'],
+        where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+        whereArgs: [item.code, assetType],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final existingId = existing.first['errorId'] as int;
+        final updateData = Map<String, dynamic>.from(data)..remove('errorId');
+        await db.update(
+          'error_catalog',
+          updateData,
+          where: 'errorId = ?',
+          whereArgs: [existingId],
+        );
+      } else {
+        final insertData = Map<String, dynamic>.from(data);
+        if (insertData['errorId'] != null) {
+          final idConflict = await db.query(
+            'error_catalog',
+            columns: ['errorId'],
+            where: 'errorId = ?',
+            whereArgs: [insertData['errorId']],
+            limit: 1,
+          );
+          if (idConflict.isNotEmpty) {
+            insertData.remove('errorId');
+          }
+        }
+        await db.insert('error_catalog', insertData,
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
     }
-    await batch.commit(noResult: true);
   }
 
-  /// Inserts or replaces a single error catalog entry into local DB.
+  /// Inserts or updates a single error catalog entry into local DB scoped by `(code, assetType)`.
   static Future<void> insertErrorCatalog(ErrorCatalog item) async {
     final db = await getDb();
-    await db.insert('error_catalog', item.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace);
+    final assetType = _normalizeCatalogAssetType(item.assetType);
+    final data = item.copyWith(assetType: assetType).toMap();
+    if (item.errorId != null) {
+      final existingById = await db.query(
+        'error_catalog',
+        columns: ['errorId'],
+        where: 'errorId = ?',
+        whereArgs: [item.errorId],
+        limit: 1,
+      );
+      if (existingById.isNotEmpty) {
+        final updateData = Map<String, dynamic>.from(data)..remove('errorId');
+        await db.update(
+          'error_catalog',
+          updateData,
+          where: 'errorId = ?',
+          whereArgs: [item.errorId],
+        );
+        return;
+      }
+    }
+
+    final existingByCodeAndAsset = await db.query(
+      'error_catalog',
+      columns: ['errorId'],
+      where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+      whereArgs: [item.code, assetType],
+      limit: 1,
+    );
+    if (existingByCodeAndAsset.isNotEmpty) {
+      final existingId = existingByCodeAndAsset.first['errorId'] as int;
+      final updateData = Map<String, dynamic>.from(data)..remove('errorId');
+      await db.update(
+        'error_catalog',
+        updateData,
+        where: 'errorId = ?',
+        whereArgs: [existingId],
+      );
+      return;
+    }
+
+    await db.insert('error_catalog', data,
+        conflictAlgorithm: ConflictAlgorithm.abort);
   }
 
   /// Closes the database connection to allow file-level operations.
@@ -3754,7 +4114,7 @@ class LocalDatabaseService {
   /// Returns the path to the current working database file.
   static Future<String> getWorkingDbPath() async => _getWorkingDbPath();
 
-  /// Checks whether the inspector app currently has any active inspections or doors to save.
+  /// Checks whether the inspector app currently has any active inspections or assets (Doors, Windows, RWA) to save.
   static Future<bool> hasInspectionsToSave() async {
     try {
       final sourcePath = await _getWorkingDbPath();
@@ -3763,12 +4123,15 @@ class LocalDatabaseService {
         return false;
       }
       final db = await getDb();
-      final inspResult =
-          await db.rawQuery('SELECT count(*) as c FROM inspections');
-      final inspCount = (inspResult.first['c'] as int?) ?? 0;
-      final doorResult = await db.rawQuery('SELECT count(*) as c FROM doors');
-      final doorCount = (doorResult.first['c'] as int?) ?? 0;
-      return (inspCount > 0 || doorCount > 0);
+      final inspCount =
+          ((await db.rawQuery('SELECT count(*) as c FROM inspections')).first['c'] as int?) ?? 0;
+      final doorCount =
+          ((await db.rawQuery('SELECT count(*) as c FROM doors')).first['c'] as int?) ?? 0;
+      final winCount =
+          ((await db.rawQuery('SELECT count(*) as c FROM windows')).first['c'] as int?) ?? 0;
+      final rwaCount =
+          ((await db.rawQuery('SELECT count(*) as c FROM rwa_systems')).first['c'] as int?) ?? 0;
+      return (inspCount > 0 || doorCount > 0 || winCount > 0 || rwaCount > 0);
     } catch (_) {
       return false;
     }
@@ -3785,14 +4148,19 @@ class LocalDatabaseService {
         return null;
       }
 
-      // Check if DB actually contains any active records before backing up
+      // Check if DB actually contains any active records across Doors, Windows, RWA, or Inspections
       try {
         final db = await getDb();
-        final countResult =
-            await db.rawQuery('SELECT count(*) as c FROM doors');
-        final count = (countResult.first['c'] as int?) ?? 0;
-        if (count == 0) {
-          return null; // No active doors, skip backup
+        final inspCount =
+            ((await db.rawQuery('SELECT count(*) as c FROM inspections')).first['c'] as int?) ?? 0;
+        final doorCount =
+            ((await db.rawQuery('SELECT count(*) as c FROM doors')).first['c'] as int?) ?? 0;
+        final winCount =
+            ((await db.rawQuery('SELECT count(*) as c FROM windows')).first['c'] as int?) ?? 0;
+        final rwaCount =
+            ((await db.rawQuery('SELECT count(*) as c FROM rwa_systems')).first['c'] as int?) ?? 0;
+        if (inspCount == 0 && doorCount == 0 && winCount == 0 && rwaCount == 0) {
+          return null; // No active inspection or asset records, skip backup
         }
       } catch (_) {}
 
@@ -3944,10 +4312,13 @@ class LocalDatabaseService {
 
     int newDoorsCount = 0;
     int updatedDoorsCount = 0;
+    int newWindowsCount = 0;
+    int updatedWindowsCount = 0;
     int newInspectionsCount = 0;
     int updatedInspectionsCount = 0;
     int totalErrorsImported = 0;
     int totalAttachmentsImported = 0;
+    String packageAssetType = 'door';
     final List<DoorChangeItem> doorChanges = [];
     final List<String> newCatalogProposals = [];
     final List<DoorConflict> packageDoorConflicts = [];
@@ -4133,101 +4504,223 @@ class LocalDatabaseService {
           ));
         }
 
-        // 1. Merge catalog
+        // 1. Merge catalog strictly scoped by (code, assetType) & build catalogIdMap
         final localCatalogColumns =
             await _getTableColumns(txn, 'error_catalog');
-        final catalogList =
-            pCatalog.map((m) => ErrorCatalog.fromMap(m)).toList();
-        for (var cat in catalogList) {
-          final existing = await txn.query('error_catalog',
-              where: 'code = ?', whereArgs: [cat.code], limit: 1);
+        final Map<int, int> catalogIdMap = {};
+        final Map<int, String> localCatalogIdToCode = {};
+        for (final row in pCatalog) {
+          final packageCatalogId = row['errorId'] as int?;
+          final cat = ErrorCatalog.fromMap(row);
+          final assetType = _normalizeCatalogAssetType(cat.assetType);
+          final existing = await txn.query(
+            'error_catalog',
+            columns: ['errorId'],
+            where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
+            whereArgs: [cat.code, assetType],
+            limit: 1,
+          );
           if (existing.isEmpty && cat.status == 'Pending') {
             newCatalogProposals.add('${cat.code}: ${cat.description}');
           }
-        }
-        for (final cat in catalogList) {
-          final catData = cat.toMap();
+          final catData = cat.copyWith(assetType: assetType).toMap()
+            ..remove('errorId');
           catData.removeWhere((k, _) => !localCatalogColumns.contains(k));
-          await txn.insert('error_catalog', catData,
-              conflictAlgorithm: ConflictAlgorithm.replace);
+          int localCatId;
+          if (existing.isNotEmpty) {
+            localCatId = existing.first['errorId'] as int;
+            await txn.update(
+              'error_catalog',
+              catData,
+              where: 'errorId = ?',
+              whereArgs: [localCatId],
+            );
+          } else {
+            localCatId = await txn.insert('error_catalog', catData,
+                conflictAlgorithm: ConflictAlgorithm.ignore);
+          }
+          if (packageCatalogId != null && localCatId > 0) {
+            catalogIdMap[packageCatalogId] = localCatId;
+            localCatalogIdToCode[localCatId] = cat.code;
+          }
         }
 
-        // 2. Merge inspections
+        // 2. Merge inspections with natural-key correlation & ID remapping (no raw PK collision!)
         final localInspectionColumns =
             await _getTableColumns(txn, 'inspections');
+        final Map<int, int> inspectionIdMap = {};
         for (var insp in pInspections) {
-          final data = Map<String, dynamic>.from(insp);
-          data.remove('doorCount');
+          final packageInspId = insp['inspectionId'] as int?;
+          final data = Map<String, dynamic>.from(insp)
+            ..remove('inspectionId')
+            ..remove('doorCount');
           if (data['orderType'] == null ||
               data['orderType'].toString().trim().isEmpty) {
             data['orderType'] = 'Wartung';
           }
-          data.removeWhere((k, _) => !localInspectionColumns.contains(k));
           final jobNum =
-              (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '') as String;
-          final existing = await txn.query('inspections',
-              where: 'jobNumber = ?', whereArgs: [jobNum], limit: 1);
+              (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '').toString().trim();
+          final section = BuildingSectionHelper.normalize(
+              insp['buildingSection']?.toString());
+          final aType =
+              (insp['assetType'] ?? 'door').toString().trim().toLowerCase();
+          data['buildingSection'] = section;
+          data['assetType'] = aType;
+          data.removeWhere((k, _) => !localInspectionColumns.contains(k));
+
+          List<Map<String, dynamic>> existing = [];
+          if (jobNum.isNotEmpty) {
+            existing = await txn.query(
+              'inspections',
+              columns: ['inspectionId'],
+              where:
+                  "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = ?",
+              whereArgs: [jobNum, section, aType],
+              limit: 1,
+            );
+          }
+          int localInspId;
           if (existing.isNotEmpty) {
+            localInspId = existing.first['inspectionId'] as int;
+            await txn.update(
+              'inspections',
+              data,
+              where: 'inspectionId = ?',
+              whereArgs: [localInspId],
+            );
             updatedInspectionsCount++;
           } else {
+            localInspId = await txn.insert('inspections', data);
             newInspectionsCount++;
           }
-          await txn.insert('inspections', data,
-              conflictAlgorithm: ConflictAlgorithm.replace);
+          if (packageInspId != null) {
+            inspectionIdMap[packageInspId] = localInspId;
+          }
         }
 
-        // 3. Merge doors
+        // 3. Merge doors with natural-key correlation & ID remapping
         final localDoorColumns = await _getTableColumns(txn, 'doors');
+        final Map<int, int> doorIdMap = {};
         for (var door in pDoors) {
+          final packageDoorId = door['id'] as int?;
           final incomingDoor = Door.fromMap(door);
           final alias =
-              incomingDoor.doorAlias ?? (door['doorAlias'] as String? ?? '');
-          final existing = alias.isNotEmpty
-              ? await txn.query('doors',
-                  where: 'doorAlias = ?', whereArgs: [alias], limit: 1)
-              : <Map<String, dynamic>>[];
-          if (existing.isNotEmpty) {
-            updatedDoorsCount++;
-          } else {
-            newDoorsCount++;
+              (incomingDoor.doorAlias ?? (door['doorAlias'] as String? ?? '')).trim();
+          final provAlias = (incomingDoor.provisionalAlias ?? '').trim();
+          final doorNumber = incomingDoor.doorNumber.trim();
+
+          List<Map<String, dynamic>> existing = [];
+          if (alias.isNotEmpty) {
+            existing = await txn.query(
+              'doors',
+              columns: ['id'],
+              where: 'doorAlias = ? OR provisionalAlias = ?',
+              whereArgs: [alias, alias],
+              limit: 1,
+            );
           }
-          final doorMap = incomingDoor.toMap();
+          if (existing.isEmpty && provAlias.isNotEmpty) {
+            existing = await txn.query(
+              'doors',
+              columns: ['id'],
+              where: 'doorAlias = ? OR provisionalAlias = ?',
+              whereArgs: [provAlias, provAlias],
+              limit: 1,
+            );
+          }
+          if (existing.isEmpty && doorNumber.isNotEmpty && alias.isEmpty) {
+            existing = await txn.query(
+              'doors',
+              columns: ['id'],
+              where: 'doorNumber = ?',
+              whereArgs: [doorNumber],
+              limit: 1,
+            );
+          }
+
+          final doorMap = incomingDoor.toMap()..remove('id');
           final data = <String, dynamic>{};
           for (final entry in doorMap.entries) {
             if (localDoorColumns.contains(entry.key)) {
               data[entry.key] = entry.value;
             }
           }
-          await txn.insert('doors', data,
-              conflictAlgorithm: ConflictAlgorithm.replace);
+
+          int localDoorId;
+          if (existing.isNotEmpty) {
+            localDoorId = existing.first['id'] as int;
+            await txn.update(
+              'doors',
+              data,
+              where: 'id = ?',
+              whereArgs: [localDoorId],
+            );
+            updatedDoorsCount++;
+          } else {
+            localDoorId = await txn.insert('doors', data);
+            newDoorsCount++;
+          }
+          if (packageDoorId != null) {
+            doorIdMap[packageDoorId] = localDoorId;
+          }
         }
 
-        // 4. Merge junctions
+        // 4. Merge door junctions using remapped (inspectionId, doorId)
         final localJunctionColumns =
             await _getTableColumns(txn, 'inspection_doors');
+        final Map<int, int> doorJunctionIdMap = {};
         for (var junction in pJunctions) {
-          final doorId = junction['doorId'] as int?;
-          final doorRow = doorId != null
-              ? pDoors.firstWhere((d) => d['id'] == doorId, orElse: () => {})
+          final packageJunctionId = junction['id'] as int?;
+          final packageDoorId = junction['doorId'] as int?;
+          final packageInspId = junction['inspectionId'] as int?;
+          final localDoorId =
+              packageDoorId != null ? doorIdMap[packageDoorId] : null;
+          final localInspId =
+              packageInspId != null ? inspectionIdMap[packageInspId] : null;
+          if (localDoorId == null || localInspId == null) continue;
+
+          final doorRow = packageDoorId != null
+              ? pDoors.firstWhere((d) => d['id'] == packageDoorId,
+                  orElse: () => {})
               : {};
           final alias = doorRow['doorAlias'] as String? ?? '';
           final doorNum = doorRow['doorNumber'] as String? ?? '';
           final roomDesig = doorRow['roomDesignation'] as String? ?? '';
           final status = junction['status'] as String? ?? 'InProgress';
-          final junctionId = junction['id'] as int?;
 
-          final existingJunction = await txn.query('inspection_doors',
-              where: 'inspectionId = ? AND doorId = ?',
-              whereArgs: [junction['inspectionId'], junction['doorId']],
-              limit: 1);
+          final existingJunction = await txn.query(
+            'inspection_doors',
+            columns: ['id'],
+            where: 'inspectionId = ? AND doorId = ?',
+            whereArgs: [localInspId, localDoorId],
+            limit: 1,
+          );
 
-          final junctionData = Map<String, dynamic>.from(junction);
+          final junctionData = Map<String, dynamic>.from(junction)
+            ..remove('id')
+            ..['inspectionId'] = localInspId
+            ..['doorId'] = localDoorId;
           junctionData.removeWhere((k, _) => !localJunctionColumns.contains(k));
-          await txn.insert('inspection_doors', junctionData,
-              conflictAlgorithm: ConflictAlgorithm.replace);
 
-          final errCount =
-              pErrors.where((e) => e['inspectionDoorId'] == junctionId).length;
+          int localJunctionId;
+          if (existingJunction.isNotEmpty) {
+            localJunctionId = existingJunction.first['id'] as int;
+            await txn.update(
+              'inspection_doors',
+              junctionData,
+              where: 'id = ?',
+              whereArgs: [localJunctionId],
+            );
+          } else {
+            localJunctionId = await txn.insert('inspection_doors', junctionData);
+          }
+          if (packageJunctionId != null) {
+            doorJunctionIdMap[packageJunctionId] = localJunctionId;
+          }
+
+          final errCount = pErrors
+              .where((e) => e['inspectionDoorId'] == packageJunctionId)
+              .length;
           doorChanges.add(DoorChangeItem(
             doorAlias: alias,
             doorNumber: doorNum,
@@ -4238,27 +4731,282 @@ class LocalDatabaseService {
           ));
         }
 
-        // 5. Merge errors
+        // 5. Merge door errors using remapped (inspectionDoorId, errorId)
         final localErrorColumns =
             await _getTableColumns(txn, 'inspection_door_errors');
         totalErrorsImported = pErrors.length;
         for (var err in pErrors) {
+          final localJunctionId = doorJunctionIdMap[err['inspectionDoorId']];
+          if (localJunctionId == null) continue;
+
           final att = err['attachments'] as String? ?? '';
           if (att.isNotEmpty) {
             totalAttachmentsImported++;
           }
-          final errData = Map<String, dynamic>.from(err);
+
+          final packageErrorId = err['errorId'] as int?;
+          int? mappedErrorId =
+              packageErrorId != null ? catalogIdMap[packageErrorId] : null;
+          final rawErrorCode = err['errorCode'] as String? ?? '';
+          if (mappedErrorId == null && rawErrorCode.isNotEmpty) {
+            final fallback = await txn.query(
+              'error_catalog',
+              columns: ['errorId'],
+              where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'door'",
+              whereArgs: [rawErrorCode],
+              limit: 1,
+            );
+            if (fallback.isNotEmpty) {
+              mappedErrorId = fallback.first['errorId'] as int;
+            }
+          }
+          final resolvedErrorCode =
+              (mappedErrorId != null ? localCatalogIdToCode[mappedErrorId] : null) ??
+                  rawErrorCode;
+
+          final errData = Map<String, dynamic>.from(err)
+            ..remove('id')
+            ..['inspectionDoorId'] = localJunctionId
+            ..['errorId'] = mappedErrorId
+            ..['errorCode'] = resolvedErrorCode;
           errData.removeWhere((k, _) => !localErrorColumns.contains(k));
-          await txn.insert('inspection_door_errors', errData,
-              conflictAlgorithm: ConflictAlgorithm.replace);
+
+          List<Map<String, dynamic>> existingErr = [];
+          if (resolvedErrorCode.isNotEmpty) {
+            existingErr = await txn.query(
+              'inspection_door_errors',
+              columns: ['id'],
+              where: 'inspectionDoorId = ? AND errorCode = ?',
+              whereArgs: [localJunctionId, resolvedErrorCode],
+              limit: 1,
+            );
+          }
+          if (existingErr.isEmpty && mappedErrorId != null) {
+            existingErr = await txn.query(
+              'inspection_door_errors',
+              columns: ['id'],
+              where: 'inspectionDoorId = ? AND errorId = ?',
+              whereArgs: [localJunctionId, mappedErrorId],
+              limit: 1,
+            );
+          }
+
+          if (existingErr.isNotEmpty) {
+            await txn.update(
+              'inspection_door_errors',
+              errData,
+              where: 'id = ?',
+              whereArgs: [existingErr.first['id']],
+            );
+          } else {
+            await txn.insert('inspection_door_errors', errData);
+          }
+        }
+
+        // 6. Merge Windows, Junctions & Errors if present in package (P1-2)
+        if (tableNames.contains('windows')) {
+          final pWindows = await packageDb.query('windows');
+          final pWindowJunctions = tableNames.contains('inspection_windows')
+              ? await packageDb.query('inspection_windows')
+              : <Map<String, dynamic>>[];
+          final pWindowErrors = tableNames.contains('inspection_window_errors')
+              ? await packageDb.query('inspection_window_errors')
+              : <Map<String, dynamic>>[];
+
+          final localWinCols = await _getTableColumns(txn, 'windows');
+          final Map<int, int> windowIdMap = {};
+          for (final wRow in pWindows) {
+            final packageWinId = wRow['id'] as int?;
+            final alias = (wRow['windowAlias'] as String? ?? '').trim();
+            final provAlias = (wRow['provisionalAlias'] as String? ?? '').trim();
+            final winNumber = (wRow['windowNumber'] as String? ?? '').trim();
+
+            List<Map<String, dynamic>> existingWin = [];
+            if (alias.isNotEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowAlias = ? OR provisionalAlias = ?',
+                whereArgs: [alias, alias],
+                limit: 1,
+              );
+            }
+            if (existingWin.isEmpty && provAlias.isNotEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowAlias = ? OR provisionalAlias = ?',
+                whereArgs: [provAlias, provAlias],
+                limit: 1,
+              );
+            }
+            if (existingWin.isEmpty && winNumber.isNotEmpty && alias.isEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowNumber = ?',
+                whereArgs: [winNumber],
+                limit: 1,
+              );
+            }
+
+            final data = Map<String, dynamic>.from(wRow)..remove('id');
+            data.removeWhere((k, _) => !localWinCols.contains(k));
+
+            int localWinId;
+            if (existingWin.isNotEmpty) {
+              localWinId = existingWin.first['id'] as int;
+              await txn.update('windows', data,
+                  where: 'id = ?', whereArgs: [localWinId]);
+              updatedWindowsCount++;
+            } else {
+              localWinId = await txn.insert('windows', data);
+              newWindowsCount++;
+            }
+            if (packageWinId != null) {
+              windowIdMap[packageWinId] = localWinId;
+            }
+          }
+
+          final localWinJuncCols =
+              await _getTableColumns(txn, 'inspection_windows');
+          final Map<int, int> windowJunctionIdMap = {};
+          for (final wjRow in pWindowJunctions) {
+            final packageJId = wjRow['id'] as int?;
+            final packageWinId = wjRow['windowId'] as int?;
+            final localWinId =
+                packageWinId != null ? windowIdMap[packageWinId] : null;
+            final localInspId = inspectionIdMap[wjRow['inspectionId']];
+            if (localWinId == null || localInspId == null) continue;
+
+            final existingJ = await txn.query(
+              'inspection_windows',
+              columns: ['id'],
+              where: 'inspectionId = ? AND windowId = ?',
+              whereArgs: [localInspId, localWinId],
+              limit: 1,
+            );
+            final jData = Map<String, dynamic>.from(wjRow)
+              ..remove('id')
+              ..['inspectionId'] = localInspId
+              ..['windowId'] = localWinId;
+            jData.removeWhere((k, _) => !localWinJuncCols.contains(k));
+
+            int localJId;
+            final bool isNewJ = existingJ.isEmpty;
+            if (!isNewJ) {
+              localJId = existingJ.first['id'] as int;
+              await txn.update('inspection_windows', jData,
+                  where: 'id = ?', whereArgs: [localJId]);
+            } else {
+              localJId = await txn.insert('inspection_windows', jData);
+            }
+            if (packageJId != null) {
+              windowJunctionIdMap[packageJId] = localJId;
+            }
+
+            final winRow = pWindows.firstWhere((w) => w['id'] == packageWinId,
+                orElse: () => {});
+            final jErrCount = pWindowErrors
+                .where((e) => e['inspectionWindowId'] == packageJId)
+                .length;
+            doorChanges.add(DoorChangeItem(
+              doorAlias: (winRow['windowAlias'] as String? ??
+                      winRow['provisionalAlias'] as String? ??
+                      'WIN-$packageWinId')
+                  .trim(),
+              doorNumber: (winRow['windowNumber'] as String? ?? '').trim(),
+              roomDesignation:
+                  (winRow['roomDesignation'] as String? ?? '').trim(),
+              floor: (winRow['floor'] as String? ?? '').trim(),
+              changeType: isNewJ ? 'new' : 'updated',
+              status: wjRow['status'] as String? ?? 'Inspected',
+              errorCount: jErrCount,
+              assetType: 'window',
+            ));
+          }
+
+          final localWinErrCols =
+              await _getTableColumns(txn, 'inspection_window_errors');
+          totalErrorsImported += pWindowErrors.length;
+          for (final weRow in pWindowErrors) {
+            final localJId = windowJunctionIdMap[weRow['inspectionWindowId']];
+            if (localJId == null) continue;
+            final att = weRow['attachments'] as String? ?? '';
+            if (att.isNotEmpty) totalAttachmentsImported++;
+
+            final pkgErrId = weRow['errorId'] as int?;
+            int? mappedErrId =
+                pkgErrId != null ? catalogIdMap[pkgErrId] : null;
+            final rawCode = weRow['errorCode'] as String? ?? '';
+            if (mappedErrId == null && rawCode.isNotEmpty) {
+              final fb = await txn.query(
+                'error_catalog',
+                columns: ['errorId'],
+                where:
+                    "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'window'",
+                whereArgs: [rawCode],
+                limit: 1,
+              );
+              if (fb.isNotEmpty) mappedErrId = fb.first['errorId'] as int;
+            }
+            final resolvedCode = (mappedErrId != null
+                    ? localCatalogIdToCode[mappedErrId]
+                    : null) ??
+                rawCode;
+
+            final errData = Map<String, dynamic>.from(weRow)
+              ..remove('id')
+              ..['inspectionWindowId'] = localJId
+              ..['errorId'] = mappedErrId
+              ..['errorCode'] = resolvedCode;
+            errData.removeWhere((k, _) => !localWinErrCols.contains(k));
+
+            List<Map<String, dynamic>> existingErr = [];
+            if (resolvedCode.isNotEmpty) {
+              existingErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorCode = ?',
+                whereArgs: [localJId, resolvedCode],
+                limit: 1,
+              );
+            }
+            if (existingErr.isEmpty && mappedErrId != null) {
+              existingErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorId = ?',
+                whereArgs: [localJId, mappedErrId],
+                limit: 1,
+              );
+            }
+            if (existingErr.isNotEmpty) {
+              await txn.update('inspection_window_errors', errData,
+                  where: 'id = ?', whereArgs: [existingErr.first['id']]);
+            } else {
+              await txn.insert('inspection_window_errors', errData);
+            }
+          }
+        }
+
+        if (pInspections.isNotEmpty && pInspections.first['assetType'] != null) {
+          packageAssetType =
+              pInspections.first['assetType'].toString().toLowerCase();
+        } else if (newWindowsCount + updatedWindowsCount > 0 &&
+            newDoorsCount + updatedDoorsCount == 0) {
+          packageAssetType = 'window';
         }
       });
 
       return ImportReport(
         packageName: basename(packagePath),
         importedAt: DateTime.now(),
+        assetType: packageAssetType,
         newDoorsCount: newDoorsCount,
         updatedDoorsCount: updatedDoorsCount,
+        newWindowsCount: newWindowsCount,
+        updatedWindowsCount: updatedWindowsCount,
         newInspectionsCount: newInspectionsCount,
         updatedInspectionsCount: updatedInspectionsCount,
         totalErrorsImported: totalErrorsImported,
@@ -4312,14 +5060,25 @@ class LocalDatabaseService {
   }
 
   /// Enqueues an upload task into local SQLite for background/retry sync.
+  /// Replaces any existing pending entry for the same inspectionId so repeated
+  /// offline attempts do not leave stale duplicates behind.
   static Future<int> enqueueCraftnoteUpload(
       CraftnoteUploadQueueItem item) async {
     final db = await getDb();
-    return await db.insert(
-      'craftnote_upload_queue',
-      item.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    return await db.transaction((txn) async {
+      if (item.inspectionId != null) {
+        await txn.delete(
+          'craftnote_upload_queue',
+          where: 'inspectionId = ?',
+          whereArgs: [item.inspectionId],
+        );
+      }
+      return await txn.insert(
+        'craftnote_upload_queue',
+        item.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
   }
 
   /// Retrieves all pending Craftnote uploads ordered by queued timestamp ascending.
@@ -4340,6 +5099,18 @@ class LocalDatabaseService {
       'craftnote_upload_queue',
       where: 'id = ?',
       whereArgs: [id],
+    );
+  }
+
+  /// Removes all pending upload queue items associated with an inspection
+  /// (e.g. after a direct online upload succeeds for that inspection).
+  static Future<int> deleteCraftnoteUploadQueueItemsByInspectionId(
+      int inspectionId) async {
+    final db = await getDb();
+    return await db.delete(
+      'craftnote_upload_queue',
+      where: 'inspectionId = ?',
+      whereArgs: [inspectionId],
     );
   }
 

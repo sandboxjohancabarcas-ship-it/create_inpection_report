@@ -1114,8 +1114,13 @@ class ImportReportDialog extends StatelessWidget {
         children: [
           Icon(icon, size: 12, color: Colors.grey.shade700),
           const SizedBox(width: 4),
-          Text(label,
-              style: TextStyle(fontSize: 11, color: Colors.grey.shade800)),
+          Flexible(
+            child: Text(
+              label,
+              softWrap: true,
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade800),
+            ),
+          ),
         ],
       ),
     );

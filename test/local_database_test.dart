@@ -288,5 +288,64 @@ void main() {
       expect(localDoors.first.doorAlias, 'SC-M1-D1');
       expect(localDoors.any((d) => d.id == 999), isFalse, reason: 'Isolation failed: Old customer data was not purged');
     });
+
+    test('purgeExportedData only removes specified inspections and unlinked doors', () async {
+      await LocalDatabaseService.insertInspection({
+        'inspectionId': 1,
+        'jobNumber': 'JOB-001',
+      });
+      await LocalDatabaseService.insertInspection({
+        'inspectionId': 2,
+        'jobNumber': 'JOB-002',
+      });
+
+      final doorId = await LocalDatabaseService.insertDoor(Door(
+        id: null,
+        pos: 1,
+        doorNumber: 'D1',
+        doorAlias: 'A1',
+        floor: 'EG',
+        roomNumber: '101',
+        roomDesignation: 'Büro',
+        doorType: 'T30',
+        wingCount: 1,
+        material: 'Stahl',
+        manufacturer: 'Dorma',
+        dinConfiguration: 'DIN L',
+        closerType: 'TS93',
+        closingSequenceSystem: 'Standard',
+        lockDimensions: 'PZ 92',
+        closerOnHingeSide: true,
+        closerOnOppositeSide: false,
+        lintelHeightInsideOver1m: false,
+        escapeDoorControl: 'Ja ?',
+        accessControl: 'RFID',
+        escapeRouteSituation: true,
+        escapeRouteSignage: true,
+        blindCylinder: false,
+        pzCylinder: true,
+        fittingType: 'Drücker',
+        panicFunction: 'E',
+        escapeDirectionRespected: true,
+        fullPanicStandWing: false,
+        doorFunctionOK: true,
+      ));
+      await LocalDatabaseService.insertInspectionDoor({
+        'inspectionId': 1,
+        'doorId': doorId,
+        'status': 'Done',
+      });
+
+      await LocalDatabaseService.purgeExportedData([1]);
+
+      final db = await LocalDatabaseService.getDb();
+      final inspections = await db.query('inspections');
+      final remainingDoors = await LocalDatabaseService.getAllDoors();
+
+      expect(inspections.length, equals(1), reason: 'Job 2 should remain');
+      expect(inspections.first['inspectionId'], equals(2));
+      expect(remainingDoors, isEmpty,
+          reason: 'Door D1 should be purged as it is no longer linked to any inspection');
+    });
   });
 }

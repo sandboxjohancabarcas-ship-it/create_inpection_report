@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:wartungstool/models/error_catalog.dart';
+import 'package:wartungstool/models/excel_import_plan.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/excel_data_importer.dart';
 import 'package:wartungstool/services/catalog_integrity_service.dart';
@@ -9,11 +10,13 @@ import '../widgets/master_portal_home_button.dart';
 class ErrorConflictReviewPage extends StatefulWidget {
   final List<ImportConflict> conflicts;
   final List<File>? sourceFiles;
+  final ExcelImportPlan? excelImportPlan;
 
   const ErrorConflictReviewPage({
     super.key,
     required this.conflicts,
     this.sourceFiles,
+    this.excelImportPlan,
   });
 
   @override
@@ -418,11 +421,17 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
 
       // 2. If source Excel files are present, re-run import with resolved codes to link doors
       if (widget.sourceFiles != null && widget.sourceFiles!.isNotEmpty) {
+        final rerunPlan = widget.excelImportPlan?.copyWith(
+          skipExistingInDb: false,
+        );
         for (final file in widget.sourceFiles!) {
           final ext = file.path.split('.').last.toLowerCase();
           if (['xlsx', 'xls', 'xlsm', 'xlms', 'csv'].contains(ext)) {
-            await ExcelDataImporter.importFromFile(file,
-                resolutions: resolutions);
+            await ExcelDataImporter.importFromFile(
+              file,
+              resolutions: resolutions,
+              plan: rerunPlan,
+            );
           }
         }
       }
