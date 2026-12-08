@@ -593,7 +593,7 @@ class _DoorListPageState extends State<DoorListPage> {
 
     // Warn before uploading if any selected Door inspection still has unprocessed doors
     for (final id in _selectedIds) {
-      final insp = _inspections.firstWhere(
+      final insp = inspections.firstWhere(
         (m) => m['inspectionId'] == id,
         orElse: () => <String, dynamic>{},
       );
