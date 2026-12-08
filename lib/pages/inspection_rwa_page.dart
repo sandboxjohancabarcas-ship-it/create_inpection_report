@@ -5,6 +5,7 @@ import '../services/craftnote_sync_service.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../utils/file_export_helper.dart';
+import '../utils/inspection_year_utils.dart';
 import '../widgets/barcode_scanner_dialog.dart';
 import 'new_rwa_page.dart';
 import 'rwa_inspection_page.dart';
@@ -35,6 +36,9 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
   List<RwaSystem> _rwaSystems = [];
   Map<int, int> _defectCounts = {};
   bool _isLoading = true;
+  bool _isLocked = false;
+  bool _isEditable = true;
+  String? _inspectionDate;
   late String _appBarTitle;
   final TextEditingController _searchCtrl = TextEditingController();
   RwaFilter _filter = RwaFilter.all;
@@ -82,7 +86,11 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
       }
 
       String updatedTitle = _appBarTitle;
+      String? inspDate;
+      bool locked = false;
       if (inspection != null) {
+        inspDate = inspection['date']?.toString();
+        locked = (inspection['isLocked'] == 1);
         final proj = (inspection['projectNumber'] ?? '').toString().trim();
         final client = (inspection['clientName'] ?? '').toString().trim();
         final jobNum = (inspection['jobNumber'] ?? '').toString().trim();
@@ -95,10 +103,18 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           updatedTitle = prefix;
         }
       }
+      final editable = InspectionYearUtils.isEditable(
+        isManagerMode: widget.isManagerMode,
+        dateValue: inspDate,
+        isLocked: locked ? 1 : 0,
+      );
 
       if (mounted) {
         setState(() {
           _appBarTitle = updatedTitle;
+          _inspectionDate = inspDate;
+          _isLocked = locked;
+          _isEditable = editable;
           _rwaSystems = systems;
           _defectCounts = defectCounts;
           _isLoading = false;
@@ -148,13 +164,37 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
     return result;
   }
 
+  Future<void> _toggleInspectionLock() async {
+    if (!widget.isManagerMode) return;
+    final nextLocked = !_isLocked;
+    await DatabaseService.setInspectionLockStatus(
+      widget.inspectionId,
+      nextLocked,
+    );
+    await _loadData();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            nextLocked
+                ? 'RWA-Auftrag wurde gesperrt (Schreibschutz aktiv).'
+                : 'RWA-Auftrag wurde entsperrt.',
+          ),
+          backgroundColor: nextLocked ? Colors.orange : Colors.green,
+        ),
+      );
+    }
+  }
+
   Future<void> _addNewRwaSystem() async {
+    if (!_isEditable) return;
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => NewRwaPage(
           inspectionId: widget.inspectionId,
           isManagerMode: widget.isManagerMode,
+          isReadOnly: !_isEditable,
         ),
       ),
     );
@@ -193,6 +233,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           rwaSystemId: sysId,
           inspectionId: widget.inspectionId,
           isManagerMode: widget.isManagerMode,
+          isReadOnly: !_isEditable,
         ),
       ),
     );
@@ -330,6 +371,17 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
             tooltip: 'Barcode scannen',
             onPressed: _scanBarcode,
           ),
+          if (widget.isManagerMode)
+            IconButton(
+              icon: Icon(
+                _isLocked ? Icons.lock : Icons.lock_open,
+                color: _isLocked ? Colors.orange : null,
+              ),
+              tooltip: _isLocked
+                  ? 'Auftrag entsperren'
+                  : 'Auftrag sperren (Schreibschutz)',
+              onPressed: _toggleInspectionLock,
+            ),
           if (!widget.isManagerMode) ...[
             IconButton(
               icon: const Icon(Icons.save_alt),
@@ -349,13 +401,44 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addNewRwaSystem,
-        icon: const Icon(Icons.add),
-        label: const Text('RWA-Anlage anlegen'),
-      ),
+      floatingActionButton: _isEditable
+          ? FloatingActionButton.extended(
+              onPressed: _addNewRwaSystem,
+              icon: const Icon(Icons.add),
+              label: const Text('RWA-Anlage anlegen'),
+            )
+          : null,
       body: Column(
         children: [
+          if (!_isEditable)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.orange.shade50,
+                border: Border.all(color: Colors.orange.shade300),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.lock_outline, color: Colors.orange.shade900),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _isLocked
+                          ? 'Dieser RWA-Auftrag ist gesperrt (Schreibschutz aktiv).'
+                          : 'Historischer RWA-Auftrag ($_inspectionDate) – nur Lesezugriff.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.orange.shade900,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           // Unified Search Input Field
           Padding(
             padding: const EdgeInsets.fromLTRB(12.0, 10.0, 12.0, 4.0),

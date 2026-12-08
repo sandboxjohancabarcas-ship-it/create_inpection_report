@@ -575,45 +575,72 @@ class CraftnoteApiService {
       ];
     }
 
-    final uri = Uri.parse('$_baseUrl/projects/$projectId/files?limit=100');
-    _logRequest('GET', uri);
-    final sw = Stopwatch()..start();
+    const int pageSize = 100;
+    const int maxPages = 50;
+    final List<CraftnoteFile> allFiles = [];
+    final Set<String> seenIds = {};
 
-    try {
-      final response = await _client
-          .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 60));
-      sw.stop();
-      _logResponse('GET', uri, response.statusCode,
-          body: response.body, elapsedMs: sw.elapsedMilliseconds);
+    for (int page = 0; page < maxPages; page++) {
+      final offset = page * pageSize;
+      final uri = Uri.parse(
+        '$_baseUrl/projects/$projectId/files?limit=$pageSize&offset=$offset',
+      );
+      _logRequest('GET', uri);
+      final sw = Stopwatch()..start();
 
-      if (response.statusCode == 200) {
-        final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
-        List<dynamic> list;
-        if (decoded is List) {
-          list = decoded;
-        } else if (decoded is Map<String, dynamic>) {
-          list = (decoded['files'] ?? decoded['data'] ?? decoded['items'] ?? [])
-              as List<dynamic>;
+      try {
+        final response = await _client
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 60));
+        sw.stop();
+        _logResponse('GET', uri, response.statusCode,
+            body: response.body, elapsedMs: sw.elapsedMilliseconds);
+
+        if (response.statusCode == 200) {
+          final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+          List<dynamic> list;
+          if (decoded is List) {
+            list = decoded;
+          } else if (decoded is Map<String, dynamic>) {
+            list =
+                (decoded['files'] ?? decoded['data'] ?? decoded['items'] ?? [])
+                    as List<dynamic>;
+          } else {
+            list = [];
+          }
+
+          int addedThisPage = 0;
+          for (final item in list) {
+            final parsed =
+                CraftnoteFile.fromJson(item as Map<String, dynamic>);
+            final dedupKey = parsed.id.isNotEmpty
+                ? parsed.id
+                : '${parsed.folderId ?? ''}:${parsed.name}:${parsed.creationTimestamp}';
+            if (seenIds.add(dedupKey)) {
+              allFiles.add(parsed);
+              addedThisPage++;
+            }
+          }
+
+          if (list.length < pageSize || addedThisPage == 0) {
+            break;
+          }
         } else {
-          list = [];
+          throw CraftnoteApiException(
+            'Dateien für Projekt $projectId konnten nicht geladen werden.',
+            statusCode: response.statusCode,
+            responseBody: response.body,
+          );
         }
-        return list
-            .map((item) => CraftnoteFile.fromJson(item as Map<String, dynamic>))
-            .toList();
-      } else {
-        throw CraftnoteApiException(
-          'Dateien für Projekt $projectId konnten nicht geladen werden.',
-          statusCode: response.statusCode,
-          responseBody: response.body,
-        );
+      } catch (e) {
+        if (e is! CraftnoteApiException) {
+          print('[CraftnoteApi] ❌ Connection error on GET $uri: $e');
+        }
+        rethrow;
       }
-    } catch (e) {
-      if (e is! CraftnoteApiException) {
-        print('[CraftnoteApi] ❌ Connection error on GET $uri: $e');
-      }
-      rethrow;
     }
+
+    return allFiles;
   }
 
   /// Downloads a file binary and writes it to targetFilePath.
