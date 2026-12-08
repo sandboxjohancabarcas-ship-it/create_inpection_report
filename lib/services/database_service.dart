@@ -5715,30 +5715,56 @@ class DatabaseService {
     });
   }
 
-  /// Deletes specific inspections and their associated data (junctions, errors, API records, and orphaned doors).
+  /// Deletes specific inspections and all associated multi-asset data
+  /// (Door/Window/RWA junctions, checklist settings, defect rows, and orphaned assets).
   static Future<void> deleteInspections(List<int> ids) async {
     if (ids.isEmpty) return;
     final db = await getDb();
     final idString = ids.join(',');
 
     await db.transaction((txn) async {
-      // 1. Delete associated error instances
+      // 1. Delete associated Door errors & junctions
       await txn.execute('''
         DELETE FROM inspection_door_errors 
         WHERE inspectionDoorId IN (SELECT id FROM inspection_doors WHERE inspectionId IN ($idString))
       ''');
-
-      // 2. Delete door-inspection junctions
       await txn.delete('inspection_doors',
           where: 'inspectionId IN ($idString)');
 
-      // 3. Delete the job records themselves
+      // 2. Delete associated Window errors & junctions
+      await txn.execute('''
+        DELETE FROM inspection_window_errors
+        WHERE inspectionWindowId IN (SELECT id FROM inspection_windows WHERE inspectionId IN ($idString))
+      ''');
+      await txn.delete('inspection_windows',
+          where: 'inspectionId IN ($idString)');
+
+      // 3. Delete associated RWA errors, checklist settings & junctions
+      await txn.execute('''
+        DELETE FROM inspection_rwa_errors
+        WHERE inspectionRwaId IN (SELECT id FROM inspection_rwa WHERE inspectionId IN ($idString))
+      ''');
+      await txn.execute('''
+        DELETE FROM inspection_rwa_settings
+        WHERE inspectionRwaId IN (SELECT id FROM inspection_rwa WHERE inspectionId IN ($idString))
+      ''');
+      await txn.delete('inspection_rwa', where: 'inspectionId IN ($idString)');
+
+      // 4. Delete the job records themselves
       await txn.delete('inspections', where: 'inspectionId IN ($idString)');
 
-      // 4. Clean up orphaned doors that no longer belong to any remaining inspection
+      // 5. Clean up orphaned master assets no longer linked to any remaining inspection
       await txn.execute('''
         DELETE FROM doors 
         WHERE id NOT IN (SELECT DISTINCT doorId FROM inspection_doors WHERE doorId IS NOT NULL)
+      ''');
+      await txn.execute('''
+        DELETE FROM windows
+        WHERE id NOT IN (SELECT DISTINCT windowId FROM inspection_windows WHERE windowId IS NOT NULL)
+      ''');
+      await txn.execute('''
+        DELETE FROM rwa_systems
+        WHERE id NOT IN (SELECT DISTINCT rwaSystemId FROM inspection_rwa WHERE rwaSystemId IS NOT NULL)
       ''');
     });
   }

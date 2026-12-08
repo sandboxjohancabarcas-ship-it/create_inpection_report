@@ -482,37 +482,54 @@ class _DoorListPageState extends State<DoorListPage> {
     }
   }
 
-  /// Triggers the selective export for the inspector results
+  /// Triggers the selective export for the inspector results (Doors, Windows, and RWA).
   Future<void> _handleSelectiveExport() async {
     if (_selectedIds.isEmpty) return;
 
     setState(() => _isSyncing = true);
     String? tempExportPath;
     try {
-      // Resolve all Doors and statuses belonging to the selected inspections
+      // Resolve all Doors/Windows/RWA belonging to the selected inspections
       List<Door> doorsToExport = [];
-      Map<int, String> statuses = {};
+      Map<int, String> doorStatuses = {};
+      int totalAssetCount = 0;
+
       for (int inspId in _selectedIds) {
-        final doors = await LocalDatabaseService.getDoorsByInspectionId(inspId);
-        doorsToExport.addAll(doors);
-        final inspStatuses =
-            await LocalDatabaseService.getDoorInspectionStatuses(inspId);
-        statuses.addAll(inspStatuses);
+        final insp = await LocalDatabaseService.getInspectionById(inspId);
+        final assetType =
+            (insp?['assetType']?.toString() ?? 'door').trim().toLowerCase();
+        if (assetType == 'window') {
+          final windows =
+              await LocalDatabaseService.getWindowsByInspectionId(inspId);
+          totalAssetCount += windows.length;
+        } else if (assetType == 'rwa') {
+          final rwas =
+              await LocalDatabaseService.getRwaSystemsByInspectionId(inspId);
+          totalAssetCount += rwas.length;
+        } else {
+          final doors = await LocalDatabaseService.getDoorsByInspectionId(inspId);
+          doorsToExport.addAll(doors);
+          totalAssetCount += doors.length;
+          final inspStatuses =
+              await LocalDatabaseService.getDoorInspectionStatuses(inspId);
+          doorStatuses.addAll(inspStatuses);
+        }
       }
 
-      if (doorsToExport.isEmpty) {
-        throw Exception('Keine Türen in den gewählten Aufträgen gefunden.');
+      if (totalAssetCount == 0) {
+        throw Exception(
+            'Keine Prüfobjekte (Türen, Fenster oder RWA-Anlagen) in den gewählten Aufträgen gefunden.');
       }
 
-      final canProceed = await FileExportHelper.confirmUnprocessedDoors(
-        context: context,
-        doors: doorsToExport,
-        statuses: statuses,
-        actionName: 'Paket-Export',
-      );
-      if (!canProceed) return;
-
-      List<int> doorIdsToExport = doorsToExport.map((d) => d.id!).toList();
+      if (doorsToExport.isNotEmpty) {
+        final canProceed = await FileExportHelper.confirmUnprocessedDoors(
+          context: context,
+          doors: doorsToExport,
+          statuses: doorStatuses,
+          actionName: 'Paket-Export',
+        );
+        if (!canProceed) return;
+      }
 
       Map<String, dynamic>? inspData;
       if (_selectedIds.isNotEmpty) {
@@ -525,12 +542,13 @@ class _DoorListPageState extends State<DoorListPage> {
         projectNumber: inspData?['projectNumber']?.toString(),
         objectAddress: inspData?['objectAddress']?.toString() ??
             inspData?['clientName']?.toString(),
+        buildingSection: inspData?['buildingSection']?.toString(),
         packageType: 'paket_ergebnis',
       );
       tempExportPath = await FileExportHelper.getTempFilePath(defaultFileName);
 
-      await LocalDatabaseService.exportSelectiveJobPackage(
-        doorIdsToExport,
+      await LocalDatabaseService.exportSelectiveInspectionsPackage(
+        _selectedIds.toList(),
         tempExportPath,
       );
 
