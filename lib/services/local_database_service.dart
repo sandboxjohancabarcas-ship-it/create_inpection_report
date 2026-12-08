@@ -4312,10 +4312,13 @@ class LocalDatabaseService {
 
     int newDoorsCount = 0;
     int updatedDoorsCount = 0;
+    int newWindowsCount = 0;
+    int updatedWindowsCount = 0;
     int newInspectionsCount = 0;
     int updatedInspectionsCount = 0;
     int totalErrorsImported = 0;
     int totalAttachmentsImported = 0;
+    String packageAssetType = 'door';
     final List<DoorChangeItem> doorChanges = [];
     final List<String> newCatalogProposals = [];
     final List<DoorConflict> packageDoorConflicts = [];
@@ -4799,13 +4802,211 @@ class LocalDatabaseService {
             await txn.insert('inspection_door_errors', errData);
           }
         }
+
+        // 6. Merge Windows, Junctions & Errors if present in package (P1-2)
+        if (tableNames.contains('windows')) {
+          final pWindows = await packageDb.query('windows');
+          final pWindowJunctions = tableNames.contains('inspection_windows')
+              ? await packageDb.query('inspection_windows')
+              : <Map<String, dynamic>>[];
+          final pWindowErrors = tableNames.contains('inspection_window_errors')
+              ? await packageDb.query('inspection_window_errors')
+              : <Map<String, dynamic>>[];
+
+          final localWinCols = await _getTableColumns(txn, 'windows');
+          final Map<int, int> windowIdMap = {};
+          for (final wRow in pWindows) {
+            final packageWinId = wRow['id'] as int?;
+            final alias = (wRow['windowAlias'] as String? ?? '').trim();
+            final provAlias = (wRow['provisionalAlias'] as String? ?? '').trim();
+            final winNumber = (wRow['windowNumber'] as String? ?? '').trim();
+
+            List<Map<String, dynamic>> existingWin = [];
+            if (alias.isNotEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowAlias = ? OR provisionalAlias = ?',
+                whereArgs: [alias, alias],
+                limit: 1,
+              );
+            }
+            if (existingWin.isEmpty && provAlias.isNotEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowAlias = ? OR provisionalAlias = ?',
+                whereArgs: [provAlias, provAlias],
+                limit: 1,
+              );
+            }
+            if (existingWin.isEmpty && winNumber.isNotEmpty && alias.isEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowNumber = ?',
+                whereArgs: [winNumber],
+                limit: 1,
+              );
+            }
+
+            final data = Map<String, dynamic>.from(wRow)..remove('id');
+            data.removeWhere((k, _) => !localWinCols.contains(k));
+
+            int localWinId;
+            if (existingWin.isNotEmpty) {
+              localWinId = existingWin.first['id'] as int;
+              await txn.update('windows', data,
+                  where: 'id = ?', whereArgs: [localWinId]);
+              updatedWindowsCount++;
+            } else {
+              localWinId = await txn.insert('windows', data);
+              newWindowsCount++;
+            }
+            if (packageWinId != null) {
+              windowIdMap[packageWinId] = localWinId;
+            }
+          }
+
+          final localWinJuncCols =
+              await _getTableColumns(txn, 'inspection_windows');
+          final Map<int, int> windowJunctionIdMap = {};
+          for (final wjRow in pWindowJunctions) {
+            final packageJId = wjRow['id'] as int?;
+            final packageWinId = wjRow['windowId'] as int?;
+            final localWinId =
+                packageWinId != null ? windowIdMap[packageWinId] : null;
+            final localInspId = inspectionIdMap[wjRow['inspectionId']];
+            if (localWinId == null || localInspId == null) continue;
+
+            final existingJ = await txn.query(
+              'inspection_windows',
+              columns: ['id'],
+              where: 'inspectionId = ? AND windowId = ?',
+              whereArgs: [localInspId, localWinId],
+              limit: 1,
+            );
+            final jData = Map<String, dynamic>.from(wjRow)
+              ..remove('id')
+              ..['inspectionId'] = localInspId
+              ..['windowId'] = localWinId;
+            jData.removeWhere((k, _) => !localWinJuncCols.contains(k));
+
+            int localJId;
+            final bool isNewJ = existingJ.isEmpty;
+            if (!isNewJ) {
+              localJId = existingJ.first['id'] as int;
+              await txn.update('inspection_windows', jData,
+                  where: 'id = ?', whereArgs: [localJId]);
+            } else {
+              localJId = await txn.insert('inspection_windows', jData);
+            }
+            if (packageJId != null) {
+              windowJunctionIdMap[packageJId] = localJId;
+            }
+
+            final winRow = pWindows.firstWhere((w) => w['id'] == packageWinId,
+                orElse: () => {});
+            final jErrCount = pWindowErrors
+                .where((e) => e['inspectionWindowId'] == packageJId)
+                .length;
+            doorChanges.add(DoorChangeItem(
+              doorAlias: (winRow['windowAlias'] as String? ??
+                      winRow['provisionalAlias'] as String? ??
+                      'WIN-$packageWinId')
+                  .trim(),
+              doorNumber: (winRow['windowNumber'] as String? ?? '').trim(),
+              roomDesignation:
+                  (winRow['roomDesignation'] as String? ?? '').trim(),
+              floor: (winRow['floor'] as String? ?? '').trim(),
+              changeType: isNewJ ? 'new' : 'updated',
+              status: wjRow['status'] as String? ?? 'Inspected',
+              errorCount: jErrCount,
+              assetType: 'window',
+            ));
+          }
+
+          final localWinErrCols =
+              await _getTableColumns(txn, 'inspection_window_errors');
+          totalErrorsImported += pWindowErrors.length;
+          for (final weRow in pWindowErrors) {
+            final localJId = windowJunctionIdMap[weRow['inspectionWindowId']];
+            if (localJId == null) continue;
+            final att = weRow['attachments'] as String? ?? '';
+            if (att.isNotEmpty) totalAttachmentsImported++;
+
+            final pkgErrId = weRow['errorId'] as int?;
+            int? mappedErrId =
+                pkgErrId != null ? catalogIdMap[pkgErrId] : null;
+            final rawCode = weRow['errorCode'] as String? ?? '';
+            if (mappedErrId == null && rawCode.isNotEmpty) {
+              final fb = await txn.query(
+                'error_catalog',
+                columns: ['errorId'],
+                where:
+                    "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'window'",
+                whereArgs: [rawCode],
+                limit: 1,
+              );
+              if (fb.isNotEmpty) mappedErrId = fb.first['errorId'] as int;
+            }
+            final resolvedCode = (mappedErrId != null
+                    ? localCatalogIdToCode[mappedErrId]
+                    : null) ??
+                rawCode;
+
+            final errData = Map<String, dynamic>.from(weRow)
+              ..remove('id')
+              ..['inspectionWindowId'] = localJId
+              ..['errorId'] = mappedErrId
+              ..['errorCode'] = resolvedCode;
+            errData.removeWhere((k, _) => !localWinErrCols.contains(k));
+
+            List<Map<String, dynamic>> existingErr = [];
+            if (resolvedCode.isNotEmpty) {
+              existingErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorCode = ?',
+                whereArgs: [localJId, resolvedCode],
+                limit: 1,
+              );
+            }
+            if (existingErr.isEmpty && mappedErrId != null) {
+              existingErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorId = ?',
+                whereArgs: [localJId, mappedErrId],
+                limit: 1,
+              );
+            }
+            if (existingErr.isNotEmpty) {
+              await txn.update('inspection_window_errors', errData,
+                  where: 'id = ?', whereArgs: [existingErr.first['id']]);
+            } else {
+              await txn.insert('inspection_window_errors', errData);
+            }
+          }
+        }
+
+        if (pInspections.isNotEmpty && pInspections.first['assetType'] != null) {
+          packageAssetType =
+              pInspections.first['assetType'].toString().toLowerCase();
+        } else if (newWindowsCount + updatedWindowsCount > 0 &&
+            newDoorsCount + updatedDoorsCount == 0) {
+          packageAssetType = 'window';
+        }
       });
 
       return ImportReport(
         packageName: basename(packagePath),
         importedAt: DateTime.now(),
+        assetType: packageAssetType,
         newDoorsCount: newDoorsCount,
         updatedDoorsCount: updatedDoorsCount,
+        newWindowsCount: newWindowsCount,
+        updatedWindowsCount: updatedWindowsCount,
         newInspectionsCount: newInspectionsCount,
         updatedInspectionsCount: updatedInspectionsCount,
         totalErrorsImported: totalErrorsImported,
