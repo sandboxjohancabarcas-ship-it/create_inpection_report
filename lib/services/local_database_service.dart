@@ -3077,7 +3077,10 @@ class LocalDatabaseService {
     }
 
     return await db.rawQuery('''
-      SELECT i.*, COUNT(DISTINCT id.doorId) as doorCount
+      SELECT i.*,
+             COUNT(DISTINCT id.doorId) as doorCount,
+             (SELECT COUNT(DISTINCT iw.windowId) FROM inspection_windows iw WHERE iw.inspectionId = i.inspectionId) as windowCount,
+             (SELECT COUNT(DISTINCT ir.rwaSystemId) FROM inspection_rwa ir WHERE ir.inspectionId = i.inspectionId) as rwaCount
       FROM inspections i
       LEFT JOIN inspection_doors id ON i.inspectionId = id.inspectionId
       LEFT JOIN doors d ON id.doorId = d.id

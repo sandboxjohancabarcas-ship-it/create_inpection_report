@@ -132,6 +132,9 @@ class CatalogIntegrityService {
     final c1 = _cleanDescription(text1);
     final c2 = _cleanDescription(text2);
 
+    if (c1.isEmpty && c2.isEmpty) return 1.0;
+    if (c1.isEmpty || c2.isEmpty) return 0.0;
+
     // Substring coverage
     final double subSim = (c1.contains(c2) || c2.contains(c1))
         ? (min(c1.length, c2.length) / max(c1.length, c2.length))
