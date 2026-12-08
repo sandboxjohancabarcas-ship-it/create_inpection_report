@@ -2700,12 +2700,73 @@ class DatabaseService {
 
     final newInspectionId = await insertInspection(inspectionData);
 
-    // 5. Clone doors / windows and propagate open errors
+    // 5. Clone doors / windows / RWA systems and propagate open errors
     if (cloneDoors && baseInspection != null) {
       final prevInspId = baseInspection['inspectionId'] as int;
       final bool isWindow = cleanAssetType == 'window';
+      final bool isRwa = cleanAssetType == 'rwa';
 
-      if (isWindow) {
+      if (isRwa) {
+        final prevJunctions =
+            await getInspectionRwasByInspectionId(prevInspId);
+
+        bool isResolved(InspectionRwaError e) {
+          final res = e.resolutionStatus.trim().toLowerCase();
+          return res == 'resolved' ||
+              res == 'gelöst' ||
+              res == 'geloest' ||
+              res == 'beholfen' ||
+              res == 'erledigt';
+        }
+
+        for (final j in prevJunctions) {
+          final rwaSystemId = j['rwaSystemId'] as int;
+          final prevJunctionId = j['id'] as int;
+          final rwaErrors = await getInspectionRwaErrors(prevJunctionId);
+          final openErrors = rwaErrors.where((e) => !isResolved(e)).toList();
+          final prevSettings = await getRwaInspectionSettings(prevJunctionId);
+
+          final String rwaNote =
+              openErrors.isNotEmpty ? (j['notes']?.toString() ?? '') : '';
+
+          final newJunctionId = await insertInspectionRwa({
+            'inspectionId': newInspectionId,
+            'rwaSystemId': rwaSystemId,
+            'status': 'Pending',
+            'notes': rwaNote,
+            'attachments': null,
+          });
+
+          if (prevSettings.isNotEmpty) {
+            final clonedSettings = prevSettings
+                .map((s) => RwaInspectionSetting(
+                      inspectionRwaId: newJunctionId,
+                      settingName: s.settingName,
+                      result: orderType == 'Reparatur' ? s.result : '',
+                      rawResult: orderType == 'Reparatur' ? s.rawResult : '',
+                      annotation:
+                          orderType == 'Reparatur' ? s.annotation : '',
+                    ))
+                .toList();
+            await saveRwaInspectionSettings(newJunctionId, clonedSettings);
+          }
+
+          for (final err in openErrors) {
+            await insertInspectionRwaError(InspectionRwaError(
+              id: null,
+              inspectionRwaId: newJunctionId,
+              settingName: err.settingName,
+              errorId: err.errorId,
+              errorCode: err.errorCode,
+              quantity: err.quantity,
+              severity: err.severity,
+              notes: err.notes,
+              resolutionStatus: 'Open',
+              attachments: err.attachments,
+            ));
+          }
+        }
+      } else if (isWindow) {
         final prevJunctions =
             await getInspectionWindowsByInspectionId(prevInspId);
 
@@ -3018,6 +3079,44 @@ class DatabaseService {
           }
         }
 
+        // 3. Repoint RWA junctions, checklist settings & errors
+        final companionRwaJunctions = await dbExec.query(
+          'inspection_rwa',
+          where: 'inspectionId = ?',
+          whereArgs: [companionId],
+        );
+        for (final cRJunc in companionRwaJunctions) {
+          final cRJuncId = cRJunc['id'] as int;
+          final cRwaId = cRJunc['rwaSystemId'] as int;
+          final existingPrimaryRJunc = await dbExec.query(
+            'inspection_rwa',
+            where: 'inspectionId = ? AND rwaSystemId = ?',
+            whereArgs: [primaryId, cRwaId],
+            limit: 1,
+          );
+          if (existingPrimaryRJunc.isNotEmpty) {
+            await dbExec.delete(
+              'inspection_rwa_errors',
+              where: 'inspectionRwaId = ?',
+              whereArgs: [cRJuncId],
+            );
+            await dbExec.delete(
+              'inspection_rwa_settings',
+              where: 'inspectionRwaId = ?',
+              whereArgs: [cRJuncId],
+            );
+            await dbExec.delete('inspection_rwa',
+                where: 'id = ?', whereArgs: [cRJuncId]);
+          } else {
+            await dbExec.update(
+              'inspection_rwa',
+              {'inspectionId': primaryId},
+              where: 'id = ?',
+              whereArgs: [cRJuncId],
+            );
+          }
+        }
+
         // Delete companion inspection row
         await dbExec.delete('inspections',
             where: 'inspectionId = ?', whereArgs: [companionId]);
@@ -3063,6 +3162,29 @@ class DatabaseService {
               where: 'id = ?', whereArgs: [pWJuncId]);
         } else {
           seenWindowIds.add(pWinId);
+        }
+      }
+
+      // Ensure primaryId has no duplicate junctions for the same rwaSystemId
+      final primaryRwaJunctions = await dbExec.query(
+        'inspection_rwa',
+        where: 'inspectionId = ?',
+        whereArgs: [primaryId],
+        orderBy: 'id ASC',
+      );
+      final Set<int> seenRwaIds = {};
+      for (final pRJunc in primaryRwaJunctions) {
+        final pRJuncId = pRJunc['id'] as int;
+        final pRwaId = pRJunc['rwaSystemId'] as int;
+        if (seenRwaIds.contains(pRwaId)) {
+          await dbExec.delete('inspection_rwa_errors',
+              where: 'inspectionRwaId = ?', whereArgs: [pRJuncId]);
+          await dbExec.delete('inspection_rwa_settings',
+              where: 'inspectionRwaId = ?', whereArgs: [pRJuncId]);
+          await dbExec.delete('inspection_rwa',
+              where: 'id = ?', whereArgs: [pRJuncId]);
+        } else {
+          seenRwaIds.add(pRwaId);
         }
       }
 
@@ -5224,9 +5346,59 @@ class DatabaseService {
           final pRwaSettings = packageTables.contains('inspection_rwa_settings')
               ? await packageDb.query('inspection_rwa_settings')
               : <Map<String, dynamic>>[];
-          final pRwaErrors = packageTables.contains('inspection_rwa_errors')
-              ? await packageDb.query('inspection_rwa_errors')
-              : <Map<String, dynamic>>[];
+
+          final List<Map<String, dynamic>> pRwaErrors = [];
+          if (packageTables.contains('inspection_rwa_errors')) {
+            final rwaErrCols =
+                await _getTableColumns(packageDb, 'inspection_rwa_errors');
+            final rwaSelectCols = [
+              'id',
+              'inspectionRwaId',
+              'settingName',
+              'errorId',
+              'errorCode',
+              'quantity',
+              'severity',
+              'notes',
+              'resolutionStatus',
+            ].where((c) => rwaErrCols.contains(c)).toList();
+
+            final rawRwaErrors = await packageDb.query(
+              'inspection_rwa_errors',
+              columns: rwaSelectCols,
+            );
+            for (final row in rawRwaErrors) {
+              final int? errId = row['id'] as int?;
+              String attachments = '';
+              if (errId != null && rwaErrCols.contains('attachments')) {
+                try {
+                  final attQuery = await packageDb.query(
+                    'inspection_rwa_errors',
+                    columns: ['attachments'],
+                    where: 'id = ?',
+                    whereArgs: [errId],
+                  );
+                  if (attQuery.isNotEmpty) {
+                    attachments =
+                        attQuery.first['attachments'] as String? ?? '';
+                  }
+                } catch (_) {
+                  attachments = await _fetchLargeAttachments(
+                    packageDb,
+                    errId,
+                    tableName: 'inspection_rwa_errors',
+                  );
+                }
+              }
+              final fullRow = Map<String, dynamic>.from(row);
+              fullRow['attachments'] = attachments;
+              pRwaErrors.add(fullRow);
+              if (attachments.isNotEmpty) {
+                totalAttachmentsImported++;
+              }
+            }
+            totalErrorsImported += pRwaErrors.length;
+          }
 
           final masterRwaColumns = await _getTableColumns(txn, 'rwa_systems');
           final Map<int, int> rwaIdMap = {};
@@ -5275,6 +5447,13 @@ class DatabaseService {
               if (row['room'] != null && row['room'].toString().isNotEmpty)
                 row['room'].toString(),
             ].join(' / ');
+            final linkedPkgJunctionIds = pRwaJunctions
+                .where((j) => j['rwaSystemId'] == packageRwaId)
+                .map((j) => j['id'])
+                .toSet();
+            final rwaErrCount = pRwaErrors
+                .where((e) => linkedPkgJunctionIds.contains(e['inspectionRwaId']))
+                .length;
             doorChanges.add(DoorChangeItem(
               doorAlias: rwaAlias,
               doorNumber: rwaNum.isNotEmpty ? rwaNum : rwaAlias,
@@ -5282,7 +5461,7 @@ class DatabaseService {
               floor: row['floor'] as String? ?? '',
               changeType: existingRwa.isNotEmpty ? 'updated' : 'new',
               status: 'Geprüft',
-              errorCount: 0,
+              errorCount: rwaErrCount,
               assetType: 'rwa',
             ));
           }
