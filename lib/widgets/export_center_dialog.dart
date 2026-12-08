@@ -454,7 +454,10 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
           targetPath = p.join(
               exportDir, 'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.xlsx');
           await ExcelExportService.exportSingleInspection(
-              _selectedInspectionId!, targetPath);
+            _selectedInspectionId!,
+            targetPath,
+            isManagerMode: widget.isManagerMode,
+          );
         } else if (_selectedFormat == ExportFormat.pdf) {
           targetPath = p.join(
               exportDir, 'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.pdf');

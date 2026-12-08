@@ -63,13 +63,6 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
   String manufactureYear = '?';
   String? fsaDriveAcceptanceDate;
 
-  // Photo sequence tracking for properties (starts at 1)
-  final Map<String, int> _propertyPhotoCounters = {
-    'Zulassungsnummer': 1,
-    'Hersteller': 1,
-    'Herstellernummer': 1,
-    'Tuer': 1,
-  };
   int _doorPhotoCount = 0;
   List<String> _doorPhotos = [];
 
@@ -1196,16 +1189,6 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
         );
       },
     );
-  }
-
-  Future<void> _takePropertyPhoto({
-    required String propertyName,
-  }) async {
-    if (propertyName.toLowerCase() == 'tuer' ||
-        propertyName.toLowerCase() == 'tür') {
-      await _takeDoorPhoto();
-      return;
-    }
   }
 
   Future<String?> _showYearOnlyPickerDialog(

@@ -353,9 +353,8 @@ class _DoorListPageState extends State<DoorListPage> {
         if (!mounted) return;
 
         // Check compatibility before showing import options
-        final compat = await ErrorLogExportHelper.checkPackageCompatibility(
-            path,
-            targetVersion: 17);
+        final compat =
+            await ErrorLogExportHelper.checkPackageCompatibility(path);
         if (compat.hasVersionMismatch) {
           final proceed = await ErrorLogExportHelper.showVersionWarningDialog(
             context,
@@ -591,6 +590,28 @@ class _DoorListPageState extends State<DoorListPage> {
   /// Automatically resolves project by Auftragsnummer and routes to Wartungslisten and Fotomaterial.
   Future<void> _handleCraftnoteExport() async {
     if (_selectedIds.isEmpty) return;
+
+    // Warn before uploading if any selected Door inspection still has unprocessed doors
+    for (final id in _selectedIds) {
+      final insp = _inspections.firstWhere(
+        (m) => m['inspectionId'] == id,
+        orElse: () => <String, dynamic>{},
+      );
+      final assetType = (insp['assetType'] ?? 'door').toString().toLowerCase();
+      if (assetType == 'door') {
+        final doors = await LocalDatabaseService.getDoorsByInspectionId(id);
+        final statuses =
+            await LocalDatabaseService.getDoorInspectionStatuses(id);
+        if (!mounted) return;
+        final proceed = await FileExportHelper.confirmUnprocessedDoors(
+          context: context,
+          doors: doors,
+          statuses: statuses,
+          actionName: 'Craftnote-Export',
+        );
+        if (!proceed || !mounted) return;
+      }
+    }
 
     setState(() => _isSyncing = true);
     final results = <CraftnoteSyncResult>[];
@@ -926,6 +947,9 @@ class _DoorListPageState extends State<DoorListPage> {
                           final windowCount = insp['windowCount'] != null
                               ? (insp['windowCount'] as num).toInt()
                               : null;
+                          final rwaCount = insp['rwaCount'] != null
+                              ? (insp['rwaCount'] as num).toInt()
+                              : null;
 
                           return InspectionSummaryCard(
                             inspectionId: id,
@@ -944,6 +968,7 @@ class _DoorListPageState extends State<DoorListPage> {
                             doorCount: doorCount,
                             assetType: insp['assetType']?.toString(),
                             windowCount: windowCount,
+                            rwaCount: rwaCount,
                             isLocked: insp['isLocked'],
                             craftnoteSyncStatus:
                                 insp['craftnoteSyncStatus']?.toString(),

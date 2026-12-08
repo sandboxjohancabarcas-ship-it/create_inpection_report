@@ -116,9 +116,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
     for (final file in files) {
       final ext = file.path.split('.').last.toLowerCase();
       if (['db', 'db3', 'sqlite', 'wartung'].contains(ext)) {
-        final compat = await ErrorLogExportHelper.checkPackageCompatibility(
-            file.path,
-            targetVersion: 17);
+        final compat =
+            await ErrorLogExportHelper.checkPackageCompatibility(file.path);
         if (compat.hasVersionMismatch) {
           if (!mounted) return;
           final proceed = await ErrorLogExportHelper.showVersionWarningDialog(
@@ -191,13 +190,12 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
 
             if (analysis.assetType.trim().toLowerCase() == 'door' &&
                 analysis.requiresUserDecision) {
-              final bool isCleanCase2Match =
-                  (analysis.scenario ==
-                              ExcelJobMatchScenario.matchedMostRecent ||
-                          analysis.scenario ==
-                              ExcelJobMatchScenario.matchedOlder) &&
-                      !analysis.hasDuplicateInternalJobNumbers &&
-                      !analysis.hasMissingSheetJobNumbers;
+              final bool isCleanCase2Match = (analysis.scenario ==
+                          ExcelJobMatchScenario.matchedMostRecent ||
+                      analysis.scenario ==
+                          ExcelJobMatchScenario.matchedOlder) &&
+                  !analysis.hasDuplicateInternalJobNumbers &&
+                  !analysis.hasMissingSheetJobNumbers;
 
               if (isCleanCase2Match &&
                   batchMatchedPref != BatchJobImportPreference.askEachFile) {
