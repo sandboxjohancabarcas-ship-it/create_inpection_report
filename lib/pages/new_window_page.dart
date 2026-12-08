@@ -67,7 +67,6 @@ class _NewWindowPageState extends State<NewWindowPage> {
   int _raffstoreState = 0;
 
   int? _activeWindowId;
-  int _defectCount = 0;
   int _openDefectCount = 0;
   bool _isLoading = true;
   String _projectNumber = '';
@@ -451,7 +450,6 @@ class _NewWindowPageState extends State<NewWindowPage> {
   Future<void> _refreshDefectCount() async {
     if (_activeWindowId == null) return;
     try {
-      int count = 0;
       int openCount = 0;
       if (widget.isManagerMode) {
         final junctions =
@@ -463,7 +461,6 @@ class _NewWindowPageState extends State<NewWindowPage> {
         if (junction != null) {
           final errs = await DatabaseService.getInspectionWindowErrors(
               junction['id'] as int);
-          count = errs.length;
           openCount = errs
               .where((e) => e.resolutionStatus.toLowerCase() != 'resolved')
               .length;
@@ -478,7 +475,6 @@ class _NewWindowPageState extends State<NewWindowPage> {
         if (junction != null) {
           final errs = await LocalDatabaseService.getInspectionWindowErrors(
               junction['id'] as int);
-          count = errs.length;
           openCount = errs
               .where((e) => e.resolutionStatus.toLowerCase() != 'resolved')
               .length;
@@ -487,7 +483,6 @@ class _NewWindowPageState extends State<NewWindowPage> {
 
       if (mounted) {
         setState(() {
-          _defectCount = count;
           _openDefectCount = openCount;
           if (_openDefectCount > 0) {
             _windowFunctionOK = false;
@@ -779,7 +774,6 @@ class _NewWindowPageState extends State<NewWindowPage> {
         _notesCtrl.clear();
         _windowPhotos = [];
         _windowFunctionOK = true;
-        _defectCount = 0;
         _openDefectCount = 0;
       });
     }
