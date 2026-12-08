@@ -61,7 +61,14 @@ void main() {
       expect(AssetTypeHelper.getLabel('mixed', plural: true), equals('Objekte'));
       expect(AssetTypeHelper.getLabel('schiebetor', plural: true), equals('Schiebetore'));
       expect(AssetTypeHelper.getLabel('rwa', plural: true), equals('RWA-Anlagen'));
+      expect(AssetTypeHelper.getLabel('rwa', plural: false), equals('RWA-Anlage'));
+      expect(AssetTypeHelper.getLabel('rwa-anlage', plural: true), equals('RWA-Anlagen'));
+      expect(AssetTypeHelper.getLabel('smoke_ventilation', plural: true), equals('RWA-Anlagen'));
+      expect(AssetTypeHelper.getLabel('smoke ventilation', plural: true), equals('RWA-Anlagen'));
+      expect(AssetTypeHelper.getLabel('smoke ventilation', plural: false), equals('RWA-Anlage'));
       expect(AssetTypeHelper.getLabel('tor', plural: true), equals('Tore'));
+      expect(AssetTypeHelper.getIcon('rwa'), equals(Icons.air));
+      expect(AssetTypeHelper.getIcon('smoke_ventilation'), equals(Icons.air));
     });
 
     test('ImportReport recognizes window imports and calculates window metrics', () {
@@ -210,6 +217,153 @@ void main() {
       expect(find.text('Alle Türen (1)'), findsOneWidget);
       expect(find.text('Tür T-01'), findsOneWidget);
       expect(find.text('Verarbeitete Fenster'), findsNothing);
+      expect(find.text('Verarbeitete RWA-Anlagen'), findsNothing);
+    });
+
+    test('ImportReport recognizes RWA imports and calculates RWA metrics', () {
+      final report = ImportReport(
+        packageName: '26-14517-AB Checkliste RWA-Anlage-1 Gebäude G.xlsx',
+        importedAt: DateTime.now(),
+        assetType: 'rwa',
+        newRwaCount: 4,
+        updatedRwaCount: 1,
+        totalErrorsImported: 2,
+        doorChanges: [
+          DoorChangeItem(
+            doorAlias: 'RWA-01',
+            doorNumber: 'RWA-01',
+            roomDesignation: 'Gebäude G',
+            changeType: 'new',
+            status: 'Geprüft',
+            assetType: 'rwa',
+            errorCount: 2,
+          ),
+        ],
+        fileReports: [
+          InspectionFileReportItem(
+            fileName: 'Checkliste RWA-Anlage-1.xlsx',
+            status: 'Erfolgreich',
+            assetType: 'rwa',
+            newRwaCount: 4,
+            updatedRwaCount: 1,
+            doorChanges: [
+              DoorChangeItem(
+                doorAlias: 'RWA-01',
+                doorNumber: 'RWA-01',
+                roomDesignation: 'Gebäude G',
+                assetType: 'rwa',
+              ),
+            ],
+          ),
+        ],
+      );
+
+      expect(report.isRwaReport, isTrue);
+      expect(report.isWindowReport, isFalse);
+      expect(report.effectiveAssetType, equals('rwa'));
+      expect(report.totalRwaProcessed, equals(5));
+      expect(report.totalItemsProcessed, equals(5));
+      expect(report.newItemsCount, equals(4));
+      expect(report.updatedItemsCount, equals(1));
+      expect(report.doorChanges.first.isRwa, isTrue);
+      expect(report.fileReports.first.isRwa, isTrue);
+      expect(report.fileReports.first.totalItems, equals(5));
+    });
+
+    testWidgets('ImportReportDialog displays RWA / smoke ventilation metrics and titles correctly', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final rwaReport = ImportReport(
+        packageName: '26-14517-AB Checkliste RWA-Anlage-1 Gebäude G.xlsx',
+        importedAt: DateTime.now(),
+        assetType: 'rwa',
+        newRwaCount: 1,
+        updatedRwaCount: 0,
+        doorChanges: [
+          DoorChangeItem(
+            doorAlias: 'RWA-Gebäude-G',
+            doorNumber: 'Anlage 1',
+            roomDesignation: 'Gebäude G / EG',
+            changeType: 'new',
+            status: 'geprüft',
+            assetType: 'rwa',
+            errorCount: 0,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ImportReportDialog(report: rwaReport),
+          ),
+        ),
+      );
+
+      // Verify that RWA labels are shown, NOT door labels
+      expect(find.text('Verarbeitete RWA-Anlagen'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('+1 neu, 0 aktualisiert'), findsOneWidget);
+      expect(find.text('Alle RWA-Anlagen (1)'), findsOneWidget);
+      expect(find.text('RWA-Anlage Anlage 1'), findsOneWidget);
+      expect(find.text('Verarbeitete Türen'), findsNothing);
+      expect(find.text('Verarbeitete Fenster'), findsNothing);
+    });
+
+    testWidgets(
+        'ImportReportDialog wraps long multi-job metadata chips without RenderFlex overflow',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(900, 750);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const longMultiJob =
+          '26-15337-AB, 25-12074-AB, 24-11368-AB, 23-09097-AB, 21-05333-AB, 21-05132-AB, 20-02580, 19-00958, 18-00123-AB';
+
+      final multiJobReport = ImportReport(
+        packageName: 'Batch-Migration (1 Dateien)',
+        importedAt: DateTime.now(),
+        assetType: 'door',
+        newDoorsCount: 391,
+        newInspectionsCount: 7,
+        fileReports: [
+          InspectionFileReportItem(
+            fileName:
+                '26-15337-AB P-000096 Bargkoppelstieg 10-14 Türliste Türen.xlsm',
+            clientName: 'Sprinkenhof GmbH',
+            objectAddress:
+                'Bargkoppelstieg 10-14, 22145 Hamburg — Sehr langer Gebäudename und Zusatzbezeichnung',
+            jobNumber: longMultiJob,
+            inspectionDate: '2026-10-13',
+            assetType: 'door',
+            newDoorsCount: 391,
+            defectsRecordedCount: 103,
+            status: 'Erfolgreich',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ImportReportDialog(report: multiJobReport),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to "Dateien (1)" tab if present to render the file report list
+      final filesTab = find.textContaining('Dateien');
+      if (filesTab.evaluate().isNotEmpty) {
+        await tester.tap(filesTab.first);
+        await tester.pumpAndSettle();
+      }
+
+      expect(tester.takeException(), isNull);
     });
   });
 }

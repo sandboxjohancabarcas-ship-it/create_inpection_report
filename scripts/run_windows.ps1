@@ -126,6 +126,11 @@ if ($Release) {
 if ($Mode -eq "clean") {
     $flutterArgs += "--dart-define=RESET_WINDOW_CATALOG=true"
 }
+$secretsFile = Join-Path $rootDir "craftnote_secrets.json"
+if (Test-Path $secretsFile) {
+    Write-Host "  Injecting Craftnote secrets from craftnote_secrets.json..." -ForegroundColor Green
+    $flutterArgs += "--dart-define-from-file=$secretsFile"
+}
 
 Write-Host "Executing: flutter $($flutterArgs -join ' ')" -ForegroundColor DarkGray
 Write-Host "------------------------------------------------------" -ForegroundColor DarkCyan

@@ -29,9 +29,13 @@ void main() {
       } catch (_) {}
     });
 
-    test('Migration file with multiple years & differing sheet addresses unifies under canonical project address', () async {
-      final file = File('test/test_data/25-13966-AB P-000604 LPS Polizeimuseum Carl-Cohn-Straße 39 Türen.xlsm');
-      expect(file.existsSync(), isTrue, reason: 'Migration test file must exist');
+    test(
+        'Migration file with multiple years & differing sheet addresses unifies under canonical project address',
+        () async {
+      final file = File(
+          'test/test_data/Türen/25-13966-AB P-000604 LPS Polizeimuseum Carl-Cohn-Straße 39 Türen.xlsm');
+      expect(file.existsSync(), isTrue,
+          reason: 'Migration test file must exist');
 
       final result = await ExcelDataImporter.importFromFile(file);
       expect(result.sheetsProcessed > 0, isTrue);
@@ -45,21 +49,25 @@ void main() {
         expect(insp['projectNumber'], equals('P-000604'));
         // Verify canonical address Carl-Cohn-Straße 39 was assigned to all sheets
         final addr = insp['objectAddress'] as String;
-        expect(addr.contains('Carl-Cohn-Straße'), isTrue, reason: 'Address should be unified canonical street address');
+        expect(addr.contains('Carl-Cohn-Straße'), isTrue,
+            reason: 'Address should be unified canonical street address');
       }
 
       // Verify getAllMasterProjects returns exactly ONE group for P-000604
       final masterProjects = await DatabaseService.getAllMasterProjects();
       expect(masterProjects.length, equals(1));
       expect(masterProjects.first['projectNumber'], equals('P-000604'));
-      expect(masterProjects.first['objectAddress'], contains('Carl-Cohn-Straße'));
+      expect(
+          masterProjects.first['objectAddress'], contains('Carl-Cohn-Straße'));
 
       // Verify project filter in searchInspections
-      final filteredInspections = await DatabaseService.searchInspections('', projectFilter: 'P-000604');
+      final filteredInspections = await DatabaseService.searchInspections('',
+          projectFilter: 'P-000604');
       expect(filteredInspections.length, equals(inspections.length));
 
       // Verify project filter in searchMasterDoorsDetailed
-      final filteredDoors = await DatabaseService.searchMasterDoorsDetailed(projectFilter: 'P-000604');
+      final filteredDoors = await DatabaseService.searchMasterDoorsDetailed(
+          projectFilter: 'P-000604');
       expect(filteredDoors.isNotEmpty, isTrue);
       for (final door in filteredDoors) {
         expect(door['projectNumber'], equals('P-000604'));

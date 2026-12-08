@@ -120,26 +120,33 @@ class SyncQueueReport {
   final int processed;
   final int succeeded;
   final int failed;
+  final int cleanedUp;
   final List<String> errorMessages;
 
   const SyncQueueReport({
     required this.processed,
     required this.succeeded,
     required this.failed,
+    this.cleanedUp = 0,
     required this.errorMessages,
   });
 
   bool get hasErrors => failed > 0;
   bool get allSucceeded => processed > 0 && failed == 0;
+  bool get hasChanges => succeeded > 0 || cleanedUp > 0;
 
   @override
   String toString() =>
-      'SyncQueueReport(processed: $processed, succeeded: $succeeded, failed: $failed)';
+      'SyncQueueReport(processed: $processed, succeeded: $succeeded, cleanedUp: $cleanedUp, failed: $failed)';
 }
 
 /// Orchestrates cross-platform synchronization between WartungsTool SQLite databases
 /// (both Master DB and Inspector working DB) and Craftnote cloud projects.
 class CraftnoteSyncService {
+  static final RegExp _uuidRegex = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
   final CraftnoteApiService apiService;
 
   /// Optional override for testing online/offline state transitions.
@@ -400,7 +407,16 @@ class CraftnoteSyncService {
       final effectiveWartungslistenId =
           targetFolderId ?? standardFolders.wartungslistenFolderId;
 
-      // 2. Generate package file (.db)
+      // 2. Persist Craftnote project linkage prior to generating the .db package
+      // so exported packages already carry the resolved Craftnote project UUID.
+      if (targetProjectId.isNotEmpty) {
+        await DatabaseService.setInspectionCraftnoteProjectId(
+          inspectionId,
+          targetProjectId,
+        );
+      }
+
+      // 3. Generate package file (.db)
       final packagePath =
           await DatabaseService.exportJobPackage([inspectionId]);
       final packageFile = File(packagePath);
@@ -830,19 +846,51 @@ class CraftnoteSyncService {
         );
       }
 
-      // Retrieve doors associated with this inspection
-      final doors =
-          await LocalDatabaseService.getDoorsByInspectionId(inspectionId);
-      final doorIds = doors.map((d) => d.id!).whereType<int>().toList();
-      if (doorIds.isEmpty) {
-        return const CraftnoteSyncResult(
-          success: false,
-          message:
-              'Keine Türen in diesem Auftrag vorhanden. Export abgebrochen.',
-        );
+      // Retrieve assets associated with this inspection based on its assetType
+      final assetType =
+          (insp['assetType']?.toString() ?? 'door').trim().toLowerCase();
+      late final int assetCount;
+      late final String assetLabel;
+      if (assetType == 'window') {
+        final windows =
+            await LocalDatabaseService.getWindowsByInspectionId(inspectionId);
+        if (windows.isEmpty) {
+          return const CraftnoteSyncResult(
+            success: false,
+            message:
+                'Keine Fenster in diesem Auftrag vorhanden. Export abgebrochen.',
+          );
+        }
+        assetCount = windows.length;
+        assetLabel = 'Fenster';
+      } else if (assetType == 'rwa') {
+        final rwas =
+            await LocalDatabaseService.getRwaSystemsByInspectionId(inspectionId);
+        if (rwas.isEmpty) {
+          return const CraftnoteSyncResult(
+            success: false,
+            message:
+                'Keine RWA-Anlagen in diesem Auftrag vorhanden. Export abgebrochen.',
+          );
+        }
+        assetCount = rwas.length;
+        assetLabel = 'RWA-Anlage(n)';
+      } else {
+        final doors =
+            await LocalDatabaseService.getDoorsByInspectionId(inspectionId);
+        final doorIds = doors.map((d) => d.id!).whereType<int>().toList();
+        if (doorIds.isEmpty) {
+          return const CraftnoteSyncResult(
+            success: false,
+            message:
+                'Keine Türen in diesem Auftrag vorhanden. Export abgebrochen.',
+          );
+        }
+        assetCount = doorIds.length;
+        assetLabel = 'Tür(en)';
       }
 
-      // Generate selective job package to documents directory
+      // Generate selective job package (supports Doors, Windows, and RWA)
       final docDir = await getApplicationDocumentsDirectory();
       final fileName = FileExportHelper.buildPackageFileName(
         jobNumber:
@@ -850,11 +898,14 @@ class CraftnoteSyncService {
         projectNumber: insp['projectNumber']?.toString(),
         objectAddress:
             insp['objectAddress']?.toString() ?? insp['clientName']?.toString(),
-        packageType: 'inspektion_ergebnis',
+        buildingSection: insp['buildingSection']?.toString(),
+        packageType: 'paket_ergebnis',
       );
       final exportPackagePath = p.join(docDir.path, fileName);
-      await LocalDatabaseService.exportSelectiveJobPackage(
-          doorIds, exportPackagePath);
+      await LocalDatabaseService.exportSelectiveInspectionsPackage(
+        [inspectionId],
+        exportPackagePath,
+      );
 
       final isOnline = await hasInternetConnection();
 
@@ -1025,7 +1076,7 @@ class CraftnoteSyncService {
               '✅ [WartungsTool] Wartungsergebnis hochgeladen von $inspector:\n');
           buffer.writeln(
               '• Auftrag: #${matchedProject.orderNumber.isNotEmpty ? matchedProject.orderNumber : jobNumber}');
-          buffer.writeln('• ${doorIds.length} Tür(en) geprüft');
+          buffer.writeln('• $assetCount $assetLabel geprüft');
           buffer.writeln(
               '• Ergebnis-Paket: ${p.basename(exportPackagePath)} (${standardFolders.wartungslistenPath ?? "Wartungslisten"})');
           if (pdfUpload != null) buffer.writeln('• PDF-Prüfbericht angehängt');
@@ -1040,7 +1091,7 @@ class CraftnoteSyncService {
           );
         } catch (_) {}
 
-        // 5. Update local database sync status
+        // 5. Update local database sync status and clear any obsolete offline queue entries
         await LocalDatabaseService.updateInspectionCraftnoteStatus(
           inspectionId,
           projectId: targetProjectId,
@@ -1048,6 +1099,12 @@ class CraftnoteSyncService {
           syncStatus: 'synced',
           lastSyncTime: DateTime.now().toIso8601String(),
         );
+        final clearedQueueItems = await LocalDatabaseService
+            .deleteCraftnoteUploadQueueItemsByInspectionId(inspectionId);
+        if (clearedQueueItems > 0) {
+          AppLogger.info('CraftnoteSync',
+              'Offline-Warteschlange: $clearedQueueItems veraltete(r) Eintrag/Einträge für Auftrag $jobNumber (#$inspectionId) nach erfolgreichem Direkt-Upload entfernt.');
+        }
 
         // 6. Build inspector feedback confirmation message
         final buffer = StringBuffer(
@@ -1161,26 +1218,92 @@ class CraftnoteSyncService {
 
     int succeeded = 0;
     int failed = 0;
+    int cleanedUp = 0;
     final errorMessages = <String>[];
 
     for (final item in pendingItems) {
+      Map<String, dynamic>? localInsp;
+      if (item.inspectionId != null) {
+        localInsp =
+            await LocalDatabaseService.getInspectionById(item.inspectionId!);
+        // Self-healing cleanup: If the inspection was already synced online
+        // at or after the time this queue entry was created, remove the stale entry.
+        if (localInsp != null &&
+            localInsp['craftnoteSyncStatus']?.toString() == 'synced') {
+          final lastSyncRaw =
+              localInsp['craftnoteLastSyncTime']?.toString().trim() ?? '';
+          final lastSyncDt = DateTime.tryParse(lastSyncRaw);
+          final queuedDt = DateTime.tryParse(item.queuedAt.trim());
+          if (lastSyncDt != null &&
+              (queuedDt == null || !lastSyncDt.isBefore(queuedDt))) {
+            await LocalDatabaseService.deleteCraftnoteUploadQueueItem(item.id!);
+            cleanedUp++;
+            AppLogger.info('CraftnoteSync',
+                'Offline-Warteschlange: Veralteter Eintrag #${item.id} für Auftrag #${item.inspectionId} (${item.craftnoteProjectId}) bereinigt, da bereits am $lastSyncRaw erfolgreich übertragen.');
+            continue;
+          }
+        }
+      }
+
       final pkgFile = File(item.packageFilePath);
       if (!await pkgFile.exists()) {
         failed++;
         final err =
             'Paketdatei ${item.packageFilePath} nicht mehr auf dem Gerät vorhanden.';
         errorMessages.add(err);
+        AppLogger.warn('CraftnoteSync',
+            'Offline-Warteschlange: $err (Eintrag #${item.id}, Auftrag #${item.inspectionId ?? "?"})');
         await LocalDatabaseService.incrementCraftnoteUploadAttempt(item.id!,
             error: err);
         continue;
       }
 
       try {
-        // Determine target project and enforce Test Mode guard
-        String targetProjectId = item.craftnoteProjectId;
-        if (CraftnoteCredentialsService.isTestMode &&
-            targetProjectId != CraftnoteCredentialsService.testProjectId) {
-          targetProjectId = CraftnoteCredentialsService.testProjectId;
+        // Determine target project UUID, resolving orderNumber if needed, and enforce Test Mode guard
+        String targetProjectId = item.craftnoteProjectId.trim();
+        if (CraftnoteCredentialsService.isTestMode) {
+          if (targetProjectId != CraftnoteCredentialsService.testProjectId) {
+            targetProjectId = CraftnoteCredentialsService.testProjectId;
+          }
+        } else if (!_uuidRegex.hasMatch(targetProjectId)) {
+          final linkedId =
+              localInsp?['craftnoteProjectId']?.toString().trim() ?? '';
+          if (_uuidRegex.hasMatch(linkedId)) {
+            targetProjectId = linkedId;
+          } else {
+            final lookupOrderNumber = targetProjectId.isNotEmpty
+                ? targetProjectId
+                : (localInsp?['jobNumber'] ??
+                        localInsp?['auftragsnummer'] ??
+                        '')
+                    .toString()
+                    .trim();
+
+            if (lookupOrderNumber.isEmpty) {
+              throw Exception(
+                  'Keine Craftnote-Projekt-ID oder Auftragsnummer für Warteschlangeneintrag #${item.id} hinterlegt.');
+            }
+
+            final searchResult = await apiService.findProjectWithArchiveCheck(
+              orderNumber: lookupOrderNumber,
+            );
+
+            if (searchResult.isArchived) {
+              final projName =
+                  searchResult.archivedProject?.name ?? lookupOrderNumber;
+              throw Exception(
+                  'Das Craftnote-Projekt "$projName" (#$lookupOrderNumber) ist bereits archiviert und kann nicht mehr aktualisiert werden.');
+            }
+
+            if (searchResult.activeProject != null) {
+              targetProjectId = searchResult.activeProject!.id;
+              AppLogger.info('CraftnoteSync',
+                  'Offline-Warteschlange: Auftragsnummer "$lookupOrderNumber" zu Craftnote-Projekt-ID "$targetProjectId" aufgelöst.');
+            } else if (!CraftnoteCredentialsService.isMockMode) {
+              throw Exception(
+                  'Kein passendes aktives Projekt in Craftnote für Auftragsnummer "$lookupOrderNumber" gefunden.');
+            }
+          }
         }
 
         // Resolve standard folders ("Wartungslisten" and "Fotomaterial")
@@ -1235,11 +1358,19 @@ class CraftnoteSyncService {
           );
         }
 
+        AppLogger.info('CraftnoteSync',
+            'Offline-Warteschlange: Auftrag #${item.inspectionId ?? "?"} erfolgreich nach Craftnote übertragen (Projekt: $targetProjectId).');
         succeeded++;
-      } catch (e) {
+      } catch (e, stack) {
         failed++;
         errorMessages.add(
             'Fehler bei Upload für Projekt ${item.craftnoteProjectId}: $e');
+        AppLogger.error(
+          'CraftnoteSync',
+          'Offline-Warteschlange: Fehler bei Upload für Projekt ${item.craftnoteProjectId} (Auftrag #${item.inspectionId ?? "?"}): $e',
+          e,
+          stack,
+        );
         await LocalDatabaseService.incrementCraftnoteUploadAttempt(item.id!,
             error: e.toString());
       }
@@ -1249,6 +1380,7 @@ class CraftnoteSyncService {
       processed: pendingItems.length,
       succeeded: succeeded,
       failed: failed,
+      cleanedUp: cleanedUp,
       errorMessages: errorMessages,
     );
   }

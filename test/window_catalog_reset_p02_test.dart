@@ -110,5 +110,65 @@ void main() {
       expect(localWindows.length, equals(1));
       expect(localWindows.first.code, equals('9.21'));
     });
+
+    test(
+        'Unified pruneNonDefaultCatalogErrors & resetCatalogToDefault clean test errors across Door, Window, and RWA independently',
+        () async {
+      await DatabaseService.checkAndInitializeCatalog(force: true);
+
+      // Seed custom test errors in all 3 catalogs
+      await DatabaseService.insertErrorCatalog(ErrorCatalog(
+        code: 'TEST-DOOR-999',
+        description: 'Testfehler Tür',
+        category: 'Test',
+        assetType: 'door',
+      ));
+      await DatabaseService.insertErrorCatalog(ErrorCatalog(
+        code: 'TEST-WIN-999',
+        description: 'Testfehler Fenster',
+        category: 'Test',
+        assetType: 'window',
+      ));
+      await DatabaseService.insertErrorCatalog(ErrorCatalog(
+        code: 'TEST-RWA-999',
+        description: 'Testfehler RWA',
+        category: 'Test',
+        assetType: 'rwa',
+      ));
+
+      // Prune ONLY RWA: Door & Window test errors must remain
+      final rwaRemoved =
+          await DatabaseService.pruneNonDefaultCatalogErrors(assetType: 'rwa');
+      expect(rwaRemoved, equals(1));
+      expect(
+          (await DatabaseService.getAllErrorCatalog(assetType: 'rwa'))
+              .any((e) => e.code == 'TEST-RWA-999'),
+          isFalse);
+      expect(
+          (await DatabaseService.getAllErrorCatalog(assetType: 'door'))
+              .any((e) => e.code == 'TEST-DOOR-999'),
+          isTrue);
+      expect(
+          (await DatabaseService.getAllErrorCatalog(assetType: 'window'))
+              .any((e) => e.code == 'TEST-WIN-999'),
+          isTrue);
+
+      // Modify a standard Door error description, then run full resetCatalogToDefault(assetType: null)
+      final stdDoor =
+          (await DatabaseService.getAllErrorCatalog(assetType: 'door')).first;
+      final originalDesc = stdDoor.description;
+      await DatabaseService.insertErrorCatalog(
+          stdDoor.copyWith(description: 'Temporär geändert'));
+
+      final allRemoved =
+          await DatabaseService.resetCatalogToDefault(assetType: null);
+      expect(allRemoved, equals(2)); // TEST-DOOR-999 + TEST-WIN-999
+
+      final restoredDoor =
+          (await DatabaseService.getAllErrorCatalog(assetType: 'door'))
+              .firstWhere((e) => e.code == stdDoor.code);
+      expect(restoredDoor.description, equals(originalDesc));
+      expect(restoredDoor.errorId, equals(stdDoor.errorId));
+    });
   });
 }

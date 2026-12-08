@@ -22,8 +22,11 @@ import '../widgets/import_report_dialog.dart';
 import '../widgets/export_center_dialog.dart';
 import 'inspection_doors_page.dart';
 import 'inspection_windows_page.dart';
+import 'inspection_rwa_page.dart';
 import 'new_door_page.dart';
 import 'door_history_page.dart';
+import '../utils/building_section_helper.dart';
+import '../utils/date_format_helper.dart';
 
 class MasterDoorsPage extends StatefulWidget {
   const MasterDoorsPage({super.key});
@@ -50,7 +53,6 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
   String _selectedProject = 'Alle';
   bool _isLoading = true;
   bool _isProcessing = false;
-  bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
   final Set<int> _selectedDoorIds = {};
   final Set<int> _selectedInspectionIds = {};
@@ -86,11 +88,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
             ...projectsList,
           ];
           final projectExists = _projects.any((p) {
-            final key = p['projectNumber']!.isNotEmpty
-                ? p['projectNumber']!
-                : p['objectAddress']!;
-            return key == _selectedProject ||
-                p['projectNumber'] == _selectedProject;
+            final projNum = p['projectNumber'] ?? '';
+            final objAddr = p['objectAddress'] ?? '';
+            final key = projNum.isNotEmpty ? projNum : objAddr;
+            return key == _selectedProject || projNum == _selectedProject;
           });
           if (!projectExists) {
             _selectedProject = 'Alle';
@@ -479,57 +480,71 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
   }
 
   Future<Map<String, String>?> _showUserSelectionDialog() async {
-    String? selectedUserOption;
-    return await showDialog<Map<String, String>?>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Cloud-Benutzer wählen'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              RadioListTile<String>(
-                title: const Text('cabarcas@gottsberg.de'),
-                value: 'cabarcas',
-                groupValue: selectedUserOption,
-                onChanged: (val) =>
-                    setDialogState(() => selectedUserOption = val),
+    final usernameController = TextEditingController();
+    final passwordController = TextEditingController();
+    bool obscurePassword = true;
+    try {
+      return await showDialog<Map<String, String>?>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, setDialogState) {
+            final canSubmit = usernameController.text.trim().isNotEmpty &&
+                passwordController.text.isNotEmpty;
+            return AlertDialog(
+              title: const Text('Cloud-Anmeldung'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: usernameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Benutzername (E-Mail)',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.emailAddress,
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passwordController,
+                    obscureText: obscurePassword,
+                    decoration: InputDecoration(
+                      labelText: 'Passwort',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(obscurePassword
+                            ? Icons.visibility
+                            : Icons.visibility_off),
+                        onPressed: () => setDialogState(
+                            () => obscurePassword = !obscurePassword),
+                      ),
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                ],
               ),
-              RadioListTile<String>(
-                title: const Text('s.bluemel@konzschaefer.de'),
-                value: 'bluemel',
-                groupValue: selectedUserOption,
-                onChanged: (val) =>
-                    setDialogState(() => selectedUserOption = val),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context, null),
-                child: const Text('Überspringen')),
-            ElevatedButton(
-              onPressed: selectedUserOption == null
-                  ? null
-                  : () {
-                      if (selectedUserOption == 'cabarcas') {
-                        Navigator.pop(context, {
-                          'username': "cabarcas@gottsberg.de",
-                          'password': "KINCHI_HiLdE21042017!"
-                        });
-                      } else {
-                        Navigator.pop(context, {
-                          'username': "s.bluemel@konzschaefer.de",
-                          'password': "Konz2006"
-                        });
-                      }
-                    },
-              child: const Text('Weiter'),
-            ),
-          ],
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, null),
+                    child: const Text('Überspringen')),
+                ElevatedButton(
+                  onPressed: !canSubmit
+                      ? null
+                      : () => Navigator.pop(context, {
+                            'username': usernameController.text.trim(),
+                            'password': passwordController.text,
+                          }),
+                  child: const Text('Weiter'),
+                ),
+              ],
+            );
+          },
         ),
-      ),
-    );
+      );
+    } finally {
+      usernameController.dispose();
+      passwordController.dispose();
+    }
   }
 
   Future<int?> _showDirectorySelectionDialog(List<dynamic> directories) async {
@@ -622,8 +637,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           builder: (context) => AlertDialog(
             title: const Text('Alle Auftragsdaten löschen?'),
             content: const Text(
-              'Dies wird ALLE Aufträge, Prüfungsdetails und Fehlerzuordnungen löschen.\n\n'
-              'Türen (Stammdaten) und der Fehlerkatalog bleiben erhalten.',
+              'Dies wird ALLE Aufträge, Prüfungsdetails und Fehlerzuordnungen (Türen, Fenster und RWA-Anlagen) löschen.\n\n'
+              'Stammdaten (Türen, Fenster, RWA-Anlagen) und der Fehlerkatalog bleiben erhalten.',
             ),
             actions: [
               TextButton(
@@ -806,30 +821,20 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
             ? Text('${_selectedDoorIds.length} Türen ausgewählt')
             : isInspectionSelectionMode
                 ? Text('${_selectedInspectionIds.length} Aufträge ausgewählt')
-                : _isSearching
-                    ? TextField(
-                        controller: _searchController,
-                        autofocus: true,
-                        decoration: const InputDecoration(
-                          hintText: 'Suchen (Kunde, Türnummer, Alias, Raum)...',
-                          border: InputBorder.none,
-                        ),
-                        onChanged: (val) => _loadData(),
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('Master-Portal (Manager)',
-                              style: TextStyle(fontSize: 18)),
-                          Text(
-                            AppVersionService.getCompactVersionInfo(
-                                isManager: true),
-                            style: const TextStyle(
-                                fontSize: 11, color: Colors.white70),
-                          ),
-                        ],
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Master-Portal (Manager)',
+                          style: TextStyle(fontSize: 18)),
+                      Text(
+                        AppVersionService.getCompactVersionInfo(
+                            isManager: true),
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.white70),
                       ),
+                    ],
+                  ),
         leading: (isDoorSelectionMode || isInspectionSelectionMode)
             ? IconButton(
                 icon: const Icon(Icons.close),
@@ -871,6 +876,32 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
               },
             ),
             IconButton(
+              icon: const Icon(Icons.upload_file),
+              tooltip: 'Prüfpakete exportieren',
+              onPressed: _isProcessing ? null : _handleExportSelectedInspections,
+            ),
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              tooltip: 'Weitere Export-Optionen',
+              onSelected: (val) {
+                if (val == 'gaeb_xml') {
+                  _handleGaebExport(isXml: true);
+                } else if (val == 'gaeb_d83') {
+                  _handleGaebExport(isXml: false);
+                }
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'gaeb_xml',
+                  child: Text('Als GAEB XML exportieren'),
+                ),
+                PopupMenuItem(
+                  value: 'gaeb_d83',
+                  child: Text('Als GAEB 90 (.D83) exportieren'),
+                ),
+              ],
+            ),
+            IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.red),
               tooltip: 'Ausgewählte löschen',
               onPressed: _handleDeleteSelectedInspections,
@@ -899,19 +930,6 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                   color: Colors.tealAccent),
               tooltip: 'Anwendungsprotokoll (Log) anzeigen & herunterladen',
               onPressed: () => AppLogDialog.show(context),
-            ),
-            IconButton(
-              icon: Icon(_isSearching ? Icons.close : Icons.search),
-              tooltip: _isSearching ? 'Suche schließen' : 'Suchen',
-              onPressed: () {
-                setState(() {
-                  _isSearching = !_isSearching;
-                  if (!_isSearching) {
-                    _searchController.clear();
-                    _loadData();
-                  }
-                });
-              },
             ),
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert),
@@ -1096,32 +1114,45 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                 ),
               ),
 
-              // Project / Liegenschaft Filter Chips
-              if (_projects.length > 1)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.domain,
-                          size: 18, color: Colors.blueAccent),
-                      const SizedBox(width: 8),
-                      const Text('Projekt:',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w600, fontSize: 13)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: _projects.map((proj) {
+              // Unified Single Search Bar & Project Dropdown Filter
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final bool isNarrow = constraints.maxWidth < 600;
+                    final projectDropdown = _projects.length > 1
+                        ? DropdownButtonFormField<String>(
+                            value: _projects.any((p) {
+                              final projNum = p['projectNumber'] ?? '';
+                              final objAddr = p['objectAddress'] ?? '';
+                              final k = projNum.isNotEmpty ? projNum : objAddr;
+                              return k == _selectedProject ||
+                                  projNum == _selectedProject;
+                            })
+                                ? _selectedProject
+                                : 'Alle',
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.domain,
+                                  size: 18, color: Colors.blueAccent),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              isDense: true,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide:
+                                    BorderSide(color: Colors.grey.shade300),
+                              ),
+                              filled: true,
+                              fillColor: Colors.grey.shade50,
+                            ),
+                            items: _projects.map((proj) {
                               final projNum = proj['projectNumber'] ?? '';
                               final objAddr = proj['objectAddress'] ?? '';
                               final projKey = projNum.isNotEmpty
                                   ? projNum
                                   : (objAddr.isNotEmpty ? objAddr : 'Alle');
-                              final isSelected = projKey == _selectedProject;
-
                               String labelText = 'Alle Projekte';
                               if (projKey != 'Alle') {
                                 if (projNum.isNotEmpty && objAddr.isNotEmpty) {
@@ -1132,32 +1163,89 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                   labelText = objAddr;
                                 }
                               }
-
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 6.0),
-                                child: ChoiceChip(
-                                  avatar: isSelected && projKey != 'Alle'
-                                      ? const Icon(Icons.check, size: 14)
-                                      : null,
-                                  label: Text(labelText,
-                                      style: const TextStyle(fontSize: 12)),
-                                  selected: isSelected,
-                                  onSelected: (selected) {
-                                    if (selected) {
-                                      setState(
-                                          () => _selectedProject = projKey);
-                                      _loadData();
-                                    }
-                                  },
+                              return DropdownMenuItem<String>(
+                                value: projKey,
+                                child: Text(
+                                  labelText,
+                                  style: const TextStyle(fontSize: 13),
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               );
                             }).toList(),
-                          ),
+                            onChanged: (newProj) {
+                              if (newProj != null) {
+                                setState(() => _selectedProject = newProj);
+                                _loadData();
+                              }
+                            },
+                          )
+                        : null;
+
+                    final searchField = TextField(
+                      controller: _searchController,
+                      decoration: InputDecoration(
+                        hintText:
+                            'Suchen (Adresse, Auftragsnr., Projekt, Kunde, Tür, Alias, Raum)...',
+                        hintStyle: TextStyle(
+                            fontSize: 13, color: Colors.grey.shade600),
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        suffixIcon: _searchController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 18),
+                                onPressed: () {
+                                  setState(() {
+                                    _searchController.clear();
+                                  });
+                                  _loadData();
+                                },
+                              )
+                            : null,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
                         ),
+                        filled: true,
+                        fillColor: Colors.grey.shade50,
                       ),
-                    ],
-                  ),
+                      onChanged: (val) {
+                        setState(() {});
+                        _loadData();
+                      },
+                    );
+
+                    if (projectDropdown == null) {
+                      return searchField;
+                    }
+
+                    if (isNarrow) {
+                      return Column(
+                        children: [
+                          searchField,
+                          const SizedBox(height: 6),
+                          projectDropdown,
+                        ],
+                      );
+                    } else {
+                      return Row(
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: searchField,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 4,
+                            child: projectDropdown,
+                          ),
+                        ],
+                      );
+                    }
+                  },
                 ),
+              ),
 
               const Divider(height: 1),
 
@@ -1366,6 +1454,17 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           0,
           (sum, item) => sum + ((item['doorCount'] as num?)?.toInt() ?? 0),
         );
+        final totalWindows = projectInspections.fold<int>(
+          0,
+          (sum, item) => sum + ((item['windowCount'] as num?)?.toInt() ?? 0),
+        );
+        final totalRwa = projectInspections.where((item) => item['assetType']?.toString().toLowerCase() == 'rwa').length;
+
+        final List<String> countsSummary = [];
+        if (totalDoors > 0) countsSummary.add('$totalDoors Tür(en)');
+        if (totalWindows > 0) countsSummary.add('$totalWindows Fenster');
+        if (totalRwa > 0) countsSummary.add('$totalRwa RWA');
+        final String countsStr = countsSummary.isNotEmpty ? ' • ${countsSummary.join(', ')} gesamt' : '';
 
         final clients = projectInspections
             .map((i) => i['clientName']?.toString().trim() ?? '')
@@ -1391,7 +1490,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           child: ExpansionTile(
             key: PageStorageKey('project_group_${projectGroupTitle}_$index'),
-            initiallyExpanded: true,
+            initiallyExpanded: false,
             leading: Checkbox(
               value: isAllProjectSelected
                   ? true
@@ -1495,7 +1594,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 2.0),
               child: Text(
-                '${projectInspections.length} Auftrag/Aufträge • $totalDoors Tür(en) gesamt${clients.isNotEmpty ? ' • Kunde: $clients' : ''}',
+                '${projectInspections.length} Auftrag/Aufträge$countsStr${clients.isNotEmpty ? ' • Kunde: $clients' : ''}',
                 style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
               ),
             ),
@@ -1530,6 +1629,12 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                       ? Icons.handyman_outlined
                       : Icons.build_circle_outlined);
 
+              final jobNumberStr = (job['jobNumber'] ?? '').toString().trim();
+              final jobNumberDisplay =
+                  jobNumberStr.isNotEmpty ? jobNumberStr : 'N/A';
+              final buildingSectionStr = BuildingSectionHelper.normalize(
+                  job['buildingSection']?.toString());
+
               return Container(
                 margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: Material(
@@ -1557,10 +1662,40 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                       runSpacing: 4,
                       children: [
                         Text(
-                          'Auftrag: ${job['jobNumber'] ?? "N/A"}',
+                          'Auftrag: $jobNumberDisplay',
                           style: const TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 14),
                         ),
+                        if (buildingSectionStr.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.deepPurple.shade50,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                  color: Colors.deepPurple.shade200),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.domain_outlined,
+                                  size: 11,
+                                  color: Colors.deepPurple.shade800,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  buildingSectionStr,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.deepPurple.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 2),
@@ -1643,7 +1778,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              job['date'].toString(),
+                              DateFormatHelper.formatDate(job['date']),
                               style: TextStyle(
                                   fontSize: 11, color: Colors.grey.shade700),
                             ),
@@ -1673,7 +1808,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                               repairDateStr != null &&
                               repairDateStr.isNotEmpty)
                             Text(
-                              'Reparaturdatum: $repairDateStr',
+                              'Reparaturdatum: ${DateFormatHelper.formatDate(repairDateStr)}',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
@@ -1686,7 +1821,9 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                             (job['assetType']?.toString().toLowerCase() ==
                                     'window')
                                 ? '${(job['windowCount'] as num?)?.toInt() ?? 0} Fenster erfasst'
-                                : '${(job['doorCount'] as num?)?.toInt() ?? 0} Türen erfasst',
+                                : (job['assetType']?.toString().toLowerCase() == 'rwa')
+                                    ? 'RWA-System erfasst'
+                                    : '${(job['doorCount'] as num?)?.toInt() ?? 0} Türen erfasst',
                             style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w500,
@@ -1695,7 +1832,9 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                             .toLowerCase() ==
                                         'window')
                                     ? Colors.teal.shade800
-                                    : Colors.blue.shade800),
+                                    : (job['assetType']?.toString().toLowerCase() == 'rwa')
+                                        ? Colors.deepOrange.shade800
+                                        : Colors.blue.shade800),
                           ),
                         ],
                       ),
@@ -1703,6 +1842,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        _buildCraftnoteStatusBadge(job),
+                        const SizedBox(width: 4),
                         if (!isErledigt)
                           IconButton(
                             icon:
@@ -1712,15 +1853,22 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                             onPressed: () async {
                               final jobNum = job['jobNumber']?.toString() ?? '';
                               final projNum = job['projectNumber']?.toString();
+                              final assetTypeStr =
+                                  job['assetType']?.toString();
                               await DatabaseService.consolidateJobToErledigt(
                                 jobNumber: jobNum,
                                 projectNumber: projNum,
+                                buildingSection: buildingSectionStr,
+                                assetType: assetTypeStr,
                               );
                               if (mounted) {
+                                final displayJob =
+                                    BuildingSectionHelper.formatJobDisplay(
+                                        jobNum, buildingSectionStr);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                        'Auftrag $jobNum erfolgreich als "Erledigt" abgeschlossen.'),
+                                        'Auftrag $displayJob erfolgreich als "Erledigt" abgeschlossen.'),
                                     backgroundColor: Colors.green,
                                   ),
                                 );
@@ -1765,17 +1913,43 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                       if (_selectedInspectionIds.isNotEmpty) {
                         _toggleInspectionSelection(id);
                       } else {
-                        final isWindow =
-                            (job['assetType']?.toString().toLowerCase() ==
-                                'window');
-                        if (isWindow) {
+                        final aType = job['assetType']?.toString().toLowerCase();
+                        final formattedJobTitle =
+                            BuildingSectionHelper.formatJobDisplay(
+                                job['jobNumber']?.toString() ?? '',
+                                buildingSectionStr);
+                        if (aType == 'window') {
                           await Navigator.push(
                             context,
                             MaterialPageRoute(
                               builder: (_) => InspectionWindowsPage(
                                 inspectionId: id,
                                 title:
-                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - ${job['jobNumber'] ?? ""}',
+                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - $formattedJobTitle',
+                                isManagerMode: true,
+                              ),
+                            ),
+                          );
+                        } else if (aType == 'rwa') {
+                          final titlePrefix =
+                              (job['projectNumber']?.toString().trim().isNotEmpty ??
+                                      false)
+                                  ? job['projectNumber'].toString().trim()
+                                  : (job['clientName']?.toString().trim() ?? '');
+                          final rwaTitle = titlePrefix.isNotEmpty &&
+                                  formattedJobTitle.isNotEmpty
+                              ? '$titlePrefix - $formattedJobTitle'
+                              : (formattedJobTitle.isNotEmpty
+                                  ? formattedJobTitle
+                                  : (titlePrefix.isNotEmpty
+                                      ? titlePrefix
+                                      : 'RWA-Anlagen'));
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => InspectionRwaListPage(
+                                inspectionId: id,
+                                title: rwaTitle,
                                 isManagerMode: true,
                               ),
                             ),
@@ -1787,7 +1961,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                               builder: (_) => InspectionDoorsPage(
                                 inspectionId: id,
                                 title:
-                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - ${job['jobNumber'] ?? ""}',
+                                    '${job['projectNumber'] ?? job['clientName'] ?? ""} - $formattedJobTitle',
                                 isManagerMode: true,
                               ),
                             ),
@@ -1803,6 +1977,69 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           ),
         );
       },
+    );
+  }
+
+  /// Displays the Craftnote upload status indicator (`C✓` in green when uploaded,
+  /// orange `C⏳` when queued offline, or greyed-out `C✓` when not yet uploaded)
+  /// right next to the "Erledigt" and "Sperre" icons in the Master Portal.
+  Widget _buildCraftnoteStatusBadge(Map<String, dynamic> job) {
+    final id = job['inspectionId'];
+    final status =
+        (job['craftnoteSyncStatus'] ?? 'none').toString().trim().toLowerCase();
+    final lastSyncRaw = (job['craftnoteLastSyncTime'] ?? '').toString().trim();
+
+    final bool isSynced = status == 'synced';
+    final bool isQueued = status == 'queued';
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color fgColor;
+    final String label;
+    final String tooltip;
+
+    if (isSynced) {
+      bgColor = Colors.green.shade50;
+      borderColor = Colors.green.shade400;
+      fgColor = Colors.green.shade700;
+      label = 'C✓';
+      tooltip = lastSyncRaw.isNotEmpty
+          ? 'Zu Craftnote hochgeladen (${DateFormatHelper.formatDate(lastSyncRaw)})'
+          : 'Zu Craftnote hochgeladen';
+    } else if (isQueued) {
+      bgColor = Colors.orange.shade50;
+      borderColor = Colors.orange.shade400;
+      fgColor = Colors.orange.shade800;
+      label = 'C⏳';
+      tooltip = 'Craftnote-Upload in Warteschlange';
+    } else {
+      bgColor = Colors.grey.shade100;
+      borderColor = Colors.grey.shade300;
+      fgColor = Colors.grey.shade400;
+      label = 'C✓';
+      tooltip = 'Noch nicht zu Craftnote hochgeladen';
+    }
+
+    return Tooltip(
+      message: tooltip,
+      child: Container(
+        key: Key('craftnote_status_badge_$id'),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: borderColor, width: 1.2),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: fgColor,
+            letterSpacing: 0.2,
+          ),
+        ),
+      ),
     );
   }
 
