@@ -1467,6 +1467,7 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                                                   builder: (_) => DoorHistoryPage(
                                                     doorId: door.id,
                                                     doorAlias: door.doorAlias,
+                                                    isManagerMode: widget.isManagerMode,
                                                   ),
                                                 ),
                                               );
