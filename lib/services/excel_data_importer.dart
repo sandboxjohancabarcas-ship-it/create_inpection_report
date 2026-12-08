@@ -2737,11 +2737,47 @@ class ExcelDataImporter {
         'assetType': 'window',
       };
 
-      final inspectionId =
-          await DatabaseService.insertInspection(inspectionData);
+      // Idempotently find or create Inspection for this year/sheet
+      final String normalizedSection =
+          BuildingSectionHelper.normalize(sheetBuildingSection);
+      List<Map<String, dynamic>> existingInspRows = [];
+      if (jobNumber.trim().isNotEmpty) {
+        existingInspRows = await db.query(
+          'inspections',
+          columns: ['inspectionId'],
+          where:
+              "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND date = ? AND LOWER(COALESCE(assetType, 'door')) = 'window'",
+          whereArgs: [jobNumber.trim(), normalizedSection, dateStr],
+          limit: 1,
+        );
+      } else if (objectAddress.trim().isNotEmpty) {
+        existingInspRows = await db.query(
+          'inspections',
+          columns: ['inspectionId'],
+          where:
+              "LOWER(TRIM(objectAddress)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND date = ? AND LOWER(COALESCE(assetType, 'door')) = 'window'",
+          whereArgs: [objectAddress.trim(), normalizedSection, dateStr],
+          limit: 1,
+        );
+      }
+
+      int inspectionId;
+      if (existingInspRows.isNotEmpty) {
+        inspectionId = existingInspRows.first['inspectionId'] as int;
+        await db.update(
+          'inspections',
+          inspectionData,
+          where: 'inspectionId = ?',
+          whereArgs: [inspectionId],
+        );
+        logs.add(
+            'Bestehende Inspektion (ID: $inspectionId) aktualisiert für Blatt "$sName" ($dateStr)');
+      } else {
+        inspectionId = await DatabaseService.insertInspection(inspectionData);
+        logs.add(
+            'Inspektion angelegt mit ID: $inspectionId für Blatt "$sName" ($dateStr)');
+      }
       sheetsProcessed++;
-      logs.add(
-          'Inspektion angelegt mit ID: $inspectionId für Blatt "$sName" ($dateStr)');
 
       // 3. Map Header Row Columns
       final headerRow = table.rows[headerRowIndex];
@@ -3262,16 +3298,36 @@ class ExcelDataImporter {
               whereArgs: [inspWinId],
             );
           } else {
-            inspWinId = await txn.insert(
+            final existingJunctionRow = await txn.query(
               'inspection_windows',
-              {
-                'inspectionId': inspectionId,
-                'windowId': windowId,
-                'status': status,
-                'notes': notes,
-              },
-              conflictAlgorithm: ConflictAlgorithm.replace,
+              columns: ['id'],
+              where: 'inspectionId = ? AND windowId = ?',
+              whereArgs: [inspectionId, windowId],
+              limit: 1,
             );
+            if (existingJunctionRow.isNotEmpty) {
+              inspWinId = existingJunctionRow.first['id'] as int;
+              await txn.update(
+                'inspection_windows',
+                {
+                  'status': status,
+                  'notes': notes,
+                },
+                where: 'id = ?',
+                whereArgs: [inspWinId],
+              );
+            } else {
+              inspWinId = await txn.insert(
+                'inspection_windows',
+                {
+                  'inspectionId': inspectionId,
+                  'windowId': windowId,
+                  'status': status,
+                  'notes': notes,
+                },
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+            }
             sheetWindowJunctions[windowId] = inspWinId;
           }
 
@@ -3287,11 +3343,41 @@ class ExcelDataImporter {
               notes: '',
               resolutionStatus: 'Open',
             );
-            await txn.insert(
-              'inspection_window_errors',
-              winError.toMap(),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+
+            List<Map<String, dynamic>> existingWinErr = [];
+            if (catError.code.isNotEmpty) {
+              existingWinErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorCode = ?',
+                whereArgs: [inspWinId, catError.code],
+                limit: 1,
+              );
+            }
+            if (existingWinErr.isEmpty && catError.errorId != null) {
+              existingWinErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorId = ?',
+                whereArgs: [inspWinId, catError.errorId],
+                limit: 1,
+              );
+            }
+            if (existingWinErr.isNotEmpty) {
+              final updateErrData = winError.toMap()..remove('id');
+              await txn.update(
+                'inspection_window_errors',
+                updateErrData,
+                where: 'id = ?',
+                whereArgs: [existingWinErr.first['id']],
+              );
+            } else {
+              await txn.insert(
+                'inspection_window_errors',
+                winError.toMap(),
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+            }
             sheetErrorsCount++;
             totalErrorsLinked++;
           }
