@@ -591,6 +591,7 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
           assetType: 'rwa',
           requestedBy: widget.isManagerMode ? 'Manager' : 'Inspector',
           requestDate: DateTime.now(),
+          sourceInspectionRwaId: widget.inspectionRwaId,
         );
         linkedErrorId = widget.isManagerMode
             ? await DatabaseService.insertErrorCatalog(newCatItem)
