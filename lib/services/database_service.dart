@@ -4405,10 +4405,15 @@ class DatabaseService {
   /// Exports an inspection package (.db) for specific selected door IDs
   static Future<String> exportDoorsPackage(List<int> doorIds,
       {String? destinationPath}) async {
+    if (doorIds.isEmpty) {
+      throw Exception('Keine Türen für den Paket-Export ausgewählt.');
+    }
     final db = await getDb();
-    final idList = doorIds.join(',');
+    final placeholders = List.filled(doorIds.length, '?').join(',');
     final rows = await db.rawQuery(
-        'SELECT DISTINCT inspectionId FROM inspection_doors WHERE doorId IN ($idList)');
+      'SELECT DISTINCT inspectionId FROM inspection_doors WHERE doorId IN ($placeholders)',
+      doorIds,
+    );
     final inspectionIds = rows.map((r) => r['inspectionId'] as int).toList();
     if (inspectionIds.isEmpty) {
       throw Exception('Keine zugeordneten Aufträge für diese Türen gefunden.');
