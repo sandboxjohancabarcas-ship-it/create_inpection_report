@@ -409,21 +409,19 @@ void main() {
     // =========================================================================
     group('Level 3: Hard Level & Real Legacy Workbook Mass Migration', () {
 
-      test('M-UC-04-HARD1: Real Legacy Excel Workbook Migration (Ebner-Eschenbach-Weg 43)', () async {
+      test('M-UC-04-HARD1: Real Legacy Excel Workbook Migration (Hammerbrookstraße 63-65)', () async {
         // TEST DATA PURPOSE:
-        // Load actual production legacy Excel workbook from `test/test_data/`:
-        // "25-12343-AB P-003926 Ebner-Eschenbach-Weg 43, 21035 Hamburg Türen final.xlsx"
+        // Load actual production Excel workbook from `test/test_data/Türen/`:
+        // "26-14640-AB P-000331 Hammerbrookstraße_63-65_20097_Hamburg.xlsm"
         //
         // EXPECTED RESULTS:
         // 1. Excel importer processes multi-sheet workbook cleanly without memory crash.
         // 2. Returns processed sheets >= 1 and doors imported >= 1.
-        // 3. First-time migration logs record worksheet names (`Arbeitsblatt: "..."`).
-        final legacyFile = File('test/test_data/25-12343-AB P-003926 Ebner-Eschenbach-Weg 43, 21035 Hamburg Türen final.xlsx');
-
-        if (!await legacyFile.exists()) {
-          print('Skipping M-UC-04-HARD1: Legacy test file not found at ${legacyFile.path}');
-          return;
-        }
+        // 3. First-time migration logs record worksheet names.
+        final legacyFile = File('test/test_data/Türen/26-14640-AB P-000331 Hammerbrookstraße_63-65_20097_Hamburg.xlsm');
+        expect(await legacyFile.exists(), isTrue,
+            reason: 'Test file must exist at ${legacyFile.path}');
+        await DatabaseService.checkAndInitializeCatalog();
 
         final result = await ExcelDataImporter.importFromFile(legacyFile);
 

@@ -105,6 +105,8 @@ void main() {
       // Toggle export checkbox
       final checkbox = find.text('Direkt als Techniker-Paket (.db) exportieren');
       expect(checkbox, findsOneWidget);
+      await tester.ensureVisible(checkbox);
+      await tester.pumpAndSettle();
       await tester.tap(checkbox);
       await tester.pumpAndSettle();
 

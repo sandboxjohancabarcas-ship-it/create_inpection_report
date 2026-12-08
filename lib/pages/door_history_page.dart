@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/door.dart';
 import '../services/database_service.dart';
+import '../services/local_database_service.dart';
 import '../widgets/master_portal_home_button.dart';
 
 /// Single Door History View ("Tür-Akte" / Patient Clinical Record)
@@ -12,11 +13,13 @@ import '../widgets/export_center_dialog.dart';
 class DoorHistoryPage extends StatefulWidget {
   final int? doorId;
   final String? doorAlias;
+  final bool isManagerMode;
 
   const DoorHistoryPage({
     super.key,
     this.doorId,
     this.doorAlias,
+    this.isManagerMode = true,
   }) : assert(doorId != null || doorAlias != null, 'Either doorId or doorAlias must be provided');
 
   @override
@@ -41,10 +44,15 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
     });
 
     try {
-      final data = await DatabaseService.getDoorHistoryData(
-        doorId: widget.doorId,
-        doorAlias: widget.doorAlias,
-      );
+      final data = widget.isManagerMode
+          ? await DatabaseService.getDoorHistoryData(
+              doorId: widget.doorId,
+              doorAlias: widget.doorAlias,
+            )
+          : await LocalDatabaseService.getDoorHistoryData(
+              doorId: widget.doorId,
+              doorAlias: widget.doorAlias,
+            );
 
       if (mounted) {
         setState(() {
@@ -79,10 +87,17 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
               final String? alias = (doorObj is Door)
                   ? doorObj.doorAlias
                   : (doorObj is Map ? doorObj['doorAlias'] as String? : widget.doorAlias);
-              ExportCenterDialog.show(context, initialDoorAlias: alias ?? widget.doorAlias);
+              ExportCenterDialog.show(
+                context,
+                initialDoorAlias: alias ?? widget.doorAlias,
+                isManagerMode: widget.isManagerMode,
+              );
             },
           ),
-          const MasterPortalHomeButton(color: Colors.white),
+          MasterPortalHomeButton(
+            color: Colors.white,
+            isManagerMode: widget.isManagerMode,
+          ),
         ],
       ),
       body: _isLoading

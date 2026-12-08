@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import '../services/database_service.dart';
 import 'file_export_helper.dart';
 
 /// Result of checking SQLite package compatibility before import.
@@ -31,7 +32,7 @@ class ErrorLogExportHelper {
   /// Analyzes an incoming .db package for version and schema differences.
   static Future<CompatibilityCheckResult> checkPackageCompatibility(
     String packagePath, {
-    int targetVersion = 17,
+    int targetVersion = DatabaseService.currentDatabaseVersion,
   }) async {
     if (!packagePath.toLowerCase().endsWith('.db') &&
         !packagePath.toLowerCase().endsWith('.sqlite') &&
@@ -383,7 +384,7 @@ class ErrorLogExportHelper {
             icon: const Icon(Icons.file_download),
             label: const Text('Fehlerbericht speichern (.txt)'),
             onPressed: () async {
-              final timestamp = DateFormat('yyyyMMdd-HHmmss').format(DateTime.now());
+              final timestamp = DateFormat('ddMMyyyy-HHmmss').format(DateTime.now());
               final defaultFileName = 'wartungstool-fehlerbericht-$timestamp.txt';
               
               final savedPath = await FileExportHelper.saveFileSafely(

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'dart:io';
+import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import '../models/models.dart';
+import '../models/craftnote_models.dart';
 import '../services/local_database_service.dart';
 import '../widgets/inspection_summary_card.dart';
 import '../widgets/import_report_dialog.dart';
@@ -11,7 +13,12 @@ import '../widgets/app_version_dialog.dart';
 import '../utils/file_export_helper.dart';
 import '../utils/error_log_export_helper.dart';
 import '../widgets/create_project_dialog.dart';
+import '../widgets/craftnote_job_picker_modal.dart';
+import '../widgets/app_log_dialog.dart';
+import '../services/craftnote_sync_service.dart';
 import 'inspection_doors_page.dart';
+import 'inspection_windows_page.dart';
+import 'inspection_rwa_page.dart';
 import 'package:intl/intl.dart';
 
 class DoorListPage extends StatefulWidget {
@@ -26,14 +33,31 @@ class _DoorListPageState extends State<DoorListPage> {
   List<String> _clients = ['Alle'];
   String _selectedClient = 'Alle';
   bool _isSyncing = false;
+  bool _isAutoSyncing = false;
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
   final Set<int> _selectedIds = {};
+  int _pendingUploadCount = 0;
+  final CraftnoteSyncService _craftnoteSyncService = CraftnoteSyncService();
+  Timer? _autoSyncTimer;
 
   @override
   void initState() {
     super.initState();
     loadInspections();
+    // Periodically verify if pending uploads can be automatically synchronized
+    _autoSyncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_pendingUploadCount > 0 && !_isSyncing && mounted) {
+        _autoProcessOfflineQueue();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoSyncTimer?.cancel();
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> loadInspections() async {
@@ -42,33 +66,244 @@ class _DoorListPageState extends State<DoorListPage> {
       clientFilter: _selectedClient,
     );
     final clientList = await LocalDatabaseService.getAllLocalClients();
+    final pendingList = await LocalDatabaseService.getPendingCraftnoteUploads();
+
     if (mounted) {
       setState(() {
         inspections = results;
+        _pendingUploadCount = pendingList.length;
         _clients = ['Alle', ...clientList];
         if (!_clients.contains(_selectedClient)) {
           _selectedClient = 'Alle';
         }
       });
+
+      // Automatically trigger offline queue processing when online
+      if (pendingList.isNotEmpty && !_isSyncing) {
+        _autoProcessOfflineQueue();
+      }
     }
+  }
+
+  /// Automatically processes pending offline uploads in the background when an active internet connection is present
+  Future<void> _autoProcessOfflineQueue() async {
+    if (_isSyncing || _isAutoSyncing) return;
+    final isOnline = await _craftnoteSyncService.hasInternetConnection();
+    if (!isOnline) return;
+
+    _isAutoSyncing = true;
+    try {
+      final report = await _craftnoteSyncService.processPendingUploadQueue();
+      if (report.hasChanges && mounted) {
+        if (report.succeeded > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${report.succeeded} Auftrag/Aufträge aus der Offline-Warteschlange automatisch mit Craftnote synchronisiert.',
+              ),
+              backgroundColor: Colors.green,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+        final results = await LocalDatabaseService.getAllInspections(
+          query: _searchController.text,
+          clientFilter: _selectedClient,
+        );
+        final pendingList =
+            await LocalDatabaseService.getPendingCraftnoteUploads();
+        if (mounted) {
+          setState(() {
+            inspections = results;
+            _pendingUploadCount = pendingList.length;
+          });
+        }
+      }
+    } catch (_) {
+    } finally {
+      _isAutoSyncing = false;
+    }
+  }
+
+  Future<void> _handleCraftnoteImport() async {
+    final result = await CraftnoteJobPickerModal.show(context);
+    if (result != null && result.success) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.message),
+            backgroundColor: Colors.green,
+          ),
+        );
+        await loadInspections();
+      }
+    }
+  }
+
+  Future<void> _handleProcessOfflineQueue() async {
+    setState(() => _isSyncing = true);
+    try {
+      final report = await _craftnoteSyncService.processPendingUploadQueue();
+      if (mounted) {
+        final String message;
+        final Color bgColor;
+        if (report.succeeded > 0) {
+          message =
+              '${report.succeeded} Auftrag/Aufträge erfolgreich mit Craftnote synchronisiert.';
+          bgColor = Colors.green;
+        } else if (report.cleanedUp > 0 && !report.hasErrors) {
+          message =
+              '${report.cleanedUp} bereits synchronisierte(r) Eintrag/Einträge aus der Offline-Warteschlange bereinigt.';
+          bgColor = Colors.green;
+        } else if (report.hasErrors) {
+          message =
+              'Synchronisierung fehlgeschlagen: ${report.errorMessages.join(", ")}';
+          bgColor = Colors.orange;
+        } else {
+          message = 'Keine ausstehenden Aufträge in der Warteschlange.';
+          bgColor = Colors.orange;
+        }
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: bgColor,
+            duration: Duration(seconds: report.hasErrors ? 8 : 4),
+            action: report.hasErrors
+                ? SnackBarAction(
+                    label: 'Verwalten',
+                    textColor: Colors.white,
+                    onPressed: _showOfflineQueueDialog,
+                  )
+                : null,
+          ),
+        );
+        await loadInspections();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Fehler bei der Synchronisierung: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSyncing = false);
+    }
+  }
+
+  Future<void> _showOfflineQueueDialog() async {
+    List<CraftnoteUploadQueueItem> items =
+        await LocalDatabaseService.getPendingCraftnoteUploads();
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.cloud_queue, color: Colors.orange),
+              SizedBox(width: 8),
+              Text('Offline-Warteschlange'),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: items.isEmpty
+                ? const Text('Keine ausstehenden Einträge vorhanden.')
+                : ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => const Divider(),
+                    itemBuilder: (_, index) {
+                      final item = items[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          'Projekt / Auftrag: ${item.craftnoteProjectId}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                'Datei: ${p.basename(item.packageFilePath)}'),
+                            Text(
+                                'Eingereiht: ${item.queuedAt} | Versuche: ${item.attempts}'),
+                            if (item.lastError != null &&
+                                item.lastError!.isNotEmpty)
+                              Text(
+                                'Letzter Fehler: ${item.lastError}',
+                                style: const TextStyle(
+                                  color: Colors.red,
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline,
+                              color: Colors.red),
+                          tooltip: 'Aus Warteschlange entfernen',
+                          onPressed: item.id == null
+                              ? null
+                              : () async {
+                                  await LocalDatabaseService
+                                      .deleteCraftnoteUploadQueueItem(item.id!);
+                                  final updated = await LocalDatabaseService
+                                      .getPendingCraftnoteUploads();
+                                  setDialogState(() => items = updated);
+                                  await loadInspections();
+                                },
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Schließen'),
+            ),
+            if (items.isNotEmpty)
+              ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _handleProcessOfflineQueue();
+                },
+                icon: const Icon(Icons.sync),
+                label: const Text('Erneut versuchen'),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Confirms deletion with the user, consistent with JobSelectionPage logic.
   Future<bool> _confirmDeletion(int count) async {
     return await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Löschen bestätigen'),
-        content: Text('$count Tür(en) und zugehörige Prüfungsdaten unwiderruflich löschen?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Löschen', style: TextStyle(color: Colors.red)),
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Löschen bestätigen'),
+            content: Text(
+                '$count Tür(en) und zugehörige Prüfungsdaten unwiderruflich löschen?'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Abbrechen')),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child:
+                    const Text('Löschen', style: TextStyle(color: Colors.red)),
+              ),
+            ],
           ),
-        ],
-      ),
-    ) ?? false;
+        ) ??
+        false;
   }
 
   /// Handles both single and bulk deletion of doors.
@@ -82,7 +317,7 @@ class _DoorListPageState extends State<DoorListPage> {
       setState(() => _isSyncing = true);
       // Since ids are inspectionIds at this level, use purgeExportedData
       await LocalDatabaseService.purgeExportedData(ids);
-      
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Ausgewählte Türen gelöscht.')),
@@ -95,7 +330,9 @@ class _DoorListPageState extends State<DoorListPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Fehler beim Löschen: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Fehler beim Löschen: $e'),
+              backgroundColor: Colors.red),
         );
       }
     } finally {
@@ -107,7 +344,8 @@ class _DoorListPageState extends State<DoorListPage> {
   /// Supports merging packages or replacing the working DB.
   Future<void> _handleImportPaket() async {
     try {
-      FilePickerResult? result = await FilePicker.platform.pickFiles(type: FileType.any);
+      FilePickerResult? result =
+          await FilePicker.platform.pickFiles(type: FileType.any);
 
       if (result != null && result.files.single.path != null) {
         final path = result.files.single.path!;
@@ -115,7 +353,8 @@ class _DoorListPageState extends State<DoorListPage> {
         if (!mounted) return;
 
         // Check compatibility before showing import options
-        final compat = await ErrorLogExportHelper.checkPackageCompatibility(path, targetVersion: 17);
+        final compat =
+            await ErrorLogExportHelper.checkPackageCompatibility(path);
         if (compat.hasVersionMismatch) {
           final proceed = await ErrorLogExportHelper.showVersionWarningDialog(
             context,
@@ -127,25 +366,23 @@ class _DoorListPageState extends State<DoorListPage> {
 
         if (!mounted) return;
 
-        final bool hasInspections = await LocalDatabaseService.hasInspectionsToSave();
+        final bool hasInspections =
+            await LocalDatabaseService.hasInspectionsToSave();
 
         final String? action = await showDialog<String>(
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('Inspektionspaket importieren'),
             content: Text(
-              'Wie möchten Sie das Paket importieren?\n\n'
-              '• Hinzufügen (Merge): Ergänzt Ihre bestehenden Aufträge auf diesem Gerät.\n\n'
-              '• Ersetzen: Ersetzt die vorherigen Daten durch dieses Paket.\n\n' +
-              (hasInspections
-                  ? 'Hinweis: Da bestehende Prüfungsdaten vorhanden sind, werden Sie vor dem Import aufgefordert, den Speicherort für eine Sicherheitskopie auszuwählen.'
-                  : 'Hinweis: Es sind keine vorherigen Prüfungsdaten vorhanden, die gesichert werden müssen.')
-            ),
+                'Wie möchten Sie das Paket importieren?\n\n• Hinzufügen (Merge): Ergänzt Ihre bestehenden Aufträge auf diesem Gerät.\n\n• Ersetzen: Ersetzt die vorherigen Daten durch dieses Paket.\n\n${hasInspections ? 'Hinweis: Da bestehende Prüfungsdaten vorhanden sind, werden Sie vor dem Import aufgefordert, den Speicherort für eine Sicherheitskopie auszuwählen.' : 'Hinweis: Es sind keine vorherigen Prüfungsdaten vorhanden, die gesichert werden müssen.'}'),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(context, null), child: const Text('Abbrechen')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, null),
+                  child: const Text('Abbrechen')),
               OutlinedButton(
                 onPressed: () => Navigator.pop(context, 'replace'),
-                child: const Text('Ersetzen', style: TextStyle(color: Colors.orange)),
+                child: const Text('Ersetzen',
+                    style: TextStyle(color: Colors.orange)),
               ),
               ElevatedButton(
                 onPressed: () => Navigator.pop(context, 'merge'),
@@ -161,9 +398,10 @@ class _DoorListPageState extends State<DoorListPage> {
         if (hasInspections) {
           final workingDbPath = await LocalDatabaseService.getWorkingDbPath();
           final workingDbFile = File(workingDbPath);
-          final timeStr = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+          final timeStr = DateFormat('ddMMyyyy_HHmmss').format(DateTime.now());
           final tag = action == 'replace' ? 'pre_replace' : 'pre_merge';
-          final defaultFileName = 'Sicherheitskopie_WartungsTool_${tag}_$timeStr.db';
+          final defaultFileName =
+              'Sicherheitskopie_WartungsTool_${tag}_$timeStr.db';
 
           savedBackupPath = await FileExportHelper.saveFileSafely(
             defaultFileName: defaultFileName,
@@ -179,9 +417,8 @@ class _DoorListPageState extends State<DoorListPage> {
               builder: (ctx) => AlertDialog(
                 title: const Text('Keine Sicherheitskopie gespeichert'),
                 content: const Text(
-                  'Sie haben keinen Speicherort für die Sicherheitskopie ausgewählt.\n\n'
-                  'Möchten Sie den Import wirklich ohne Sicherheitskopie fortsetzen?'
-                ),
+                    'Sie haben keinen Speicherort für die Sicherheitskopie ausgewählt.\n\n'
+                    'Möchten Sie den Import wirklich ohne Sicherheitskopie fortsetzen?'),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(ctx, false),
@@ -244,49 +481,73 @@ class _DoorListPageState extends State<DoorListPage> {
     }
   }
 
-  /// Triggers the selective export for the inspector results
+  /// Triggers the selective export for the inspector results (Doors, Windows, and RWA).
   Future<void> _handleSelectiveExport() async {
     if (_selectedIds.isEmpty) return;
 
     setState(() => _isSyncing = true);
     String? tempExportPath;
     try {
-      // Resolve all Doors and statuses belonging to the selected inspections
+      // Resolve all Doors/Windows/RWA belonging to the selected inspections
       List<Door> doorsToExport = [];
-      Map<int, String> statuses = {};
+      Map<int, String> doorStatuses = {};
+      int totalAssetCount = 0;
+
       for (int inspId in _selectedIds) {
-        final doors = await LocalDatabaseService.getDoorsByInspectionId(inspId);
-        doorsToExport.addAll(doors);
-        final inspStatuses = await LocalDatabaseService.getDoorInspectionStatuses(inspId);
-        statuses.addAll(inspStatuses);
+        final insp = await LocalDatabaseService.getInspectionById(inspId);
+        final assetType =
+            (insp?['assetType']?.toString() ?? 'door').trim().toLowerCase();
+        if (assetType == 'window') {
+          final windows =
+              await LocalDatabaseService.getWindowsByInspectionId(inspId);
+          totalAssetCount += windows.length;
+        } else if (assetType == 'rwa') {
+          final rwas =
+              await LocalDatabaseService.getRwaSystemsByInspectionId(inspId);
+          totalAssetCount += rwas.length;
+        } else {
+          final doors = await LocalDatabaseService.getDoorsByInspectionId(inspId);
+          doorsToExport.addAll(doors);
+          totalAssetCount += doors.length;
+          final inspStatuses =
+              await LocalDatabaseService.getDoorInspectionStatuses(inspId);
+          doorStatuses.addAll(inspStatuses);
+        }
       }
 
-      if (doorsToExport.isEmpty) throw Exception('Keine Türen in den gewählten Aufträgen gefunden.');
+      if (totalAssetCount == 0) {
+        throw Exception(
+            'Keine Prüfobjekte (Türen, Fenster oder RWA-Anlagen) in den gewählten Aufträgen gefunden.');
+      }
 
-      final canProceed = await FileExportHelper.confirmUnprocessedDoors(
-        context: context,
-        doors: doorsToExport,
-        statuses: statuses,
-        actionName: 'Paket-Export',
-      );
-      if (!canProceed) return;
-
-      List<int> doorIdsToExport = doorsToExport.map((d) => d.id!).toList();
+      if (doorsToExport.isNotEmpty) {
+        final canProceed = await FileExportHelper.confirmUnprocessedDoors(
+          context: context,
+          doors: doorsToExport,
+          statuses: doorStatuses,
+          actionName: 'Paket-Export',
+        );
+        if (!canProceed) return;
+      }
 
       Map<String, dynamic>? inspData;
       if (_selectedIds.isNotEmpty) {
-        inspData = await LocalDatabaseService.getInspectionById(_selectedIds.first);
+        inspData =
+            await LocalDatabaseService.getInspectionById(_selectedIds.first);
       }
       final defaultFileName = FileExportHelper.buildPackageFileName(
-        jobNumber: inspData?['jobNumber']?.toString() ?? inspData?['auftragsnummer']?.toString(),
+        jobNumber: inspData?['jobNumber']?.toString() ??
+            inspData?['auftragsnummer']?.toString(),
         projectNumber: inspData?['projectNumber']?.toString(),
-        objectAddress: inspData?['objectAddress']?.toString() ?? inspData?['clientName']?.toString(),
-        packageType: 'inspektion_ergebnis',
+        objectAddress: inspData?['objectAddress']?.toString() ??
+            inspData?['clientName']?.toString(),
+        buildingSection: inspData?['buildingSection']?.toString(),
+        packageType: 'paket_ergebnis',
       );
       tempExportPath = await FileExportHelper.getTempFilePath(defaultFileName);
 
-      await LocalDatabaseService.exportSelectiveJobPackage(
-        doorIdsToExport,
+      await LocalDatabaseService.exportSelectiveInspectionsPackage(
+        _selectedIds.toList(),
         tempExportPath,
       );
 
@@ -310,7 +571,8 @@ class _DoorListPageState extends State<DoorListPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Export-Fehler: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Export-Fehler: $e'), backgroundColor: Colors.red),
         );
       }
     } finally {
@@ -320,6 +582,114 @@ class _DoorListPageState extends State<DoorListPage> {
           if (await tf.exists()) await tf.delete();
         } catch (_) {}
       }
+      if (mounted) setState(() => _isSyncing = false);
+    }
+  }
+
+  /// Exports the selected inspection(s) directly to Craftnote without browsing projects.
+  /// Automatically resolves project by Auftragsnummer and routes to Wartungslisten and Fotomaterial.
+  Future<void> _handleCraftnoteExport() async {
+    if (_selectedIds.isEmpty) return;
+
+    // Warn before uploading if any selected Door inspection still has unprocessed doors
+    for (final id in _selectedIds) {
+      final insp = inspections.firstWhere(
+        (m) => m['inspectionId'] == id,
+        orElse: () => <String, dynamic>{},
+      );
+      final assetType = (insp['assetType'] ?? 'door').toString().toLowerCase();
+      if (assetType == 'door') {
+        final doors = await LocalDatabaseService.getDoorsByInspectionId(id);
+        final statuses =
+            await LocalDatabaseService.getDoorInspectionStatuses(id);
+        if (!mounted) return;
+        final proceed = await FileExportHelper.confirmUnprocessedDoors(
+          context: context,
+          doors: doors,
+          statuses: statuses,
+          actionName: 'Craftnote-Export',
+        );
+        if (!proceed || !mounted) return;
+      }
+    }
+
+    setState(() => _isSyncing = true);
+    final results = <CraftnoteSyncResult>[];
+    try {
+      for (final id in _selectedIds) {
+        final res = await _craftnoteSyncService.completeAndUploadFromLocalDb(
+          inspectionId: id,
+        );
+        results.add(res);
+      }
+
+      if (mounted) {
+        setState(() => _selectedIds.clear());
+        await loadInspections();
+        if (!mounted) return;
+
+        if (results.length == 1) {
+          final res = results.first;
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Row(
+                children: [
+                  Icon(
+                    res.isQueuedOffline
+                        ? Icons.cloud_queue
+                        : (res.success
+                            ? Icons.cloud_done
+                            : Icons.error_outline),
+                    color: res.isQueuedOffline
+                        ? Colors.orange
+                        : (res.success ? Colors.green : Colors.red),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    res.isQueuedOffline
+                        ? 'Offline eingereiht'
+                        : (res.success
+                            ? 'Export erfolgreich'
+                            : 'Export fehlgeschlagen'),
+                  ),
+                ],
+              ),
+              content: SelectableText(res.message),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+        } else {
+          final succeeded =
+              results.where((r) => r.success && !r.isQueuedOffline).length;
+          final queued = results.where((r) => r.isQueuedOffline).length;
+          final failed = results.where((r) => !r.success).length;
+          final summary =
+              '$succeeded erfolgreich übertragen, $queued offline eingereiht, $failed fehlgeschlagen.';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(summary),
+              backgroundColor: failed == 0 ? Colors.green : Colors.orange,
+              duration: const Duration(seconds: 5),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Fehler beim Export nach Craftnote: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
       if (mounted) setState(() => _isSyncing = false);
     }
   }
@@ -359,19 +729,31 @@ class _DoorListPageState extends State<DoorListPage> {
                     decoration: InputDecoration(
                       hintText: 'Suchen (Tür, Code, Fehler)...',
                       border: InputBorder.none,
-                      hintStyle: TextStyle(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6)),
+                      hintStyle: TextStyle(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: 0.6)),
                     ),
-                    style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurface),
                     onChanged: (value) => loadInspections(),
                   )
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text("Prüfpakete (Techniker)", style: TextStyle(fontSize: 18)),
+                      const Text("Prüfpakete (Techniker)",
+                          style: TextStyle(fontSize: 18)),
                       Text(
-                        AppVersionService.getCompactVersionInfo(isManager: false),
-                        style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.7)),
+                        AppVersionService.getCompactVersionInfo(
+                            isManager: false),
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.7)),
                       ),
                     ],
                   ),
@@ -404,15 +786,62 @@ class _DoorListPageState extends State<DoorListPage> {
                     });
                   },
                 ),
+                if (_pendingUploadCount > 0)
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      IconButton(
+                        icon:
+                            const Icon(Icons.cloud_queue, color: Colors.orange),
+                        tooltip:
+                            '$_pendingUploadCount Auftrag/Aufträge in Offline-Warteschlange (Antippen zum Synchronisieren)',
+                        onPressed:
+                            _isSyncing ? null : _handleProcessOfflineQueue,
+                      ),
+                      Positioned(
+                        right: 6,
+                        top: 6,
+                        child: Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            color: Colors.red,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          constraints:
+                              const BoxConstraints(minWidth: 16, minHeight: 16),
+                          child: Text(
+                            '$_pendingUploadCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                IconButton(
+                  icon: const Icon(Icons.cloud_download, color: Colors.blue),
+                  tooltip: 'Aus Craftnote laden',
+                  onPressed: _isSyncing ? null : _handleCraftnoteImport,
+                ),
                 IconButton(
                   icon: const Icon(Icons.file_open),
                   tooltip: 'Paket importieren',
                   onPressed: _isSyncing ? null : _handleImportPaket,
                 ),
                 IconButton(
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  tooltip: 'Anwendungsprotokoll (Log) anzeigen & herunterladen',
+                  onPressed: () => AppLogDialog.show(context),
+                ),
+                IconButton(
                   icon: const Icon(Icons.info_outline),
                   tooltip: 'App-Info & Version',
-                  onPressed: () => AppVersionDialog.show(context, isManager: false),
+                  onPressed: () =>
+                      AppVersionDialog.show(context, isManager: false),
                 ),
               ],
       ),
@@ -421,12 +850,17 @@ class _DoorListPageState extends State<DoorListPage> {
           if (_clients.length > 1)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.3),
+              color: Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerHighest
+                  .withValues(alpha: 0.3),
               child: Row(
                 children: [
                   const Icon(Icons.business, size: 18, color: Colors.grey),
                   const SizedBox(width: 8),
-                  const Text('Kunde:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const Text('Kunde:',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: SingleChildScrollView(
@@ -437,7 +871,8 @@ class _DoorListPageState extends State<DoorListPage> {
                           return Padding(
                             padding: const EdgeInsets.only(right: 6.0),
                             child: ChoiceChip(
-                              label: Text(client, style: const TextStyle(fontSize: 12)),
+                              label: Text(client,
+                                  style: const TextStyle(fontSize: 12)),
                               selected: isSelected,
                               onSelected: (selected) {
                                 if (selected) {
@@ -462,21 +897,28 @@ class _DoorListPageState extends State<DoorListPage> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.inventory_2_outlined, size: 56, color: Colors.grey.shade400),
+                            Icon(Icons.inventory_2_outlined,
+                                size: 56, color: Colors.grey.shade400),
                             const SizedBox(height: 12),
                             Text(
-                              _searchController.text.isNotEmpty || _selectedClient != 'Alle'
+                              _searchController.text.isNotEmpty ||
+                                      _selectedClient != 'Alle'
                                   ? 'Keine passenden Aufträge gefunden'
                                   : 'Keine Aufträge vorhanden',
-                              style: TextStyle(fontSize: 15, color: Colors.grey.shade700, fontWeight: FontWeight.w500),
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w500),
                             ),
-                            if (_searchController.text.isEmpty && _selectedClient == 'Alle') ...[
+                            if (_searchController.text.isEmpty &&
+                                _selectedClient == 'Alle') ...[
                               const SizedBox(height: 16),
                               ElevatedButton.icon(
                                 icon: const Icon(Icons.add),
                                 label: const Text('Neuen Auftrag anlegen'),
                                 onPressed: () async {
-                                  final created = await CreateProjectDialog.show(
+                                  final created =
+                                      await CreateProjectDialog.show(
                                     context,
                                     isInspectorMode: true,
                                   );
@@ -490,72 +932,122 @@ class _DoorListPageState extends State<DoorListPage> {
                         ),
                       )
                     : ListView.builder(
-              key: const PageStorageKey('inspector_job_list'),
-              itemCount: inspections.length,
-              itemBuilder: (context, index) {
-                final insp = inspections[index];
-                final id = insp['inspectionId'] as int;
-                final isSelected = _selectedIds.contains(id);
+                        key: const PageStorageKey('inspector_job_list'),
+                        itemCount: inspections.length,
+                        itemBuilder: (context, index) {
+                          final insp = inspections[index];
+                          final id = insp['inspectionId'] as int;
+                          final isSelected = _selectedIds.contains(id);
+                          final isWindow =
+                              (insp['assetType']?.toString().toLowerCase() ==
+                                  'window');
+                          final doorCount = insp['doorCount'] != null
+                              ? (insp['doorCount'] as num).toInt()
+                              : null;
+                          final windowCount = insp['windowCount'] != null
+                              ? (insp['windowCount'] as num).toInt()
+                              : null;
+                          final rwaCount = insp['rwaCount'] != null
+                              ? (insp['rwaCount'] as num).toInt()
+                              : null;
 
-                return InspectionSummaryCard(
-                  inspectionId: id,
-                  clientName: insp['clientName'] ?? 'Unbekannt',
-                  jobNumber: insp['jobNumber'] ?? 'N/A',
-                  projectNumber: insp['projectNumber']?.toString() ?? '',
-                  date: insp['date'] ?? '',
-                  orderType: insp['orderType']?.toString() ?? 'Wartung',
-                  repairDate: insp['repairDate']?.toString(),
-                  doorCount: insp['doorCount'] != null ? (insp['doorCount'] as num).toInt() : null,
-                  isLocked: insp['isLocked'],
-                  isSelected: isSelected,
-                  onSelectionChanged: (value) => _toggleSelection(id),
-                  onLongPress: () => _toggleSelection(id),
-                  onTap: () async {
-                    if (isSelectionMode) {
-                      _toggleSelection(id);
-                    } else {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => InspectionDoorsPage(
+                          return InspectionSummaryCard(
                             inspectionId: id,
-                            title: insp['clientName'] ?? 'Türenliste',
-                            isManagerMode: false,
+                            clientName: insp['clientName'] ?? 'Unbekannt',
+                            jobNumber: (insp['jobNumber']?.toString().trim().isNotEmpty ?? false)
+                                ? insp['jobNumber'].toString().trim()
+                                : 'N/A',
+                            projectNumber:
+                                insp['projectNumber']?.toString() ?? '',
+                            buildingSection:
+                                insp['buildingSection']?.toString(),
+                            date: insp['date'] ?? '',
+                            orderType:
+                                insp['orderType']?.toString() ?? 'Wartung',
+                            repairDate: insp['repairDate']?.toString(),
+                            doorCount: doorCount,
+                            assetType: insp['assetType']?.toString(),
+                            windowCount: windowCount,
+                            rwaCount: rwaCount,
+                            isLocked: insp['isLocked'],
+                            craftnoteSyncStatus:
+                                insp['craftnoteSyncStatus']?.toString(),
+                            isSelected: isSelected,
+                            onSelectionChanged: (value) => _toggleSelection(id),
+                            onLongPress: () => _toggleSelection(id),
+                            onTap: () async {
+                              if (isSelectionMode) {
+                                _toggleSelection(id);
+                              } else {
+                                final isRwa = insp['assetType']?.toString().toLowerCase() == 'rwa';
+                                if (isWindow) {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => InspectionWindowsPage(
+                                        inspectionId: id,
+                                        title: insp['clientName'] ??
+                                            'Fensterliste',
+                                        isManagerMode: false,
+                                      ),
+                                    ),
+                                  );
+                                } else if (isRwa) {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => InspectionRwaListPage(
+                                        inspectionId: id,
+                                        title: insp['clientName'] ?? 'RWA-Anlagen',
+                                        isManagerMode: false,
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => InspectionDoorsPage(
+                                        inspectionId: id,
+                                        title:
+                                            insp['clientName'] ?? 'Türenliste',
+                                        isManagerMode: false,
+                                      ),
+                                    ),
+                                  );
+                                }
+                                loadInspections();
+                              }
+                            },
+                          );
+                        },
+                      ),
+                // UI: Loading overlay for the sync process
+                if (_isSyncing)
+                  Container(
+                    color: Colors.black26,
+                    child: const Center(
+                      child: Card(
+                        margin: EdgeInsets.all(32),
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 16),
+                              Text("Synchronisierung läuft..."),
+                            ],
                           ),
                         ),
-                      );
-                      loadInspections();
-                    }
-                  },
-                );
-              },
-            ),
-          // UI: Loading overlay for the sync process
-          if (_isSyncing)
-            Container(
-              color: Colors.black26,
-              child: const Center(
-                child: Card(
-                  margin: EdgeInsets.all(32),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: const [
-                        CircularProgressIndicator(),
-                        SizedBox(height: 16),
-                        Text("Synchronisierung läuft..."),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ),
+              ],
             ),
+          ),
         ],
       ),
-    ),
-  ],
-),
       bottomNavigationBar: !isSelectionMode
           ? null
           : BottomAppBar(
@@ -570,8 +1062,14 @@ class _DoorListPageState extends State<DoorListPage> {
                   const VerticalDivider(),
                   TextButton.icon(
                     onPressed: _handleSelectiveExport,
-                    icon: const Icon(Icons.upload_file),
-                    label: const Text('Exportieren'),
+                    icon: const Icon(Icons.save_alt),
+                    label: const Text('Lokal (.db)'),
+                  ),
+                  const VerticalDivider(),
+                  ElevatedButton.icon(
+                    onPressed: _isSyncing ? null : _handleCraftnoteExport,
+                    icon: const Icon(Icons.cloud_upload),
+                    label: const Text('An Craftnote senden'),
                   ),
                 ],
               ),

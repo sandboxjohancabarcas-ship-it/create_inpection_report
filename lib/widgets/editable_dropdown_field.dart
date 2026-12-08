@@ -9,6 +9,7 @@ class EditableDropdownField extends StatefulWidget {
   final ValueChanged<String> onChanged;
 
   final VoidCallback? onTakePhoto;
+  final bool enabled;
 
   const EditableDropdownField({
     super.key,
@@ -17,6 +18,7 @@ class EditableDropdownField extends StatefulWidget {
     required this.options,
     required this.onChanged,
     this.onTakePhoto,
+    this.enabled = true,
   });
 
   @override
@@ -51,12 +53,11 @@ class _EditableDropdownFieldState extends State<EditableDropdownField> {
 
   @override
   Widget build(BuildContext context) {
-    // Unique list of options, ensuring '?' is included first, followed by 'Foto' if photo feature is available
-    final bool hasFoto = widget.onTakePhoto != null || widget.options.contains('Foto');
+    // Unique list of options, ensuring '?' is included first, and 'Foto' is never included
     final List<String> allOptions = [
       '?',
-      if (hasFoto) 'Foto',
-      ...widget.options.where((o) => o != '?' && o != 'Foto'),
+      ...widget.options
+          .where((o) => o != '?' && o.trim().toLowerCase() != 'foto'),
     ];
 
     return Padding(
@@ -65,22 +66,30 @@ class _EditableDropdownFieldState extends State<EditableDropdownField> {
         textEditingController: _controller,
         focusNode: _focusNode,
         optionsBuilder: (TextEditingValue textEditingValue) {
+          if (!widget.enabled) {
+            return const Iterable<String>.empty();
+          }
           if (textEditingValue.text.isEmpty) {
             return allOptions;
           }
           return allOptions.where((String option) {
-            return option.toLowerCase().contains(textEditingValue.text.toLowerCase());
+            return option
+                .toLowerCase()
+                .contains(textEditingValue.text.toLowerCase());
           });
         },
         onSelected: (String selection) {
+          if (!widget.enabled) return;
           _controller.text = selection;
           widget.onChanged(selection);
         },
         fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
           Widget? suffix;
           final dropdownButton = PopupMenuButton<String>(
+            enabled: widget.enabled,
             icon: const Icon(Icons.arrow_drop_down),
             onSelected: (String value) {
+              if (!widget.enabled) return;
               controller.text = value;
               widget.onChanged(value);
             },
@@ -101,7 +110,7 @@ class _EditableDropdownFieldState extends State<EditableDropdownField> {
                 IconButton(
                   icon: const Icon(Icons.camera_alt),
                   tooltip: 'Foto für ${widget.label} aufnehmen',
-                  onPressed: widget.onTakePhoto,
+                  onPressed: widget.enabled ? widget.onTakePhoto : null,
                 ),
                 dropdownButton,
               ],
@@ -113,13 +122,16 @@ class _EditableDropdownFieldState extends State<EditableDropdownField> {
           return TextField(
             controller: controller,
             focusNode: focusNode,
+            enabled: widget.enabled,
+            readOnly: !widget.enabled,
             decoration: InputDecoration(
               labelText: widget.label,
               border: const OutlineInputBorder(),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               suffixIcon: suffix,
             ),
-            onChanged: widget.onChanged,
+            onChanged: widget.enabled ? widget.onChanged : null,
           );
         },
         optionsViewBuilder: (context, onSelected, options) {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../utils/inspection_year_utils.dart';
+import '../utils/date_format_helper.dart';
 
 /// A reusable widget to display a summary of an inspection.
 /// Tapping on it will trigger the provided [onTap] callback.
@@ -9,14 +9,19 @@ class InspectionSummaryCard extends StatelessWidget {
   final String clientName;
   final String jobNumber;
   final String? projectNumber;
+  final String? buildingSection;
   final String date;
   final String orderType;
   final String? repairDate;
   final int? doorCount;
+  final String? assetType;
+  final int? windowCount;
+  final int? rwaCount;
   final dynamic isLocked;
   final VoidCallback? onEdit;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final String? craftnoteSyncStatus;
   final VoidCallback? onToggleLock;
   final bool isSelected;
   final ValueChanged<bool?>? onSelectionChanged;
@@ -27,11 +32,16 @@ class InspectionSummaryCard extends StatelessWidget {
     required this.clientName,
     required this.jobNumber,
     this.projectNumber,
+    this.buildingSection,
     required this.date,
     this.orderType = 'Wartung',
     this.repairDate,
     this.doorCount,
+    this.assetType,
+    this.windowCount,
+    this.rwaCount,
     this.isLocked,
+    this.craftnoteSyncStatus,
     this.onEdit,
     this.onTap,
     this.onLongPress,
@@ -42,17 +52,13 @@ class InspectionSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Format the date for consistent display
-    DateTime parsedDate;
-    try {
-      parsedDate = DateTime.parse(date);
-    } catch (e) {
-      parsedDate = DateTime.now(); 
-    }
-    final formattedDate = DateFormat('dd.MM.yyyy').format(parsedDate);
+    final formattedDate = DateFormatHelper.formatDate(date);
     final bool locked = InspectionYearUtils.isInspectionLocked(isLocked, date);
     final bool isReparatur = orderType == 'Reparatur';
     final bool isErledigt = orderType == 'Erledigt';
+    final bool isRwa = assetType?.toLowerCase() == 'rwa';
+    final bool isWindow = assetType?.toLowerCase() == 'window' ||
+        (windowCount != null && windowCount! > 0 && (doorCount == null || doorCount == 0));
 
     final Color badgeBg = isErledigt
         ? Colors.green.shade50
@@ -74,10 +80,18 @@ class InspectionSummaryCard extends StatelessWidget {
         leading: Icon(
           isErledigt
               ? Icons.check_circle_outline
-              : (isReparatur ? Icons.handyman_outlined : Icons.business),
+              : (isReparatur
+                  ? Icons.handyman_outlined
+                  : (isRwa
+                      ? Icons.fire_extinguisher
+                      : (isWindow ? Icons.window : Icons.business))),
           color: isErledigt
               ? Colors.green.shade700
-              : (isReparatur ? Colors.orange.shade800 : Colors.blue),
+              : (isReparatur
+                  ? Colors.orange.shade800
+                  : (isRwa
+                      ? Colors.deepOrange.shade700
+                      : (isWindow ? Colors.teal.shade700 : Colors.blue))),
         ),
         title: Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -85,6 +99,62 @@ class InspectionSummaryCard extends StatelessWidget {
           runSpacing: 4,
           children: [
             Text(clientName, style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (isRwa)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.deepOrange.shade50,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.deepOrange.shade300),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.fire_extinguisher,
+                      size: 11,
+                      color: Colors.deepOrange.shade900,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      'RWA',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.deepOrange.shade900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (isWindow)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.teal.shade50,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.teal.shade300),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.window,
+                      size: 11,
+                      color: Colors.teal.shade900,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      'Fenster',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.teal.shade900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
@@ -142,18 +212,96 @@ class InspectionSummaryCard extends StatelessWidget {
                 ),
               ),
             ),
+            if (craftnoteSyncStatus != null && craftnoteSyncStatus != 'none')
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: craftnoteSyncStatus == 'synced'
+                      ? Colors.green.shade50
+                      : (craftnoteSyncStatus == 'queued'
+                          ? Colors.orange.shade50
+                          : Colors.blue.shade50),
+                  border: Border.all(
+                    color: craftnoteSyncStatus == 'synced'
+                        ? Colors.green.shade300
+                        : (craftnoteSyncStatus == 'queued'
+                            ? Colors.orange.shade300
+                            : Colors.blue.shade300),
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      craftnoteSyncStatus == 'synced'
+                          ? Icons.cloud_done
+                          : (craftnoteSyncStatus == 'queued'
+                              ? Icons.cloud_queue
+                              : Icons.cloud_download),
+                      size: 12,
+                      color: craftnoteSyncStatus == 'synced'
+                          ? Colors.green.shade900
+                          : (craftnoteSyncStatus == 'queued'
+                              ? Colors.orange.shade900
+                              : Colors.blue.shade900),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      craftnoteSyncStatus == 'synced'
+                          ? 'Craftnote'
+                          : (craftnoteSyncStatus == 'queued'
+                              ? 'Warteschlange'
+                              : 'Importiert'),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: craftnoteSyncStatus == 'synced'
+                            ? Colors.green.shade900
+                            : (craftnoteSyncStatus == 'queued'
+                                ? Colors.orange.shade900
+                                : Colors.blue.shade900),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 2),
-            Text('Auftrag: $jobNumber'),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 2,
+              children: [
+                Text('Auftrag: $jobNumber'),
+                if (buildingSection != null && buildingSection!.trim().isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: Colors.deepPurple.shade50,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: Colors.deepPurple.shade200),
+                    ),
+                    child: Text(
+                      buildingSection!.trim(),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.deepPurple.shade800,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             if (projectNumber != null && projectNumber!.isNotEmpty)
               Text('Projekt: $projectNumber'),
             if (isReparatur || (isErledigt && repairDate != null && repairDate!.isNotEmpty))
               Text(
-                'Reparaturdatum: ${repairDate ?? formattedDate}',
+                'Reparaturdatum: ${repairDate != null ? DateFormatHelper.formatDate(repairDate) : formattedDate}',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -162,7 +310,14 @@ class InspectionSummaryCard extends StatelessWidget {
               )
             else
               Text('Prüfdatum: $formattedDate'),
-            if (doorCount != null) Text('Türen gesamt: $doorCount'),
+            if (isRwa)
+              Text(rwaCount != null
+                  ? 'RWA-Anlagen gesamt: $rwaCount'
+                  : 'RWA-Anlagen')
+            else if (isWindow && windowCount != null)
+              Text('Fenster gesamt: $windowCount')
+            else if (doorCount != null)
+              Text('Türen gesamt: $doorCount'),
           ],
         ),
         trailing: Row(

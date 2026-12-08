@@ -3,11 +3,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:wartungstool/models/door_conflict.dart';
 import 'package:wartungstool/models/error_catalog.dart';
+import 'package:wartungstool/models/excel_import_plan.dart';
 import 'package:wartungstool/models/import_report.dart';
 import 'package:wartungstool/pages/door_conflict_review_page.dart';
 import 'package:wartungstool/pages/error_conflict_review_page.dart';
 import 'package:wartungstool/services/batch_migration_service.dart';
+import 'package:wartungstool/services/excel_data_importer.dart';
 import 'package:wartungstool/utils/error_log_export_helper.dart';
+import 'package:wartungstool/widgets/excel_job_resolution_dialog.dart';
 import 'package:wartungstool/widgets/import_report_dialog.dart';
 
 class BatchMigrationDialog extends StatefulWidget {
@@ -15,11 +18,13 @@ class BatchMigrationDialog extends StatefulWidget {
 
   const BatchMigrationDialog({super.key, this.onMigrationCompleted});
 
-  static Future<void> show(BuildContext context, {VoidCallback? onMigrationCompleted}) {
+  static Future<void> show(BuildContext context,
+      {VoidCallback? onMigrationCompleted}) {
     return showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (context) => BatchMigrationDialog(onMigrationCompleted: onMigrationCompleted),
+      builder: (context) =>
+          BatchMigrationDialog(onMigrationCompleted: onMigrationCompleted),
     );
   }
 
@@ -38,7 +43,18 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
       final result = await FilePicker.platform.pickFiles(
         allowMultiple: true,
         type: FileType.custom,
-        allowedExtensions: ['db', 'db3', 'wartung', 'sqlite', 'xlsx', 'xls', 'xlsm', 'xlms', 'csv', 'pdf'],
+        allowedExtensions: [
+          'db',
+          'db3',
+          'wartung',
+          'sqlite',
+          'xlsx',
+          'xls',
+          'xlsm',
+          'xlms',
+          'csv',
+          'pdf'
+        ],
       );
 
       if (result != null && result.files.isNotEmpty) {
@@ -66,7 +82,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
       final String? folderPath = await FilePicker.platform.getDirectoryPath();
 
       if (folderPath != null && folderPath.isNotEmpty) {
-        final folderFiles = BatchMigrationService.getFilesFromDirectory(folderPath);
+        final folderFiles =
+            BatchMigrationService.getFilesFromDirectory(folderPath);
 
         if (folderFiles.isEmpty) {
           if (mounted) {
@@ -99,7 +116,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
     for (final file in files) {
       final ext = file.path.split('.').last.toLowerCase();
       if (['db', 'db3', 'sqlite', 'wartung'].contains(ext)) {
-        final compat = await ErrorLogExportHelper.checkPackageCompatibility(file.path, targetVersion: 17);
+        final compat =
+            await ErrorLogExportHelper.checkPackageCompatibility(file.path);
         if (compat.hasVersionMismatch) {
           if (!mounted) return;
           final proceed = await ErrorLogExportHelper.showVersionWarningDialog(
@@ -126,6 +144,10 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
 
     int newDoorsCount = 0;
     int updatedDoorsCount = 0;
+    int newWindowsCount = 0;
+    int updatedWindowsCount = 0;
+    int newRwaCount = 0;
+    int updatedRwaCount = 0;
     int newInspectionsCount = 0;
     int updatedInspectionsCount = 0;
     int totalErrorsImported = 0;
@@ -135,13 +157,15 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
     final List<InspectionFileReportItem> allFileReports = [];
     final List<String> processedNames = [];
     final List<String> skippedNames = [];
-    int compliantProcessed = 0;
-    int skippedCount = 0;
 
     try {
+      BatchJobImportPreference batchMatchedPref =
+          BatchJobImportPreference.askEachFile;
+
       for (int i = 0; i < files.length; i++) {
         final file = files[i];
         final fileName = file.path.split(Platform.pathSeparator).last;
+        final ext = file.path.split('.').last.toLowerCase();
 
         if (mounted) {
           setState(() {
@@ -150,34 +174,105 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
           });
         }
 
+        // 0. For Excel files, run read-only pre-import job-number analysis & prompt user if needed
+        ExcelImportPlan? chosenPlan;
+        if (BatchMigrationService.excelExtensions.contains(ext)) {
+          try {
+            final analysis = await ExcelDataImporter.analyzeFile(file);
+            if (analysis.scenario == ExcelJobMatchScenario.noValidSheets) {
+              skippedNames.add('$fileName (Keine Inspektionsblätter)');
+              allFileReports.add(InspectionFileReportItem(
+                fileName: fileName,
+                status: 'Übersprungen (Keine gültigen Inspektionsblätter)',
+              ));
+              continue;
+            }
+
+            if (analysis.assetType.trim().toLowerCase() == 'door' &&
+                analysis.requiresUserDecision) {
+              final bool isCleanCase2Match = (analysis.scenario ==
+                          ExcelJobMatchScenario.matchedMostRecent ||
+                      analysis.scenario ==
+                          ExcelJobMatchScenario.matchedOlder) &&
+                  !analysis.hasDuplicateInternalJobNumbers &&
+                  !analysis.hasMissingSheetJobNumbers;
+
+              if (isCleanCase2Match &&
+                  batchMatchedPref != BatchJobImportPreference.askEachFile) {
+                chosenPlan = ExcelImportPlan(
+                  selectedSheetNames: batchMatchedPref ==
+                          BatchJobImportPreference.alwaysOnlyFilenameJob
+                      ? analysis.matchedSheetNames.toSet()
+                      : null,
+                  skipExistingInDb: true,
+                );
+              } else if (mounted) {
+                chosenPlan = await ExcelJobResolutionDialog.show(
+                  context,
+                  analysis: analysis,
+                  hasMoreFilesInBatch: i < files.length - 1,
+                );
+                if (chosenPlan == null || chosenPlan.skipMigration) {
+                  final reason =
+                      chosenPlan?.skipReason ?? 'Vom Benutzer übersprungen';
+                  skippedNames.add('$fileName ($reason)');
+                  allFileReports.add(InspectionFileReportItem(
+                    fileName: fileName,
+                    status: 'Übersprungen ($reason)',
+                  ));
+                  continue;
+                }
+                if (chosenPlan.batchPreferenceForMatched !=
+                    BatchJobImportPreference.askEachFile) {
+                  batchMatchedPref = chosenPlan.batchPreferenceForMatched;
+                }
+              }
+            }
+          } catch (e) {
+            // Fall through to migrateSingleFile so standard error reporting catches corrupt files
+            debugPrint('Pre-import analysis failed for $fileName: $e');
+          }
+        }
+
         // 1. Process this individual file
-        SingleFileMigrationResult fileResult = await BatchMigrationService.migrateSingleFile(file);
+        SingleFileMigrationResult fileResult =
+            await BatchMigrationService.migrateSingleFile(
+          file,
+          plan: chosenPlan,
+        );
 
         if (fileResult.isSkipped) {
-          skippedCount++;
-          skippedNames.add(fileResult.errorMessage != null ? '$fileName (${fileResult.errorMessage})' : fileName);
+          skippedNames.add(fileResult.errorMessage != null
+              ? '$fileName (${fileResult.errorMessage})'
+              : fileName);
           allFileReports.addAll(fileResult.fileReports);
           continue;
         }
 
-        List<DoorConflict> currentDoorConflicts = List.from(fileResult.doorConflicts);
+        List<DoorConflict> currentDoorConflicts =
+            List.from(fileResult.doorConflicts);
 
         // 2. Check and show Catalog/Error conflicts for THIS specific file
         if (fileResult.catalogConflicts.isNotEmpty && mounted) {
-          final catalogResolutions = await Navigator.of(context).push<List<ConflictResolution>>(
+          final catalogResolutions =
+              await Navigator.of(context).push<List<ConflictResolution>>(
             MaterialPageRoute(
               builder: (context) => ErrorConflictReviewPage(
                 conflicts: fileResult.catalogConflicts,
                 sourceFiles: [file],
+                excelImportPlan: chosenPlan,
               ),
             ),
           );
 
           if (catalogResolutions != null) {
             // Re-run single file migration with resolutions applied to get updated doors and fresh door conflicts
-            final ext = file.path.split('.').last.toLowerCase();
             if (['xlsx', 'xls', 'xlsm', 'xlms', 'csv'].contains(ext)) {
-              fileResult = await BatchMigrationService.migrateSingleFile(file, resolutions: catalogResolutions);
+              fileResult = await BatchMigrationService.migrateSingleFile(
+                file,
+                resolutions: catalogResolutions,
+                plan: chosenPlan?.copyWith(skipExistingInDb: false),
+              );
               currentDoorConflicts = List.from(fileResult.doorConflicts);
             }
           }
@@ -196,20 +291,30 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
         }
 
         // 4. Accumulate reports and counts for this file
-        compliantProcessed++;
         processedNames.add(fileName);
         if (fileResult.importReport != null) {
           newDoorsCount += fileResult.importReport!.newDoorsCount;
           updatedDoorsCount += fileResult.importReport!.updatedDoorsCount;
+          newWindowsCount += fileResult.importReport!.newWindowsCount;
+          updatedWindowsCount += fileResult.importReport!.updatedWindowsCount;
+          newRwaCount += fileResult.importReport!.newRwaCount;
+          updatedRwaCount += fileResult.importReport!.updatedRwaCount;
           newInspectionsCount += fileResult.importReport!.newInspectionsCount;
-          updatedInspectionsCount += fileResult.importReport!.updatedInspectionsCount;
+          updatedInspectionsCount +=
+              fileResult.importReport!.updatedInspectionsCount;
           totalErrorsImported += fileResult.importReport!.totalErrorsImported;
-          totalAttachmentsImported += fileResult.importReport!.totalAttachmentsImported;
+          totalAttachmentsImported +=
+              fileResult.importReport!.totalAttachmentsImported;
           allDoorChanges.addAll(fileResult.importReport!.doorChanges);
-          allNewCatalogProposals.addAll(fileResult.importReport!.newCatalogProposals);
+          allNewCatalogProposals
+              .addAll(fileResult.importReport!.newCatalogProposals);
         } else {
           newDoorsCount += fileResult.newDoorsCount;
           updatedDoorsCount += fileResult.updatedDoorsCount;
+          newWindowsCount += fileResult.newWindowsCount;
+          updatedWindowsCount += fileResult.updatedWindowsCount;
+          newRwaCount += fileResult.newRwaCount;
+          updatedRwaCount += fileResult.updatedRwaCount;
           newInspectionsCount += fileResult.newInspectionsCount;
           updatedInspectionsCount += fileResult.updatedInspectionsCount;
           totalErrorsImported += fileResult.totalErrorsImported;
@@ -226,11 +331,32 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
 
       widget.onMigrationCompleted?.call();
 
+      String aggregatedAssetType = 'door';
+      final hasWindows = newWindowsCount + updatedWindowsCount > 0;
+      final hasDoors = newDoorsCount + updatedDoorsCount > 0;
+      final hasRwa = newRwaCount + updatedRwaCount > 0;
+      final typesCount =
+          (hasDoors ? 1 : 0) + (hasWindows ? 1 : 0) + (hasRwa ? 1 : 0);
+      if (typesCount > 1) {
+        aggregatedAssetType = 'mixed';
+      } else if (hasRwa) {
+        aggregatedAssetType = 'rwa';
+      } else if (hasWindows) {
+        aggregatedAssetType = 'window';
+      } else if (hasDoors) {
+        aggregatedAssetType = 'door';
+      }
+
       final aggregatedReport = ImportReport(
         packageName: 'Batch-Migration (${processedNames.length} Dateien)',
         importedAt: DateTime.now(),
+        assetType: aggregatedAssetType,
         newDoorsCount: newDoorsCount,
         updatedDoorsCount: updatedDoorsCount,
+        newWindowsCount: newWindowsCount,
+        updatedWindowsCount: updatedWindowsCount,
+        newRwaCount: newRwaCount,
+        updatedRwaCount: updatedRwaCount,
         newInspectionsCount: newInspectionsCount,
         updatedInspectionsCount: updatedInspectionsCount,
         totalErrorsImported: totalErrorsImported,
@@ -244,7 +370,6 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
       if (mounted) {
         await ImportReportDialog.show(context, aggregatedReport);
       }
-
     } catch (e, stackTrace) {
       if (mounted) {
         Navigator.pop(context); // Close migration dialog
@@ -294,7 +419,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                 children: [
                   Text(
                     'Migration läuft: Datei $_currentFileIndex von $_totalFilesCount',
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 14),
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -305,7 +431,9 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                   ),
                   const SizedBox(height: 16),
                   LinearProgressIndicator(
-                    value: _totalFilesCount > 0 ? _currentFileIndex / _totalFilesCount : 0.0,
+                    value: _totalFilesCount > 0
+                        ? _currentFileIndex / _totalFilesCount
+                        : 0.0,
                     backgroundColor: Colors.grey.shade200,
                     color: Colors.blue,
                   ),
@@ -337,7 +465,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.file_present, color: Colors.blue, size: 28),
+                          const Icon(Icons.file_present,
+                              color: Colors.blue, size: 28),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -345,12 +474,15 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                               children: const [
                                 Text(
                                   'Dateien auswählen',
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14),
                                 ),
                                 SizedBox(height: 2),
                                 Text(
                                   'Einzelne oder mehrere Dateien wählen (Strg + Klick)',
-                                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                                  style: TextStyle(
+                                      fontSize: 12, color: Colors.grey),
                                 ),
                               ],
                             ),
@@ -373,7 +505,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.folder_copy, color: Colors.teal, size: 28),
+                          const Icon(Icons.folder_copy,
+                              color: Colors.teal, size: 28),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -381,12 +514,15 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                               children: const [
                                 Text(
                                   'Ganzen Ordner auswählen',
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14),
                                 ),
                                 SizedBox(height: 2),
                                 Text(
                                   'Alle Unterordner nach konformen Dateien durchsuchen',
-                                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                                  style: TextStyle(
+                                      fontSize: 12, color: Colors.grey),
                                 ),
                               ],
                             ),

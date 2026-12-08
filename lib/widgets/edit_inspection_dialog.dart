@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
+import '../utils/building_section_helper.dart';
 import '../utils/inspection_year_utils.dart';
 
 /// Dialog that allows a manager or user to change all metadata 
@@ -43,6 +44,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _clientNameController;
   late TextEditingController _objectAddressController;
+  late TextEditingController _buildingSectionController;
   late TextEditingController _jobNumberController;
   late TextEditingController _projectNumberController;
   late TextEditingController _contactPersonController;
@@ -50,8 +52,9 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
   late DateTime _selectedDate;
   DateTime? _selectedRepairDate;
   String _orderType = 'Wartung';
+  String _assetType = 'door';
   bool _isLocked = false;
-  bool _syncBuildingData = true;
+  bool _syncBuildingData = false;
   bool _isLoading = true;
   bool _isSaving = false;
 
@@ -60,6 +63,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
     super.initState();
     _clientNameController = TextEditingController();
     _objectAddressController = TextEditingController();
+    _buildingSectionController = TextEditingController();
     _jobNumberController = TextEditingController();
     _projectNumberController = TextEditingController();
     _contactPersonController = TextEditingController();
@@ -77,12 +81,14 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
   void _populateFromMap(Map<String, dynamic> data) {
     _clientNameController.text = data['clientName']?.toString() ?? '';
     _objectAddressController.text = data['objectAddress']?.toString() ?? '';
+    _buildingSectionController.text = data['buildingSection']?.toString() ?? '';
     _jobNumberController.text = data['jobNumber']?.toString() ?? '';
     _projectNumberController.text = data['projectNumber']?.toString() ?? '';
     _contactPersonController.text = data['contactPerson']?.toString() ?? '';
     _inspectorNameController.text = data['inspectorName']?.toString() ?? '';
     _isLocked = InspectionYearUtils.isInspectionLocked(data['isLocked']);
     _orderType = data['orderType']?.toString() ?? 'Wartung';
+    _assetType = data['assetType']?.toString() ?? 'door';
     
     final dateStr = data['date']?.toString();
     if (dateStr != null && dateStr.isNotEmpty) {
@@ -121,6 +127,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
   void dispose() {
     _clientNameController.dispose();
     _objectAddressController.dispose();
+    _buildingSectionController.dispose();
     _jobNumberController.dispose();
     _projectNumberController.dispose();
     _contactPersonController.dispose();
@@ -176,10 +183,13 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
     setState(() => _isSaving = true);
 
     try {
+      final normalizedSection =
+          BuildingSectionHelper.normalize(_buildingSectionController.text);
       final updatedData = {
         'inspectionId': widget.inspectionId,
         'clientName': _clientNameController.text.trim(),
         'objectAddress': _objectAddressController.text.trim(),
+        'buildingSection': normalizedSection,
         'jobNumber': _jobNumberController.text.trim(),
         'projectNumber': _projectNumberController.text.trim(),
         'orderType': _orderType,
@@ -198,6 +208,8 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
           await DatabaseService.consolidateJobToErledigt(
             jobNumber: _jobNumberController.text.trim(),
             projectNumber: _projectNumberController.text.trim(),
+            buildingSection: normalizedSection,
+            assetType: _assetType,
           );
         }
         if (_syncBuildingData) {
@@ -249,7 +261,12 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                 : (_orderType == 'Reparatur' ? Colors.orange.shade700 : Colors.blue),
           ),
           const SizedBox(width: 8),
-          const Text('Auftrags-Metadaten bearbeiten'),
+          const Expanded(
+            child: Text(
+              'Auftrags-Metadaten bearbeiten',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
       content: _isLoading
@@ -318,6 +335,21 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                         prefixIcon: const Icon(Icons.location_on),
                         border: const OutlineInputBorder(),
                         helperText: !widget.isManagerMode ? 'Liegenschaftsdaten sind fest verankert' : null,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _buildingSectionController,
+                      readOnly: !widget.isManagerMode,
+                      style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                      decoration: InputDecoration(
+                        labelText: 'Gebäudeteil / Block / Halle (opt.)',
+                        hintText: 'z.B. Block 2, Halle B-E, Gebäude F',
+                        prefixIcon: const Icon(Icons.domain_outlined),
+                        border: const OutlineInputBorder(),
+                        helperText: !widget.isManagerMode
+                            ? 'Gebäudeteil wird vom Manager verwaltet'
+                            : 'Optional: Trennt mehrere Gebäudeteile unter derselben Auftragsnummer',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -405,9 +437,9 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                       const SizedBox(height: 8),
                       CheckboxListTile(
                         value: _syncBuildingData,
-                        onChanged: (val) => setState(() => _syncBuildingData = val ?? true),
+                        onChanged: (val) => setState(() => _syncBuildingData = val ?? false),
                         title: const Text('Liegenschaftsdaten für Projekt synchronisieren', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Aktualisiert Adresse & Projektnummer in allen historischen & aktuellen Aufträgen dieses Gebäudes', style: TextStyle(fontSize: 11)),
+                        subtitle: const Text('Aktualisiert Adresse & Projektnummer in allen historischen & aktuellen Aufträgen dieses Gebäudes (nur bei Bedarf aktivieren)', style: TextStyle(fontSize: 11)),
                         controlAffinity: ListTileControlAffinity.leading,
                         contentPadding: EdgeInsets.zero,
                       ),

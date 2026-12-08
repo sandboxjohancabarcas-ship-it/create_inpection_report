@@ -11,6 +11,8 @@ import '../widgets/edit_inspection_dialog.dart';
 import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/master_portal_home_button.dart';
 import '../services/photo_export_service.dart';
+import '../services/craftnote_sync_service.dart';
+import '../widgets/craftnote_test_mode_switch.dart';
 import 'new_door_page.dart';
 import 'door_history_page.dart';
 
@@ -289,7 +291,7 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
         jobNumber: inspData?['jobNumber']?.toString() ?? inspData?['auftragsnummer']?.toString(),
         projectNumber: inspData?['projectNumber']?.toString(),
         objectAddress: inspData?['objectAddress']?.toString() ?? inspData?['clientName']?.toString(),
-        packageType: widget.isManagerMode ? 'inspektion_paket' : 'inspektion_ergebnis',
+        packageType: widget.isManagerMode ? 'inspektion_paket' : 'paket_ergebnis',
       );
       tempExportPath = await FileExportHelper.getTempFilePath(defaultFileName);
 
@@ -318,6 +320,84 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
           if (await tf.exists()) await tf.delete();
         } catch (_) {}
       }
+      if (mounted) setState(() => _isSyncing = false);
+    }
+  }
+
+  Future<void> _handleCompleteAndUploadToCraftnote() async {
+    // 1. Verify all doors have been inspected or show warning if uninspected doors exist
+    final uninspectedCount = _doors.where((d) => (_doorInspectionStatuses[d.id] ?? '') != 'Inspected').length;
+    if (uninspectedCount > 0) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Ungeprüfte Türen vorhanden'),
+          content: Text(
+            'Es sind noch $uninspectedCount von ${_doors.length} Türen nicht als "Geprüft" markiert.\n\n'
+            'Möchten Sie den Prüfauftrag trotzdem abschließen und an Craftnote übertragen?',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Trotzdem abschließen & senden'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true) return;
+    }
+
+    setState(() => _isSyncing = true);
+    try {
+      final syncService = CraftnoteSyncService();
+      final result = await syncService.completeAndUploadFromLocalDb(
+        inspectionId: widget.inspectionId,
+      );
+
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Row(
+              children: [
+                Icon(
+                  result.isQueuedOffline
+                      ? Icons.cloud_queue
+                      : (result.success ? Icons.cloud_done : Icons.error_outline),
+                  color: result.isQueuedOffline
+                      ? Colors.orange
+                      : (result.success ? Colors.green : Colors.red),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  result.isQueuedOffline
+                      ? 'Offline eingereiht'
+                      : (result.success ? 'Export erfolgreich' : 'Export fehlgeschlagen'),
+                ),
+              ],
+            ),
+            content: SelectableText(result.message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+        await _loadDoors();
+      }
+    } catch (e) {
+      if (mounted) {
+        _showDismissibleSnackBar(
+          SnackBar(
+            content: Text('Fehler beim Synchronisieren mit Craftnote: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
       if (mounted) setState(() => _isSyncing = false);
     }
   }
@@ -874,31 +954,21 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
             tooltip: 'Barcode / QR-Code scannen',
             onPressed: _handleScanBarcode,
           ),
-          IconButton(
-            icon: const Icon(Icons.edit_note),
-            tooltip: widget.isManagerMode
-                ? 'Auftrags-Metadaten & Sperrstatus bearbeiten'
-                : 'Schreibgeschützt für Inspektor',
-            onPressed: () async {
-              if (!widget.isManagerMode) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Inspektionsdaten können nur vom Manager bearbeitet werden.'),
-                    backgroundColor: Colors.orange,
-                  ),
+          if (widget.isManagerMode)
+            IconButton(
+              icon: const Icon(Icons.edit_note),
+              tooltip: 'Auftrags-Metadaten & Sperrstatus bearbeiten',
+              onPressed: () async {
+                final updated = await EditInspectionDialog.show(
+                  context,
+                  inspectionId: widget.inspectionId,
+                  isManagerMode: widget.isManagerMode,
                 );
-                return;
-              }
-              final updated = await EditInspectionDialog.show(
-                context,
-                inspectionId: widget.inspectionId,
-                isManagerMode: widget.isManagerMode,
-              );
-              if (updated == true && mounted) {
-                _loadDoors();
-              }
-            },
-          ),
+                if (updated == true && mounted) {
+                  _loadDoors();
+                }
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.photo_library_outlined, color: Colors.purple),
             tooltip: 'Alle Fotos dieses Auftrags exportieren',
@@ -933,7 +1003,18 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
               }
             },
           ),
-          const MasterPortalHomeButton(),
+          if (!widget.isManagerMode) ...[
+            CraftnoteTestModeSwitch(
+              compact: true,
+              onChanged: (_) => setState(() {}),
+            ),
+            IconButton(
+              icon: const Icon(Icons.cloud_upload, color: Colors.blue),
+              tooltip: 'Inspektion abschließen & an Craftnote senden',
+              onPressed: _isSyncing ? null : _handleCompleteAndUploadToCraftnote,
+            ),
+          ],
+          MasterPortalHomeButton(isManagerMode: widget.isManagerMode),
         ],
         leading: isSelectionMode ? IconButton(
           icon: const Icon(Icons.close),
@@ -1372,29 +1453,25 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                                         if (door.notes.isNotEmpty)
                                           IconButton(
                                             icon: const Icon(Icons.note_alt_outlined, color: Colors.blue, size: 20),
-                                            tooltip: 'Notizen & Mängel im Pop-Up Fenster öffnen',
+                                            tooltip: 'Notizen & Mängel anzeigen',
                                             onPressed: () => _showDoorNotesPopUp(door),
                                           ),
-                                        IconButton(
-                                          icon: const Icon(Icons.history_edu, color: Colors.blueGrey, size: 20),
-                                          tooltip: 'Tür-Akte & Historie',
-                                          onPressed: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) => DoorHistoryPage(
-                                                  doorId: door.id,
-                                                  doorAlias: door.doorAlias,
+                                        PopupMenuButton<String>(
+                                          icon: const Icon(Icons.more_vert, size: 20, color: Colors.grey),
+                                          tooltip: 'Weitere Optionen',
+                                          onSelected: (value) async {
+                                            if (value == 'history') {
+                                              Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => DoorHistoryPage(
+                                                    doorId: door.id,
+                                                    doorAlias: door.doorAlias,
+                                                    isManagerMode: widget.isManagerMode,
+                                                  ),
                                                 ),
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                        if (_isEditable)
-                                          IconButton(
-                                            icon: const Icon(Icons.qr_code_scanner, color: Colors.deepPurple, size: 20),
-                                            tooltip: 'Barcode scannen & Alias zuweisen',
-                                            onPressed: () async {
+                                              );
+                                            } else if (value == 'barcode' && _isEditable) {
                                               final scanned = await BarcodeScannerDialog.show(
                                                 context,
                                                 title: 'Neuen Barcode für Tür ${door.doorNumber} scannen',
@@ -1402,9 +1479,33 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                                               if (scanned != null && scanned.isNotEmpty && mounted) {
                                                 await _updateDoorAlias(door, scanned);
                                               }
-                                            },
-                                          ),
-                                        Icon(_isEditable ? Icons.edit_note : Icons.visibility, color: _isEditable ? null : Colors.grey),
+                                            }
+                                          },
+                                          itemBuilder: (context) => [
+                                            const PopupMenuItem(
+                                              value: 'history',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.history_edu, color: Colors.blueGrey, size: 18),
+                                                  SizedBox(width: 8),
+                                                  Text('Tür-Akte & Historie'),
+                                                ],
+                                              ),
+                                            ),
+                                            if (_isEditable)
+                                              const PopupMenuItem(
+                                                value: 'barcode',
+                                                child: Row(
+                                                  children: [
+                                                    Icon(Icons.qr_code_scanner, color: Colors.deepPurple, size: 18),
+                                                    SizedBox(width: 8),
+                                                    Text('Barcode scannen & zuweisen'),
+                                                  ],
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
                                       ],
                                     ),
                               onTap: () async {

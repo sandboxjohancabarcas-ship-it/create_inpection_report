@@ -30,11 +30,10 @@ void main() {
   group('Duplicate Migration Re-Import Protection Tests', () {
 
     test('Re-importing the same Excel workbook twice produces ZERO duplicate inspections or doors', () async {
-      final testFile = File('test/test_data/25-12343-AB P-003926 Ebner-Eschenbach-Weg 43, 21035 Hamburg Türen final.xlsx');
-      if (!await testFile.exists()) {
-        print('Test file not found, skipping test');
-        return;
-      }
+      final testFile = File('test/test_data/Türen/26-14640-AB P-000331 Hammerbrookstraße_63-65_20097_Hamburg.xlsm');
+      expect(await testFile.exists(), isTrue, reason: 'Hammerbrookstraße test workbook must exist');
+
+      await DatabaseService.checkAndInitializeCatalog();
 
       // FIRST IMPORT
       final result1 = await ExcelDataImporter.importFromFile(testFile);
