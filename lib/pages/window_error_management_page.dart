@@ -521,7 +521,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
     }
 
     final codeController = TextEditingController(
-        text: proposeNextCode(selectedProvisionalCategory ?? 'Fenster allgemein'));
+        text: proposeNextCode(selectedProvisionalCategory));
 
     showDialog(
       context: context,
