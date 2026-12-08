@@ -408,6 +408,64 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                               fontWeight: FontWeight.bold, fontSize: 13),
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      // Tür vs Fenster vs RWA badge
+                      Builder(
+                        builder: (context) {
+                          final type = item.assetType.toLowerCase();
+                          final isWin = type == 'window';
+                          final isRwa = type == 'rwa';
+                          final bg = isWin
+                              ? Colors.teal.shade50
+                              : isRwa
+                                  ? Colors.deepOrange.shade50
+                                  : Colors.indigo.shade50;
+                          final borderCol = isWin
+                              ? Colors.teal.shade200
+                              : isRwa
+                                  ? Colors.deepOrange.shade200
+                                  : Colors.indigo.shade200;
+                          final fg = isWin
+                              ? Colors.teal.shade800
+                              : isRwa
+                                  ? Colors.deepOrange.shade800
+                                  : Colors.indigo.shade800;
+                          final icon = isWin
+                              ? Icons.window
+                              : isRwa
+                                  ? Icons.fire_extinguisher
+                                  : Icons.door_front_door;
+                          final label = isWin
+                              ? 'Fenster'
+                              : isRwa
+                                  ? 'RWA-Anlage'
+                                  : 'Tür';
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: bg,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: borderCol),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(icon, size: 11, color: fg),
+                                const SizedBox(width: 3),
+                                Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: fg,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(

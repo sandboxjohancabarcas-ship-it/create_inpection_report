@@ -13,6 +13,13 @@ class ImportReportDialog extends StatelessWidget {
     required this.report,
   });
 
+  String get assetLabelPlural =>
+      AssetTypeHelper.getLabel(report.effectiveAssetType, plural: true);
+  String get assetLabelSingular =>
+      AssetTypeHelper.getLabel(report.effectiveAssetType, plural: false);
+  IconData get assetIcon =>
+      AssetTypeHelper.getIcon(report.effectiveAssetType);
+
   static Future<void> show(BuildContext context, ImportReport report) {
     return showDialog<void>(
       context: context,
@@ -31,7 +38,8 @@ class ImportReportDialog extends StatelessWidget {
     final bool hasCatalogProposals = report.newCatalogProposals.isNotEmpty;
     final bool hasLegacyAudit = report.hasLegacyAudit;
 
-    int tabCount = 1; // Doors tab by default
+
+    int tabCount = 1; // Asset items tab by default
     if (hasLegacyAudit) tabCount++;
     if (hasFileReports) tabCount++;
     if (hasCatalogProposals) tabCount++;
@@ -63,7 +71,8 @@ class ImportReportDialog extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           const Text(
                             'Import- & Migrations-Bericht',
@@ -123,11 +132,11 @@ class ImportReportDialog extends StatelessWidget {
               children: [
                 _buildStatCard(
                   context,
-                  title: 'Verarbeitete Türen',
-                  value: '${report.totalDoorsProcessed}',
+                  title: 'Verarbeitete $assetLabelPlural',
+                  value: '${report.totalItemsProcessed}',
                   subtitle:
-                      '+${report.newDoorsCount} neu, ${report.updatedDoorsCount} aktualisiert',
-                  icon: Icons.door_front_door,
+                      '+${report.newItemsCount} neu, ${report.updatedItemsCount} aktualisiert',
+                  icon: assetIcon,
                   color: Colors.indigo,
                 ),
                 const SizedBox(width: 12),
@@ -152,7 +161,7 @@ class ImportReportDialog extends StatelessWidget {
             ),
             const SizedBox(height: 12),
 
-            // Warning Banner for Unprocessed Doors
+            // Warning Banner for Unprocessed Assets
             if (report.hasUnprocessedDoors) ...[
               Container(
                 width: double.infinity,
@@ -172,7 +181,7 @@ class ImportReportDialog extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Warnung: ${report.unprocessedDoors.length} unbearbeitete / nicht geprüfte Tür(en) im Paket!',
+                            'Warnung: ${report.unprocessedDoors.length} unbearbeitete / nicht geprüfte $assetLabelPlural im Paket!',
                             style: TextStyle(
                               color: Colors.amber.shade900,
                               fontWeight: FontWeight.bold,
@@ -188,13 +197,24 @@ class ImportReportDialog extends StatelessWidget {
                       child: SingleChildScrollView(
                         child: Text(
                           report.unprocessedDoors.map((d) {
+                            final itemSingular = AssetTypeHelper.getLabel(
+                                d.assetType,
+                                plural: false);
                             final loc = [
                               if (d.floor.isNotEmpty) d.floor,
                               if (d.roomDesignation.isNotEmpty)
                                 d.roomDesignation
                             ].join(' | ');
                             final locStr = loc.isNotEmpty ? ' ($loc)' : '';
-                            return '• Tür ${d.doorNumber.isNotEmpty ? d.doorNumber : d.doorAlias}$locStr [ID: ${d.doorAlias}]';
+                            final dNum = d.doorNumber.isNotEmpty
+                                ? d.doorNumber
+                                : d.doorAlias;
+                            final name = dNum
+                                    .toLowerCase()
+                                    .contains(itemSingular.toLowerCase())
+                                ? dNum
+                                : '$itemSingular $dNum';
+                            return '• $name$locStr [ID: ${d.doorAlias}]';
                           }).join('\n'),
                           style: TextStyle(
                               color: Colors.brown.shade800,
@@ -238,7 +258,9 @@ class ImportReportDialog extends StatelessWidget {
                           Tab(
                               text:
                                   'Inspektions-Dateien (${report.fileReports.length})'),
-                        Tab(text: 'Alle Türen (${report.doorChanges.length})'),
+                        Tab(
+                            text:
+                                'Alle $assetLabelPlural (${report.doorChanges.length})'),
                         if (hasCatalogProposals)
                           Tab(
                               text:
@@ -254,142 +276,189 @@ class ImportReportDialog extends StatelessWidget {
 
                           if (hasFileReports) _buildPerFileReportList(context),
 
-                          // Doors Tab
+                          // Asset Items Tab
                           report.doorChanges.isEmpty
-                              ? const Center(
-                                  child: Text('Keine Tür-Details vorhanden.'))
+                              ? Center(
+                                  child: Text(
+                                      'Keine $assetLabelPlural-Details vorhanden.'))
                               : ListView.separated(
                                   itemCount: report.doorChanges.length,
                                   separatorBuilder: (_, __) =>
                                       const Divider(height: 1),
                                   itemBuilder: (context, index) {
                                     final door = report.doorChanges[index];
+                                    final itemSingular =
+                                        AssetTypeHelper.getLabel(door.assetType,
+                                            plural: false);
+                                    final itemIcon =
+                                        AssetTypeHelper.getIcon(door.assetType);
                                     final isNew = door.changeType == 'new';
                                     final isProcessed = door.isProcessed;
-                                    return ListTile(
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                      leading: CircleAvatar(
-                                        backgroundColor: isNew
-                                            ? Colors.green.shade50
-                                            : Colors.blue.shade50,
-                                        child: Icon(
-                                          isNew
-                                              ? Icons.add_business
-                                              : Icons.sync,
-                                          color: isNew
-                                              ? Colors.green
-                                              : Colors.blue,
-                                          size: 20,
-                                        ),
-                                      ),
-                                      title: Text(
-                                        'Tür ${door.doorNumber.isNotEmpty ? door.doorNumber : door.doorAlias}',
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 14),
-                                      ),
-                                      subtitle: Text(
-                                        '${door.roomDesignation.isNotEmpty ? door.roomDesignation : "Ohne Raumbeschreibung"} • Alias: ${door.doorAlias}',
-                                        style: TextStyle(
-                                            color: Colors.grey.shade700,
-                                            fontSize: 12),
-                                      ),
-                                      trailing: Row(
-                                        mainAxisSize: MainAxisSize.min,
+                                    final dNum = door.doorNumber.isNotEmpty
+                                        ? door.doorNumber
+                                        : door.doorAlias;
+                                    final displayTitle = dNum
+                                            .toLowerCase()
+                                            .contains(
+                                                itemSingular.toLowerCase())
+                                        ? dNum
+                                        : '$itemSingular $dNum';
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 6),
+                                      child: Row(
                                         children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 3),
-                                            margin:
-                                                const EdgeInsets.only(right: 6),
-                                            decoration: BoxDecoration(
-                                              color: isProcessed
-                                                  ? Colors.green.shade50
-                                                  : Colors.orange.shade50,
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                              border: Border.all(
-                                                color: isProcessed
-                                                    ? Colors.green.shade400
-                                                    : Colors.orange.shade400,
-                                              ),
+                                          CircleAvatar(
+                                            backgroundColor: isNew
+                                                ? Colors.green.shade50
+                                                : Colors.blue.shade50,
+                                            child: Icon(
+                                              itemIcon,
+                                              color: isNew
+                                                  ? Colors.green
+                                                  : Colors.blue,
+                                              size: 20,
                                             ),
-                                            child: Row(
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                Icon(
-                                                  isProcessed
-                                                      ? Icons.check_circle
-                                                      : Icons.pending_actions,
-                                                  size: 11,
-                                                  color: isProcessed
-                                                      ? Colors.green.shade800
-                                                      : Colors.orange.shade800,
-                                                ),
-                                                const SizedBox(width: 3),
                                                 Text(
-                                                  isProcessed
-                                                      ? 'Geprüft'
-                                                      : 'Nicht geprüft',
+                                                  displayTitle,
+                                                  style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      fontSize: 14),
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  '${door.roomDesignation.isNotEmpty ? door.roomDesignation : "Ohne Raumbeschreibung"} • Alias: ${door.doorAlias}',
                                                   style: TextStyle(
-                                                    color: isProcessed
-                                                        ? Colors.green.shade800
-                                                        : Colors
-                                                            .orange.shade800,
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.bold,
-                                                  ),
+                                                      color:
+                                                          Colors.grey.shade700,
+                                                      fontSize: 12),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                 ),
                                               ],
                                             ),
                                           ),
-                                          if (door.errorCount > 0)
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
+                                          const SizedBox(width: 8),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: [
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: isProcessed
+                                                      ? Colors.green.shade50
+                                                      : Colors.orange.shade50,
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  border: Border.all(
+                                                    color: isProcessed
+                                                        ? Colors.green.shade400
+                                                        : Colors
+                                                            .orange.shade400,
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      isProcessed
+                                                          ? Icons.check_circle
+                                                          : Icons
+                                                              .pending_actions,
+                                                      size: 11,
+                                                      color: isProcessed
+                                                          ? Colors
+                                                              .green.shade800
+                                                          : Colors
+                                                              .orange.shade800,
+                                                    ),
+                                                    const SizedBox(width: 3),
+                                                    Text(
+                                                      isProcessed
+                                                          ? 'Geprüft'
+                                                          : 'Nicht geprüft',
+                                                      style: TextStyle(
+                                                        color: isProcessed
+                                                            ? Colors
+                                                                .green.shade800
+                                                            : Colors.orange
+                                                                .shade800,
+                                                        fontSize: 10,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (door.errorCount > 0)
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
                                                       horizontal: 8,
                                                       vertical: 4),
-                                              margin: const EdgeInsets.only(
-                                                  right: 8),
-                                              decoration: BoxDecoration(
-                                                color: Colors.orange.shade50,
-                                                borderRadius:
-                                                    BorderRadius.circular(12),
-                                                border: Border.all(
+                                                  decoration: BoxDecoration(
                                                     color:
-                                                        Colors.orange.shade200),
-                                              ),
-                                              child: Text(
-                                                '${door.errorCount} Mängel',
-                                                style: const TextStyle(
-                                                    color: Colors.orange,
+                                                        Colors.orange.shade50,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            12),
+                                                    border: Border.all(
+                                                        color: Colors
+                                                            .orange.shade200),
+                                                  ),
+                                                  child: Text(
+                                                    '${door.errorCount} Mängel',
+                                                    style: const TextStyle(
+                                                        color: Colors.orange,
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.bold),
+                                                  ),
+                                                ),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 4),
+                                                decoration: BoxDecoration(
+                                                  color: isNew
+                                                      ? Colors.green.shade100
+                                                      : Colors.blue.shade100,
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                                child: Text(
+                                                  isNew
+                                                      ? 'Neu'
+                                                      : 'Aktualisiert',
+                                                  style: TextStyle(
+                                                    color: isNew
+                                                        ? Colors.green.shade900
+                                                        : Colors.blue.shade900,
                                                     fontSize: 11,
                                                     fontWeight:
-                                                        FontWeight.bold),
+                                                        FontWeight.bold,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 4),
-                                            decoration: BoxDecoration(
-                                              color: isNew
-                                                  ? Colors.green.shade100
-                                                  : Colors.blue.shade100,
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                            ),
-                                            child: Text(
-                                              isNew ? 'Neu' : 'Aktualisiert',
-                                              style: TextStyle(
-                                                color: isNew
-                                                    ? Colors.green.shade900
-                                                    : Colors.blue.shade900,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
+                                            ],
                                           ),
                                         ],
                                       ),
@@ -572,7 +641,7 @@ class ImportReportDialog extends StatelessWidget {
                           onPressed: () async {
                             final text = audit.generateFormattedReportText();
                             final defaultName =
-                                '${FileExportHelper.sanitizePathComponent(audit.jobNumber, fallback: "migration")}_audit_${DateFormat("yyyyMMdd_HHmmss").format(DateTime.now())}.txt';
+                                '${FileExportHelper.sanitizePathComponent(audit.jobNumber, fallback: "migration")}_audit_${DateFormat("ddMMyyyy_HHmmss").format(DateTime.now())}.txt';
                             await FileExportHelper.saveFileSafely(
                               defaultFileName: defaultName,
                               dialogTitle: 'Migrationsbericht speichern',
@@ -732,7 +801,7 @@ class ImportReportDialog extends StatelessWidget {
                                               BorderRadius.circular(6),
                                         ),
                                         child: Text(
-                                          '${entry.value} Türen',
+                                          '${entry.value} $assetLabelPlural',
                                           style: TextStyle(
                                               fontWeight: FontWeight.bold,
                                               fontSize: 11,
@@ -752,7 +821,7 @@ class ImportReportDialog extends StatelessWidget {
                         if (audit.placeholderSampleDoors.isNotEmpty) ...[
                           const SizedBox(height: 6),
                           Text(
-                            'Beispiel betroffene Türen: ${audit.placeholderSampleDoors.join(', ')}',
+                            'Beispiel betroffene $assetLabelPlural: ${audit.placeholderSampleDoors.join(', ')}',
                             style: TextStyle(
                                 fontSize: 11,
                                 color: Colors.grey.shade700,
@@ -817,6 +886,12 @@ class ImportReportDialog extends StatelessWidget {
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
         final item = report.fileReports[index];
+        final String fileAsset = item.assetType.isNotEmpty
+            ? item.assetType
+            : report.effectiveAssetType;
+        final String fileAssetPlural =
+            AssetTypeHelper.getLabel(fileAsset, plural: true);
+
         final isError = item.status.contains('Fehler') ||
             item.status.contains('Übersprungen');
         final hasConflicts = item.status.contains('Konflikte');
@@ -869,19 +944,29 @@ class ImportReportDialog extends StatelessWidget {
                 ],
               ),
             ),
-            trailing: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: statusColor.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: statusColor.withValues(alpha: 0.4)),
-              ),
-              child: Text(
-                item.status,
-                style: TextStyle(
-                    color: statusColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 11),
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: Tooltip(
+                message: item.status,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border:
+                        Border.all(color: statusColor.withValues(alpha: 0.4)),
+                  ),
+                  child: Text(
+                    item.status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: statusColor,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11),
+                  ),
+                ),
               ),
             ),
             children: [
@@ -894,10 +979,10 @@ class ImportReportDialog extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _buildFileStat('Neugeschafene Türen',
-                            '+${item.newDoorsCount}', Colors.indigo),
-                        _buildFileStat('Aktualisierte Türen',
-                            '${item.updatedDoorsCount}', Colors.blue),
+                        _buildFileStat('Neugeschaffene $fileAssetPlural',
+                            '+${item.newItemsCount}', Colors.indigo),
+                        _buildFileStat('Aktualisierte $fileAssetPlural',
+                            '${item.updatedItemsCount}', Colors.blue),
                         _buildFileStat('Mängel', '${item.defectsRecordedCount}',
                             Colors.orange),
                         _buildFileStat('Fotos / Anhänge',
@@ -921,7 +1006,7 @@ class ImportReportDialog extends StatelessWidget {
                                 size: 14, color: Colors.amber.shade900),
                             const SizedBox(width: 4),
                             Text(
-                              '${item.unprocessedDoors.length} Tür(en) nicht geprüft / offen im Paket',
+                              '${item.unprocessedDoors.length} $fileAssetPlural nicht geprüft / offen im Paket',
                               style: TextStyle(
                                   color: Colors.amber.shade900,
                                   fontSize: 11,
@@ -933,8 +1018,8 @@ class ImportReportDialog extends StatelessWidget {
                     ],
                     if (item.doorChanges.isNotEmpty) ...[
                       const SizedBox(height: 12),
-                      const Text('Enthaltene Türen:',
-                          style: TextStyle(
+                      Text('Enthaltene $fileAssetPlural:',
+                          style: const TextStyle(
                               fontWeight: FontWeight.w600, fontSize: 12)),
                       const SizedBox(height: 6),
                       Container(
@@ -949,6 +1034,20 @@ class ImportReportDialog extends StatelessWidget {
                           itemCount: item.doorChanges.length,
                           itemBuilder: (context, dIdx) {
                             final door = item.doorChanges[dIdx];
+                            final itemSing = AssetTypeHelper.getLabel(
+                                door.assetType,
+                                plural: false);
+                            final dNum = door.doorNumber.isNotEmpty
+                                ? door.doorNumber
+                                : door.doorAlias;
+                            final formattedName = dNum
+                                    .toLowerCase()
+                                    .contains(itemSing.toLowerCase())
+                                ? dNum
+                                : '$itemSing $dNum';
+                            final roomStr = door.roomDesignation.isNotEmpty
+                                ? ' (${door.roomDesignation})'
+                                : '';
                             return Padding(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 4),
@@ -956,7 +1055,7 @@ class ImportReportDialog extends StatelessWidget {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '• ${door.doorNumber.isNotEmpty ? "Tür ${door.doorNumber}" : door.doorAlias} (${door.roomDesignation})',
+                                      '• $formattedName$roomStr',
                                       style: const TextStyle(fontSize: 12),
                                     ),
                                   ),
@@ -1015,8 +1114,13 @@ class ImportReportDialog extends StatelessWidget {
         children: [
           Icon(icon, size: 12, color: Colors.grey.shade700),
           const SizedBox(width: 4),
-          Text(label,
-              style: TextStyle(fontSize: 11, color: Colors.grey.shade800)),
+          Flexible(
+            child: Text(
+              label,
+              softWrap: true,
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade800),
+            ),
+          ),
         ],
       ),
     );

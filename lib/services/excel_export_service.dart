@@ -6,6 +6,8 @@ import 'package:excel/excel.dart';
 import 'package:path/path.dart' as p;
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
+import 'package:wartungstool/utils/building_section_helper.dart';
+import 'package:wartungstool/utils/date_format_helper.dart';
 
 class ExcelExportService {
   /// Wraps text to a maximum line length at word boundaries.
@@ -257,6 +259,20 @@ class ExcelExportService {
     32: 6.55,  // Vollpanik (Standflügel)
     33: 9.11,  // Tür einschl. Komponenten in ordentlicher Funktion
   };
+
+  /// Calibrated standard column widths matching reference templates for windows
+  static const Map<int, double> _windowColWidths = {
+    0: 11.44, // Fenster Nr.
+    1: 8.00,  // Etage
+    2: 14.22, // Raum Nr.
+    3: 20.44, // Sonstiges
+    4: 16.00, // Fenstertyp (Dreh/Drehkipp DIN links/rechts)
+    5: 14.22, // Material (Alu/Kunststoff/Holz)
+    6: 16.00, // Flügelabmaße (Breite x Höhe Flügeltiefe)
+    7: 20.44, // Beschläge (Hersteller ArtikelNr.)
+    8: 9.11,  // Fenster in Ordnung
+    9: 9.11,  // Raffstore in Ordnung
+  };
   static const double _defectColWidth = 5.78;
   static const double _notesColWidth = 52.22;
 
@@ -268,8 +284,20 @@ class ExcelExportService {
       throw Exception('Inspektionsdaten nicht gefunden.');
     }
 
-    final excel = Excel.createExcel();
     final insp = data['inspection'] as Map<String, dynamic>;
+    final isRwa = (insp['assetType']?.toString().toLowerCase() == 'rwa') ||
+        (data['rwaSystems'] != null && (data['rwaSystems'] as List).isNotEmpty);
+    if (isRwa) {
+      return exportSingleRwaInspection(inspectionId, outputPath, data: data);
+    }
+
+    final isWindow = (insp['assetType']?.toString().toLowerCase() == 'window') ||
+        (data['windows'] != null && (data['windows'] as List).isNotEmpty);
+    if (isWindow) {
+      return exportSingleWindowInspection(inspectionId, outputPath, data: data);
+    }
+
+    final excel = Excel.createExcel();
     final doors = List<Map<String, dynamic>>.from(data['doors'] as List<Map<String, dynamic>>);
 
     // Sort doors ascending by Pos. (pos)
@@ -283,9 +311,13 @@ class ExcelExportService {
     });
 
     final String clientName = _cleanText(insp['clientName']);
-    final String dateStr = _cleanText(insp['date']);
+    final String dateStr = _formatDateValue(insp['date']);
     final String jobNumber = _cleanText(insp['jobNumber']);
     final String objectAddress = _cleanText(insp['objectAddress']);
+    final String buildingSection = _cleanText(insp['buildingSection']);
+    final String displayObjectAddress =
+        BuildingSectionHelper.appendSectionToAddress(
+            objectAddress, buildingSection);
     final String projectNumber = _cleanText(insp['projectNumber']);
     final String contactPerson = _cleanText(insp['contactPerson']);
     final String inspectorName = _cleanText(insp['inspectorName']);
@@ -442,7 +474,7 @@ class ExcelExportService {
       sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = blankHeaderStyle;
     }
 
-    final metaText = 'Kunde: $clientName | Objekt: $objectAddress | Datum: $dateStr | Auftragsnr.: $jobNumber | Projekt: $projectNumber | Kontakt Person vor Ort: $contactPerson | Service Techniker: $inspectorName';
+    final metaText = 'Kunde: $clientName | Objekt: $displayObjectAddress | Datum: $dateStr | Auftragsnr.: $jobNumber | Projekt: $projectNumber | Kontakt Person vor Ort: $contactPerson | Service Techniker: $inspectorName';
     final int metaMergeEnd = (sortedDefectKeys.isNotEmpty) ? 24 : 32;
     for (int c = 0; c <= metaMergeEnd; c++) {
       _setCell(
@@ -996,7 +1028,11 @@ class ExcelExportService {
     return null;
   }
 
-  static List<int> _injectPrintHeaderAndLogo(List<int> xlsxBytes, {String sheetName = ''}) {
+  static List<int> _injectPrintHeaderAndLogo(
+    List<int> xlsxBytes, {
+    String sheetName = '',
+    String headerTitle = 'Prüfprotokol Türen',
+  }) {
     try {
       final archive = ZipDecoder().decodeBytes(xlsxBytes);
       final newArchive = Archive();
@@ -1086,8 +1122,8 @@ class ExcelExportService {
           }
 
           final headerText = hasLogo
-              ? '&amp;L&amp;14&amp;&quot;-,Fett&quot;Prüfprotokol Türen&amp;R&amp;G'
-              : '&amp;L&amp;14&amp;&quot;-,Fett&quot;Prüfprotokol Türen';
+              ? '&amp;L&amp;14&amp;&quot;-,Fett&quot;$headerTitle&amp;R&amp;G'
+              : '&amp;L&amp;14&amp;&quot;-,Fett&quot;$headerTitle';
 
           // Landscape Fit-to-1-page-wide setup matching master template
           final printSetupXml =
@@ -1196,6 +1232,1641 @@ class ExcelExportService {
       print('Warning: Failed to inject print header/logo: $e');
       return xlsxBytes;
     }
+  }
+
+  static const List<String> _defaultRwaChecklistItems = [
+    'RWA-Klappen',
+    'Antriebe',
+    'Verriegelung',
+    'Beschläge',
+    'Feuertaster',
+    'Lüftungstaster',
+    'Rauch/wärmemelder',
+    'Rauchabzugszentrale',
+    'Notstrombatterie',
+    'Anlage ausgelöst',
+    'Anlage geschlossen',
+    'Fremdansteuerung',
+  ];
+
+  /// Populates a worksheet with a single RWA-Anlage inspection formatted 1:1
+  /// after the customer reference template ("Checkliste für Wartung - RWA-Anlagen").
+  /// Returns the 1-based index of the last populated row (33 for the standard 12 items).
+  static int _populateRwaSheet(
+    Sheet sheet,
+    Map<String, dynamic> insp,
+    Map<String, dynamic> rwa,
+  ) {
+    final borderThin = Border(
+      borderStyle: BorderStyle.Thin,
+      borderColorHex: ExcelColor.fromHexString('#000000'),
+    );
+    final borderMedium = Border(
+      borderStyle: BorderStyle.Medium,
+      borderColorHex: ExcelColor.fromHexString('#000000'),
+    );
+
+    final fontBlack = ExcelColor.fromHexString('#000000');
+    final fontRed = ExcelColor.fromHexString('#FF0000');
+    final fillWhite = ExcelColor.fromHexString('#FFFFFF');
+    // Reference fill: theme="0" tint="-0.15" => #D9D9D9
+    final fillGray = ExcelColor.fromHexString('#D9D9D9');
+    final arial = getFontFamily(FontFamily.Arial);
+
+    // ── Reference CellStyles ────────────────────────────────────────────────
+    // Row 1 ("Objekt:"): seamless box across A1:C1 (no divider between A1 and B1)
+    final objLabelStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 12,
+      bold: true,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Top,
+      leftBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final objValueLeftStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 12,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final objValueRightStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 12,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+      rightBorder: borderThin,
+    );
+
+    // Row 2 ("RWA-System:"): grey header strip (#D9D9D9)
+    final rwaSysLabelStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      bold: true,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillGray,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final rwaSysValueLeftStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillGray,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      leftBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final rwaSysValueRightStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillGray,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+
+    // Rows 3..14: System property rows (thin grid, merged B:C)
+    final propLabelStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final propValueLeftStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      leftBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final propValueRightStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+
+    // Row 15: Bottom spacer row of top block with MEDIUM bottom border
+    final sepRowLabelStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderMedium,
+    );
+    final sepRowLeftStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderMedium,
+    );
+    final sepRowRightStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderMedium,
+    );
+
+    // Row 16: Checklist header ("Einrichtung | Ergebnis | Anmerkungen")
+    final checklistHeaderStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      bold: true,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillGray,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderMedium,
+      bottomBorder: borderThin,
+    );
+
+    // Rows 17..31: Checklist data & empty rows
+    final checklistNameStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final checklistResultStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      bold: true,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final checklistResultDefectStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      bold: true,
+      fontColorHex: fontRed,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final checklistNoteStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final checklistNoteDefectStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontRed,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final checklistEmptyCellStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+
+    // Footer label row (Row 32): grey #D9D9D9, NO bottom border (joins with Row 33)
+    final footerLabelColAStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillGray,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Top,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+    );
+    final footerLabelLeftStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillGray,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Top,
+      leftBorder: borderThin,
+      topBorder: borderThin,
+    );
+    final footerLabelRightStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillGray,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Top,
+      rightBorder: borderThin,
+      topBorder: borderThin,
+    );
+
+    // Footer value/signature row (Row 33): white, NO top border (joins with Row 32)
+    final footerValueColAStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      leftBorder: borderThin,
+      rightBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final footerValueLeftStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      textWrapping: TextWrapping.WrapText,
+      leftBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+    final footerValueRightStyle = CellStyle(
+      fontFamily: arial,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      rightBorder: borderThin,
+      bottomBorder: borderThin,
+    );
+
+    int estimateLines(String text, int charsPerLine) {
+      if (text.isEmpty) return 1;
+      int total = 0;
+      for (final line in text.split('\n')) {
+        total += max(1, (line.length / charsPerLine).ceil());
+      }
+      return total;
+    }
+
+    void writeMergedBC({
+      required int row,
+      required String colAText,
+      required String colBText,
+      required CellStyle styleA,
+      required CellStyle styleB,
+      required CellStyle styleC,
+    }) {
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: row))
+        ..value = TextCellValue(colAText)
+        ..cellStyle = styleA;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: row))
+        ..value = TextCellValue(colBText)
+        ..cellStyle = styleB;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: row))
+        ..value = TextCellValue('')
+        ..cellStyle = styleC;
+
+      sheet.merge(
+        CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: row),
+        CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: row),
+        customValue: TextCellValue(colBText),
+      );
+
+      // Re-apply left/right border styles on both ends of the merged range
+      sheet
+          .cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: row))
+          .cellStyle = styleB;
+      sheet
+          .cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: row))
+          .cellStyle = styleC;
+    }
+
+    // ── Row 1 (index 0): Objekt ─────────────────────────────────────────────
+    String objText = _cleanText(rwa['objectAddress']);
+    if (objText.isEmpty) {
+      objText = _cleanText(insp['objectAddress']);
+    }
+    final buildingSection = _cleanText(insp['buildingSection']);
+    final building = _cleanText(rwa['building']);
+    final floor = _cleanText(rwa['floor']);
+    final room = _cleanText(rwa['room']);
+    final locExtras = <String>[];
+    if (buildingSection.isNotEmpty &&
+        !objText.toLowerCase().contains(buildingSection.toLowerCase()) &&
+        !building.toLowerCase().contains(buildingSection.toLowerCase())) {
+      locExtras.add(buildingSection);
+    }
+    if (building.isNotEmpty &&
+        !objText.toLowerCase().contains(building.toLowerCase())) {
+      locExtras.add(building);
+    }
+    if (floor.isNotEmpty &&
+        !objText.toLowerCase().contains(floor.toLowerCase())) {
+      locExtras.add(floor);
+    }
+    if (room.isNotEmpty &&
+        !objText.toLowerCase().contains(room.toLowerCase())) {
+      locExtras.add(room);
+    }
+    if (locExtras.isNotEmpty) {
+      objText = objText.isNotEmpty
+          ? '$objText\n${locExtras.join(' | ')}'
+          : locExtras.join(' | ');
+    }
+
+    writeMergedBC(
+      row: 0,
+      colAText: 'Objekt:',
+      colBText: objText,
+      styleA: objLabelStyle,
+      styleB: objValueLeftStyle,
+      styleC: objValueRightStyle,
+    );
+    sheet.setRowHeight(0, max(30.0, estimateLines(objText, 50) * 16.5));
+
+    // ── Row 2 (index 1): RWA-System ─────────────────────────────────────────
+    final systemTypeText = _cleanText(rwa['systemType']).isNotEmpty
+        ? _cleanText(rwa['systemType'])
+        : 'elektromotorisch';
+    writeMergedBC(
+      row: 1,
+      colAText: 'RWA-System:',
+      colBText: systemTypeText,
+      styleA: rwaSysLabelStyle,
+      styleB: rwaSysValueLeftStyle,
+      styleC: rwaSysValueRightStyle,
+    );
+    sheet.setRowHeight(1, 19.95);
+
+    // ── Rows 3..13 (indices 2..12): 11 System Properties in Reference Order ─
+    String specOrDash(dynamic val) {
+      final s = _cleanText(val);
+      return s.isEmpty ? '-' : s;
+    }
+
+    final systemProps = <List<String>>[
+      ['Zentrale Typ', specOrDash(rwa['centralType'])],
+      ['Feuertaster', specOrDash(rwa['fireButtonSpec'])],
+      ['Rauch/Wärmemelder', specOrDash(rwa['smokeDetectorSpec'])],
+      ['Antriebe', specOrDash(rwa['actuatorSpec'])],
+      ['Lüftungstaster', specOrDash(rwa['ventilationButtonSpec'])],
+      ['Notstrombatterie', specOrDash(rwa['emergencyPowerSpec'])],
+      ['CO2- Flaschen', specOrDash(rwa['co2BottleSpec'])],
+      ['Thermoflasche', specOrDash(rwa['thermalBottleSpec'])],
+      ['RWA-Klappen', specOrDash(rwa['rwaFlapSpec'])],
+      ['Lüftungsklappen', specOrDash(rwa['ventilationFlapSpec'])],
+      ['Dämpfer', specOrDash(rwa['damperSpec'])],
+    ];
+
+    int rowIdx = 2;
+    for (final prop in systemProps) {
+      writeMergedBC(
+        row: rowIdx,
+        colAText: prop[0],
+        colBText: prop[1],
+        styleA: propLabelStyle,
+        styleB: propValueLeftStyle,
+        styleC: propValueRightStyle,
+      );
+      final lines = estimateLines(prop[1], 55);
+      sheet.setRowHeight(rowIdx, max(19.95, lines * 15.0));
+      rowIdx++;
+    }
+
+    // ── Rows 14 & 15 (indices 13 & 14): 2 Framed Spacer Rows (Row 15 = medium bottom) ─
+    writeMergedBC(
+      row: rowIdx,
+      colAText: '',
+      colBText: '',
+      styleA: propLabelStyle,
+      styleB: propValueLeftStyle,
+      styleC: propValueRightStyle,
+    );
+    sheet.setRowHeight(rowIdx, 19.95);
+    rowIdx++;
+
+    writeMergedBC(
+      row: rowIdx,
+      colAText: '',
+      colBText: '',
+      styleA: sepRowLabelStyle,
+      styleB: sepRowLeftStyle,
+      styleC: sepRowRightStyle,
+    );
+    sheet.setRowHeight(rowIdx, 19.95);
+    rowIdx++;
+
+    // ── Row 16 (index 15): Checklist Header (grey #D9D9D9, medium top border) ─
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+      ..value = TextCellValue('Einrichtung')
+      ..cellStyle = checklistHeaderStyle;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+      ..value = TextCellValue('Ergebnis')
+      ..cellStyle = checklistHeaderStyle;
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+      ..value = TextCellValue('Anmerkungen')
+      ..cellStyle = checklistHeaderStyle;
+    sheet.setRowHeight(rowIdx, 24.0);
+    rowIdx++;
+
+    // ── Rows 17..28: Checklist Items ────────────────────────────────────────
+    final rawSettings = List<Map<String, dynamic>>.from(
+        rwa['settings'] as List<dynamic>? ?? []);
+    final settings = rawSettings.isNotEmpty
+        ? rawSettings
+        : _defaultRwaChecklistItems
+            .map((name) => <String, dynamic>{
+                  'settingName': name,
+                  'result': 'OK',
+                  'rawResult': 'I.O',
+                  'annotation': '',
+                })
+            .toList();
+    final errors =
+        List<Map<String, dynamic>>.from(rwa['errors'] as List<dynamic>? ?? []);
+
+    for (final s in settings) {
+      final sName = _cleanText(s['settingName']);
+      final res = _cleanText(s['result']).toUpperCase();
+      final storedRaw = _cleanText(s['rawResult']);
+      final displayRes = storedRaw.isNotEmpty
+          ? storedRaw
+          : (res == 'DEFECT'
+              ? 'X'
+              : (res == 'NOT_PRESENT' ? 'n.v' : 'I.O'));
+      var annotation = _cleanText(s['annotation']);
+
+      final matchingErrors = errors
+          .where((e) =>
+              _cleanText(e['settingName']).toLowerCase() == sName.toLowerCase())
+          .toList();
+      if (matchingErrors.isNotEmpty) {
+        final errNotes = matchingErrors.map((e) {
+          final code = _cleanText(e['errorCode']);
+          final note = _cleanText(e['notes']);
+          final desc = _cleanText(e['errorDesc']);
+          final detail = note.isNotEmpty ? note : desc;
+          if (code.isNotEmpty && detail.isNotEmpty) return '$code: $detail';
+          return detail.isNotEmpty ? detail : code;
+        }).where((t) => t.isNotEmpty).join('; ');
+        if (errNotes.isNotEmpty && !annotation.contains(errNotes)) {
+          annotation =
+              annotation.isNotEmpty ? '$annotation ($errNotes)' : errNotes;
+        }
+      }
+
+      final isDefect = res == 'DEFECT' ||
+          displayRes.toLowerCase() == 'x' ||
+          matchingErrors.isNotEmpty;
+
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+        ..value = TextCellValue(sName)
+        ..cellStyle = checklistNameStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+        ..value = TextCellValue(displayRes)
+        ..cellStyle =
+            isDefect ? checklistResultDefectStyle : checklistResultStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+        ..value = TextCellValue(annotation)
+        ..cellStyle = isDefect ? checklistNoteDefectStyle : checklistNoteStyle;
+
+      final lines = max(
+        estimateLines(sName, 20),
+        estimateLines(annotation, 46),
+      );
+      sheet.setRowHeight(rowIdx, max(24.0, lines * 15.5));
+      rowIdx++;
+    }
+
+    // ── Rows 29..31: 3 Empty Framed Checklist Rows (matching reference) ─────
+    for (int extra = 0; extra < 3; extra++) {
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = checklistNameStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = checklistEmptyCellStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
+        ..value = TextCellValue('')
+        ..cellStyle = checklistEmptyCellStyle;
+      sheet.setRowHeight(rowIdx, 24.0);
+      rowIdx++;
+    }
+
+    // ── Row 32: Footer Labels ("Prüfdatum:" | "Unterschrift Prüfer:") ───────
+    writeMergedBC(
+      row: rowIdx,
+      colAText: 'Prüfdatum:',
+      colBText: 'Unterschrift Prüfer:',
+      styleA: footerLabelColAStyle,
+      styleB: footerLabelLeftStyle,
+      styleC: footerLabelRightStyle,
+    );
+    sheet.setRowHeight(rowIdx, 15.0);
+    rowIdx++;
+
+    // ── Row 33: Footer Values (German Date | Signature / Inspector Box) ─────
+    final formattedDate = _formatDateValue(insp['date']);
+    final inspector = _cleanText(insp['inspectorName']).isNotEmpty
+        ? _cleanText(insp['inspectorName'])
+        : _cleanText(insp['clientName']);
+
+    writeMergedBC(
+      row: rowIdx,
+      colAText: formattedDate,
+      colBText: inspector,
+      styleA: footerValueColAStyle,
+      styleB: footerValueLeftStyle,
+      styleC: footerValueRightStyle,
+    );
+    sheet.setRowHeight(rowIdx, 35.55);
+    rowIdx++;
+
+    // Exact column widths from reference template: A=22.22, B=9.55, C=51.22
+    sheet.setColumnWidth(0, 22.22);
+    sheet.setColumnWidth(1, 9.55);
+    sheet.setColumnWidth(2, 51.22);
+
+    return rowIdx; // 1-based last row count (33 for standard 12 items)
+  }
+
+  /// Post-processes an RWA Excel workbook archive to apply exact A4 portrait print
+  /// setup, margins, print area, borders/fills flags, and header ("Checkliste für
+  /// Wartung - RWA-Anlagen" + company logo) to every RWA worksheet.
+  static List<int> _injectRwaPrintSetupAndLogo(
+    List<int> xlsxBytes, {
+    required List<Map<String, dynamic>> sheetSpecs,
+  }) {
+    try {
+      final archive = ZipDecoder().decodeBytes(xlsxBytes);
+      final newArchive = Archive();
+
+      final logoBytes = _getLogoBytes();
+      final hasLogo = logoBytes != null && logoBytes.isNotEmpty;
+
+      // Map worksheet XML path -> {index, sheetName, lastRow}
+      final Map<String, Map<String, dynamic>> sheetFileMap = {};
+      for (int i = 0; i < sheetSpecs.length; i++) {
+        sheetFileMap['xl/worksheets/sheet${i + 1}.xml'] = {
+          'localSheetId': i,
+          'sheetName': sheetSpecs[i]['sheetName'] as String,
+          'lastRow': sheetSpecs[i]['lastRow'] as int,
+        };
+      }
+
+      for (final file in archive.files) {
+        if (!file.isFile) continue;
+        final name = file.name;
+
+        if (name.startsWith('xl/drawings/drawing')) {
+          continue;
+        }
+
+        if (name == '[Content_Types].xml') {
+          var xmlStr = utf8.decode(file.content as List<int>);
+          xmlStr = xmlStr.replaceAll(
+            RegExp(r'<Override[^>]*PartName="/xl/drawings/drawing[^"]*"[^>]*/>'),
+            '',
+          );
+          if (hasLogo && !xmlStr.contains('Extension="vml"')) {
+            xmlStr = xmlStr.replaceFirst(
+              '</Types>',
+              '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
+              '<Default Extension="png" ContentType="image/png"/></Types>',
+            );
+          }
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (name == 'xl/styles.xml') {
+          var xmlStr = utf8.decode(file.content as List<int>);
+          // Ensure applyBorder, applyFont, applyFill flags are explicitly set
+          xmlStr = xmlStr.replaceAllMapped(
+            RegExp(r'<xf\b([^>]*?)(/?)>'),
+            (m) {
+              var attrs = m.group(1)!;
+              final slash = m.group(2)!;
+              if (RegExp(r'borderId="([1-9]\d*)"').hasMatch(attrs) &&
+                  !attrs.contains('applyBorder=')) {
+                attrs += ' applyBorder="1"';
+              }
+              if (RegExp(r'fontId="([1-9]\d*)"').hasMatch(attrs) &&
+                  !attrs.contains('applyFont=')) {
+                attrs += ' applyFont="1"';
+              }
+              if (RegExp(r'fillId="([1-9]\d*)"').hasMatch(attrs) &&
+                  !attrs.contains('applyFill=')) {
+                attrs += ' applyFill="1"';
+              }
+              return '<xf$attrs$slash>';
+            },
+          );
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (sheetFileMap.containsKey(name)) {
+          var xmlStr = utf8.decode(file.content as List<int>);
+
+          xmlStr = xmlStr.replaceAll(RegExp(r'<drawing[^>]*/>'), '');
+          xmlStr = xmlStr.replaceAll(RegExp(r'<pageMargins[^>]*/>'), '');
+          xmlStr = xmlStr.replaceAll(
+              RegExp(r'<headerFooter[\s\S]*?</headerFooter>'), '');
+          xmlStr = xmlStr.replaceAll(RegExp(r'<legacyDrawingHF[^>]*/>'), '');
+          xmlStr = xmlStr.replaceAll(RegExp(r'<pageSetup[^>]*/>'), '');
+
+          const sheetPrXml = '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>';
+          if (xmlStr.contains('<sheetPr>')) {
+            xmlStr = xmlStr.replaceFirst(
+                '<sheetPr>', '<sheetPr><pageSetUpPr fitToPage="1"/>');
+          } else if (xmlStr.contains('<sheetPr/>')) {
+            xmlStr = xmlStr.replaceFirst('<sheetPr/>', sheetPrXml);
+          } else if (xmlStr.contains('<dimension')) {
+            xmlStr = xmlStr.replaceFirst('<dimension', '$sheetPrXml<dimension');
+          } else {
+            xmlStr = xmlStr.replaceFirstMapped(
+              RegExp(r'<worksheet\b[^>]*>'),
+              (m) => '${m.group(0)}$sheetPrXml',
+            );
+          }
+
+          final headerText = hasLogo
+              ? '&amp;L&amp;&quot;Arial,Fett&quot;&amp;12Checkliste für Wartung - RWA-Anlagen&amp;R&amp;G'
+              : '&amp;L&amp;&quot;Arial,Fett&quot;&amp;12Checkliste für Wartung - RWA-Anlagen';
+
+          // Exact A4 portrait setup & margins from reference RWA template
+          final printSetupXml =
+              '<pageMargins left="0.98425196850393704" right="0.39370078740157483" '
+              'top="0.86614173228346458" bottom="0.39370078740157483" '
+              'header="0.31496062992125984" footer="0.15748031496062992"/>'
+              '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/>'
+              '<headerFooter scaleWithDoc="0"><oddHeader>$headerText</oddHeader></headerFooter>'
+              '${hasLogo ? '<legacyDrawingHF r:id="rId1"/>' : ''}';
+
+          xmlStr =
+              xmlStr.replaceFirst('</worksheet>', '$printSetupXml</worksheet>');
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (name == 'xl/workbook.xml') {
+          var xmlStr = utf8.decode(file.content as List<int>);
+          final definedNamesBuf = StringBuffer();
+          for (int i = 0; i < sheetSpecs.length; i++) {
+            final sName =
+                (sheetSpecs[i]['sheetName'] as String).replaceAll("'", "''");
+            final lastRow = sheetSpecs[i]['lastRow'] as int;
+            definedNamesBuf.write(
+                '<definedName name="_xlnm.Print_Area" localSheetId="$i">\'$sName\'!\$A\$1:\$C\$$lastRow</definedName>');
+          }
+          final definedNamesXml = definedNamesBuf.toString();
+          if (definedNamesXml.isNotEmpty) {
+            final wrapped = '<definedNames>$definedNamesXml</definedNames>';
+            if (xmlStr.contains('<definedNames/>')) {
+              xmlStr = xmlStr.replaceFirst('<definedNames/>', wrapped);
+            } else if (xmlStr.contains('<definedNames>')) {
+              xmlStr = xmlStr.replaceFirst(
+                  '<definedNames>', '<definedNames>$definedNamesXml');
+            } else if (xmlStr.contains('<calcPr')) {
+              xmlStr = xmlStr.replaceFirst('<calcPr', '$wrapped<calcPr');
+            } else {
+              xmlStr =
+                  xmlStr.replaceFirst('</workbook>', '$wrapped</workbook>');
+            }
+          }
+          final bytes = utf8.encode(xmlStr);
+          newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+        } else if (name.startsWith('xl/worksheets/_rels/sheet') &&
+            name.endsWith('.xml.rels')) {
+          if (hasLogo) {
+            final relsXml =
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>'
+                '</Relationships>';
+            final bytes = utf8.encode(relsXml);
+            newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
+          }
+        } else {
+          newArchive.addFile(file);
+        }
+      }
+
+      if (hasLogo) {
+        for (int i = 0; i < sheetSpecs.length; i++) {
+          final relsPath = 'xl/worksheets/_rels/sheet${i + 1}.xml.rels';
+          if (newArchive.findFile(relsPath) == null) {
+            final relsXml =
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>'
+                '</Relationships>';
+            final bytes = utf8.encode(relsXml);
+            newArchive.addFile(ArchiveFile(relsPath, bytes.length, bytes));
+          }
+        }
+
+        newArchive.addFile(
+            ArchiveFile('xl/media/image1.png', logoBytes.length, logoBytes));
+
+        final vmlXml = '<xml xmlns:v="urn:schemas-microsoft-com:vml"\n'
+            ' xmlns:o="urn:schemas-microsoft-com:office:office"\n'
+            ' xmlns:x="urn:schemas-microsoft-com:office:excel">\n'
+            ' <o:shapelayout v:ext="edit">\n'
+            '  <o:idmap v:ext="edit" data="1"/>\n'
+            ' </o:shapelayout><v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75"\n'
+            '  o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">\n'
+            '  <v:stroke joinstyle="miter"/>\n'
+            '  <v:formulas>\n'
+            '   <v:f eqn="if lineDrawn pixelLineWidth 0"/>\n'
+            '   <v:f eqn="sum @0 1 0"/>\n'
+            '   <v:f eqn="sum 0 0 @1"/>\n'
+            '   <v:f eqn="prod @2 1 2"/>\n'
+            '   <v:f eqn="prod @3 21600 pixelWidth"/>\n'
+            '   <v:f eqn="prod @3 21600 pixelHeight"/>\n'
+            '   <v:f eqn="sum @0 0 1"/>\n'
+            '   <v:f eqn="prod @6 1 2"/>\n'
+            '   <v:f eqn="prod @7 21600 pixelWidth"/>\n'
+            '   <v:f eqn="sum @8 21600 0"/>\n'
+            '   <v:f eqn="prod @7 21600 pixelHeight"/>\n'
+            '   <v:f eqn="sum @10 21600 0"/>\n'
+            '  </v:formulas>\n'
+            '  <v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/>\n'
+            '  <o:lock v:ext="edit" aspectratio="t"/>\n'
+            ' </v:shapetype><v:shape id="RH" o:spid="_x0000_s1025" type="#_x0000_t75"\n'
+            '  style=\'position:absolute;margin-left:0;margin-top:0;width:144pt;height:31.2pt;\n'
+            '  z-index:1\'>\n'
+            '  <v:imagedata o:relid="rId1" o:title="GottsbergLogo"/>\n'
+            '  <o:lock v:ext="edit" rotation="t"/>\n'
+            ' </v:shape></xml>';
+        final vmlBytes = utf8.encode(vmlXml);
+        newArchive.addFile(
+            ArchiveFile('xl/drawings/vmlDrawing1.vml', vmlBytes.length, vmlBytes));
+
+        final vmlRelsXml =
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>'
+            '</Relationships>';
+        final vmlRelsBytes = utf8.encode(vmlRelsXml);
+        newArchive.addFile(ArchiveFile('xl/drawings/_rels/vmlDrawing1.vml.rels',
+            vmlRelsBytes.length, vmlRelsBytes));
+      }
+
+      final encoded = ZipEncoder().encode(newArchive);
+      return encoded ?? xlsxBytes;
+    } catch (e) {
+      print('Warning: Failed to inject RWA print setup/logo: $e');
+      return xlsxBytes;
+    }
+  }
+
+  /// Exports a single RWA inspection job to an Excel workbook matching the
+  /// exact customer reference template ("Checkliste für Wartung - RWA-Anlagen").
+  static Future<File> exportSingleRwaInspection(
+    int inspectionId,
+    String outputPath, {
+    Map<String, dynamic>? data,
+  }) async {
+    final exportData =
+        data ?? await DatabaseService.getSingleInspectionExportData(inspectionId);
+    if (exportData.isEmpty) {
+      throw Exception('Inspektionsdaten nicht gefunden.');
+    }
+
+    final excel = Excel.createExcel();
+    final insp = exportData['inspection'] as Map<String, dynamic>;
+    final rawRwaSystems = List<Map<String, dynamic>>.from(
+        exportData['rwaSystems'] as List<dynamic>? ?? []);
+    final rwaSystems = rawRwaSystems.isNotEmpty
+        ? rawRwaSystems
+        : <Map<String, dynamic>>[
+            {'objectAddress': insp['objectAddress'] ?? ''}
+          ];
+
+    final String dateStr = _cleanText(insp['date']);
+    final String defaultSheetYear = dateStr.isNotEmpty
+        ? dateStr.split('-').first
+        : DateTime.now().year.toString();
+
+    final defaultSheetName = excel.getDefaultSheet() ?? 'Sheet1';
+    final List<Map<String, dynamic>> sheetSpecs = [];
+
+    for (int i = 0; i < rwaSystems.length; i++) {
+      final rwa = rwaSystems[i];
+      final sheetName = rwaSystems.length == 1
+          ? defaultSheetYear
+          : '${defaultSheetYear}_${i + 1}';
+
+      if (i == 0 && excel.sheets.containsKey(defaultSheetName)) {
+        excel.rename(defaultSheetName, sheetName);
+      }
+      final sheet = excel[sheetName];
+      final lastRow = _populateRwaSheet(sheet, insp, rwa);
+      sheetSpecs.add({
+        'sheetName': sheetName,
+        'lastRow': lastRow,
+      });
+    }
+
+    final rawBytes = excel.save();
+    if (rawBytes == null) {
+      throw Exception('Fehler beim Generieren der Excel-Datei.');
+    }
+
+    final finalBytes = _injectRwaPrintSetupAndLogo(
+      rawBytes,
+      sheetSpecs: sheetSpecs,
+    );
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(finalBytes);
+    return file;
+  }
+
+  /// Exports a single window inspection job to an Excel workbook matching the template layout.
+  static Future<File> exportSingleWindowInspection(
+    int inspectionId,
+    String outputPath, {
+    Map<String, dynamic>? data,
+  }) async {
+    final exportData = data ?? await DatabaseService.getSingleInspectionExportData(inspectionId);
+    if (exportData.isEmpty) {
+      throw Exception('Inspektionsdaten nicht gefunden.');
+    }
+
+    final excel = Excel.createExcel();
+    final insp = exportData['inspection'] as Map<String, dynamic>;
+    final windows = List<Map<String, dynamic>>.from(exportData['windows'] as List<Map<String, dynamic>>? ?? []);
+
+    windows.sort((a, b) {
+      final posA = (a['pos'] as num?)?.toInt();
+      final posB = (b['pos'] as num?)?.toInt();
+      if (posA != null && posB != null && posA != posB) {
+        return posA.compareTo(posB);
+      }
+      final numA = _cleanText(a['windowNumber']);
+      final numB = _cleanText(b['windowNumber']);
+      return numA.compareTo(numB);
+    });
+
+    final String clientName = _cleanText(insp['clientName']);
+    final String dateStr = _formatDateValue(insp['date']);
+    final String jobNumber = _cleanText(insp['jobNumber']);
+    final String objectAddress = _cleanText(insp['objectAddress']);
+    final String buildingSection = _cleanText(insp['buildingSection']);
+    final String displayObjectAddress =
+        BuildingSectionHelper.appendSectionToAddress(
+            objectAddress, buildingSection);
+    final String projectNumber = _cleanText(insp['projectNumber']);
+    final String contactPerson = _cleanText(insp['contactPerson']);
+    final String inspectorName = _cleanText(insp['inspectorName']);
+
+    final String sheetName = dateStr.isNotEmpty
+        ? 'Fensterliste ${dateStr.replaceAll('-', '.')}'
+        : 'Fensterliste';
+    final sheet = excel[sheetName];
+    if (excel.sheets.containsKey('Sheet1')) {
+      excel.delete('Sheet1');
+    }
+
+    // Collect all distinct defects across windows in this inspection
+    final Map<String, String> defectMap = {};
+    for (final w in windows) {
+      final errors = w['errors'] as List<Map<String, dynamic>>? ?? [];
+      for (final e in errors) {
+        final code = _cleanText(e['errorCode'] ?? e['code']);
+        final desc = _cleanText(e['errorDesc'] ?? e['description']);
+        final key = code.isNotEmpty ? code : desc;
+        if (key.isNotEmpty) {
+          String label;
+          if (code.isNotEmpty && desc.isNotEmpty) {
+            if (desc.contains(code)) {
+              label = desc;
+            } else if (RegExp(r'^\d{6,}$').hasMatch(code)) {
+              label = '$desc Art.NR:$code';
+            } else {
+              label = '$code $desc';
+            }
+          } else if (desc.isNotEmpty) {
+            label = desc;
+          } else {
+            label = code;
+          }
+          defectMap[key] = label;
+        }
+      }
+    }
+    final sortedDefectKeys = defectMap.keys.toList()..sort();
+
+    // ── STYLING DEFINITIONS MATCHING TEMPLATES ───────────────────────────
+    final borderThin = Border(borderStyle: BorderStyle.Thin, borderColorHex: ExcelColor.fromHexString('#000000'));
+    final borderThick = Border(borderStyle: BorderStyle.Medium, borderColorHex: ExcelColor.fromHexString('#000000'));
+
+    final fontBlack = ExcelColor.fromHexString('#000000');
+    final fillWhite = ExcelColor.fromHexString('#FFFFFF');
+    final fillSoftBlue = ExcelColor.fromHexString('#DCE6F1');
+    final fillMediumBlue = ExcelColor.fromHexString('#8EA9DB');
+    final fillYellow = ExcelColor.fromHexString('#FFFF00');
+
+    const int fixedCols = 10;
+    final int totalCols = fixedCols + sortedDefectKeys.length + 1;
+    final int notesColIdx = fixedCols + sortedDefectKeys.length;
+
+    final groupDefinitions = <({int start, int end, String label})>[
+      (start: 0, end: 3, label: 'Grundinformationen'),
+      (start: 4, end: 7, label: 'Fensterspezifikationen'),
+      (start: 8, end: 9, label: 'okay'),
+      if (sortedDefectKeys.isNotEmpty)
+        (start: 10, end: 10 + sortedDefectKeys.length - 1, label: ''),
+      (start: notesColIdx, end: notesColIdx, label: 'Anmerkung'),
+    ];
+
+    bool isLeftEdge(int col) => groupDefinitions.any((g) => g.start == col);
+    bool isRightEdge(int col) => groupDefinitions.any((g) => g.end == col);
+
+    // Row 0 Metadata Style (Dicke Rahmenlinien)
+    final metaLeftStyle = CellStyle(
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      horizontalAlign: HorizontalAlign.Left,
+      verticalAlign: VerticalAlign.Bottom,
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+
+    final positionBannerLabelStyle = CellStyle(
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillYellow,
+      horizontalAlign: HorizontalAlign.Right,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+
+    final positionNumberStyle = CellStyle(
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillYellow,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+
+    final blankHeaderStyle = CellStyle(
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+
+    // Row 2 Rotated Column Header Base Style (Centered horizontally with 90° rotation and thick outer borders)
+    CellStyle getRotatedHeaderStyle(int col, {ExcelColor? bg}) {
+      if (bg != null) {
+        return CellStyle(
+          fontSize: 12,
+          rotation: 90,
+          fontColorHex: fontBlack,
+          backgroundColorHex: bg,
+          horizontalAlign: HorizontalAlign.Center,
+          textWrapping: TextWrapping.WrapText,
+          topBorder: borderThick,
+          bottomBorder: borderThick,
+          leftBorder: isLeftEdge(col) ? borderThick : borderThin,
+          rightBorder: isRightEdge(col) ? borderThick : borderThin,
+        );
+      }
+      return CellStyle(
+        fontSize: 12,
+        rotation: 90,
+        fontColorHex: fontBlack,
+        horizontalAlign: HorizontalAlign.Center,
+        textWrapping: TextWrapping.WrapText,
+        topBorder: borderThick,
+        bottomBorder: borderThick,
+        leftBorder: isLeftEdge(col) ? borderThick : borderThin,
+        rightBorder: isRightEdge(col) ? borderThick : borderThin,
+      );
+    }
+
+    final Map<int, double> colWidths = {};
+    final Map<int, int> rowLineCounts = {};
+
+    // Apply template column widths
+    for (int c = 0; c < fixedCols; c++) {
+      colWidths[c] = _windowColWidths[c] ?? 12.0;
+    }
+    for (int i = 0; i < sortedDefectKeys.length; i++) {
+      colWidths[fixedCols + i] = _defectColWidth;
+    }
+    colWidths[notesColIdx] = _notesColWidth;
+
+    // ── ROW 0: Header Row 1 (Metadata Line & Yellow Position Banner - Dicke Rahmenlinien) ─────
+    for (int c = 0; c < totalCols; c++) {
+      _setCell(
+        sheet,
+        colWidths,
+        rowLineCounts,
+        col: c,
+        row: 0,
+        text: '',
+        style: blankHeaderStyle,
+        trackWidth: false,
+      );
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = blankHeaderStyle;
+    }
+
+    final metaText = 'Kunde: $clientName | Objekt: $displayObjectAddress | Datum: $dateStr | Auftragsnr.: $jobNumber | Projekt: $projectNumber | Kontakt Person vor Ort: $contactPerson | Service Techniker: $inspectorName';
+    final int metaMergeEnd = (sortedDefectKeys.isNotEmpty) ? 5 : 9;
+    for (int c = 0; c <= metaMergeEnd; c++) {
+      _setCell(
+        sheet,
+        colWidths,
+        rowLineCounts,
+        col: c,
+        row: 0,
+        text: (c == 0) ? metaText : '',
+        style: metaLeftStyle,
+        trackWidth: false,
+      );
+    }
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
+      CellIndex.indexByColumnRow(columnIndex: metaMergeEnd, rowIndex: 0),
+      customValue: TextCellValue(metaText),
+    );
+    for (int c = 0; c <= metaMergeEnd; c++) {
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = metaLeftStyle;
+    }
+
+    if (sortedDefectKeys.isNotEmpty) {
+      final bannerLabel = jobNumber.isNotEmpty ? 'Mängelbeseitigung $jobNumber, Position:' : 'Angebot, Position:';
+      for (int c = 6; c <= 9; c++) {
+        _setCell(
+          sheet,
+          colWidths,
+          rowLineCounts,
+          col: c,
+          row: 0,
+          text: (c == 6) ? bannerLabel : '',
+          style: positionBannerLabelStyle,
+          trackWidth: false,
+        );
+      }
+      sheet.merge(
+        CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: 0),
+        CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 0),
+        customValue: TextCellValue(bannerLabel),
+      );
+      for (int c = 6; c <= 9; c++) {
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = positionBannerLabelStyle;
+      }
+
+      for (int i = 0; i < sortedDefectKeys.length; i++) {
+        final colIdx = fixedCols + i;
+        _setCell(
+          sheet,
+          colWidths,
+          rowLineCounts,
+          col: colIdx,
+          row: 0,
+          text: '${i + 1}',
+          style: positionNumberStyle,
+          trackWidth: false,
+        );
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: 0)).cellStyle = positionNumberStyle;
+      }
+    }
+
+    // ── ROW 1: Header Row 2 (Group Categories Matching Master Template) ──
+    for (final group in groupDefinitions) {
+      final style = CellStyle(
+        bold: true,
+        fontSize: 10,
+        fontColorHex: fontBlack,
+        horizontalAlign: HorizontalAlign.Center,
+        verticalAlign: VerticalAlign.Center,
+        topBorder: borderThick,
+        bottomBorder: borderThick,
+        leftBorder: borderThick,
+        rightBorder: borderThick,
+      );
+
+      for (int c = group.start; c <= group.end; c++) {
+        final isLeft = (c == group.start);
+        final text = isLeft ? group.label : ' ';
+
+        _setCell(
+          sheet,
+          colWidths,
+          rowLineCounts,
+          col: c,
+          row: 1,
+          text: text,
+          style: style,
+          trackWidth: false,
+        );
+      }
+
+      if (group.end > group.start) {
+        sheet.merge(
+          CellIndex.indexByColumnRow(columnIndex: group.start, rowIndex: 1),
+          CellIndex.indexByColumnRow(columnIndex: group.end, rowIndex: 1),
+          customValue: TextCellValue(group.label),
+        );
+      }
+
+      for (int c = group.start; c <= group.end; c++) {
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 1)).cellStyle = style;
+      }
+    }
+
+    // ── ROW 2: Header Row 3 (90° Rotated Vertical Column Headers) ────────
+    final fixedHeaders = [
+      'Fenster Nr.',
+      'Etage',
+      'Raum Nr.',
+      'Sonstiges',
+      'Fenstertyp\nDreh/Drehkipp\nDIN links/rechts',
+      'Material\nAlu/Kunststoff/Holz',
+      'Flügelabmaße\nBreite x Höhe\nFlügeltiefe',
+      'Beschläge\nHersteller\nArtikelNr.',
+      'Fenster in Ordnung',
+      'Raffstore in Ordnung',
+    ];
+
+    for (int col = 0; col < fixedHeaders.length; col++) {
+      ExcelColor bg = fillWhite;
+      if (col == 8 || col == 9) {
+        bg = fillSoftBlue;
+      } else {
+        bg = fillWhite;
+      }
+
+      final headerStyle = getRotatedHeaderStyle(col, bg: bg);
+      _setCell(
+        sheet,
+        colWidths,
+        rowLineCounts,
+        col: col,
+        row: 2,
+        text: fixedHeaders[col],
+        style: headerStyle,
+        trackWidth: false,
+      );
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 2)).cellStyle = headerStyle;
+    }
+
+    // Rotated Defect Headers (Row 2)
+    for (int i = 0; i < sortedDefectKeys.length; i++) {
+      final colIdx = fixedCols + i;
+      final defectLabel = defectMap[sortedDefectKeys[i]]!;
+      final defectStyle = getRotatedHeaderStyle(colIdx);
+      _setCell(
+        sheet,
+        colWidths,
+        rowLineCounts,
+        col: colIdx,
+        row: 2,
+        text: defectLabel,
+        style: defectStyle,
+        trackWidth: false,
+      );
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: 2)).cellStyle = defectStyle;
+    }
+
+    // Header for Anmerkung column (Row 2 is empty cell under group header)
+    final notesHeaderStyle = CellStyle(
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+    _setCell(
+      sheet,
+      colWidths,
+      rowLineCounts,
+      col: notesColIdx,
+      row: 2,
+      text: '',
+      style: notesHeaderStyle,
+      trackWidth: false,
+    );
+    sheet.cell(CellIndex.indexByColumnRow(columnIndex: notesColIdx, rowIndex: 2)).cellStyle = notesHeaderStyle;
+
+    // ── ROW 3+: Data Rows ────────────────────────────────────────────────
+    int rowIndex = 3;
+    final Map<String, int> defectColumnTotals = {};
+
+    for (int r = 0; r < windows.length; r++) {
+      final w = windows[r];
+      final errors = w['errors'] as List<Map<String, dynamic>>? ?? [];
+      final Map<String, int> windowDefectQtyMap = {};
+      for (final e in errors) {
+        final code = _cleanText(e['errorCode'] ?? e['code']);
+        final desc = _cleanText(e['errorDesc'] ?? e['description']);
+        final key = code.isNotEmpty ? code : desc;
+        final qty = (e['quantity'] as num?)?.toInt() ?? 1;
+        if (key.isNotEmpty) {
+          windowDefectQtyMap[key] = (windowDefectQtyMap[key] ?? 0) + (qty > 0 ? qty : 1);
+        }
+      }
+
+      // Compile window notes including junction notes
+      final List<String> noteParts = [];
+      final jNotes = _cleanNoteText(w['junctionNotes'], 80);
+      final wNotes = _cleanNoteText(w['notes'], 80);
+      if (jNotes.isNotEmpty) {
+        noteParts.add(jNotes);
+      }
+      if (wNotes.isNotEmpty && wNotes != jNotes) {
+        noteParts.add(wNotes);
+      }
+      final combinedNotes = noteParts.join('; ');
+
+      final rawWindowNumVal = _cleanText(w['windowNumber']);
+      final splitWin = Window.splitFloorAndNumber(
+        rawWindowNumVal,
+        fallbackFloor: _cleanText(w['floor']),
+      );
+      final windowNumVal = splitWin.windowNumber;
+      final floorVal = _formatFloor(splitWin.floor);
+      final sonstigesVal = _cleanText(w['roomDesignation']).isNotEmpty
+          ? _cleanText(w['roomDesignation'])
+          : _cleanText(w['sonstiges']);
+
+      final bool isOk = (w['isOK'] == 1 || w['isOK'] == true || w['isOK'] == '1' ||
+                         w['windowFunctionOK'] == 1 || w['windowFunctionOK'] == true || w['windowFunctionOK'] == '1');
+      final okStr = isOk ? 'J' : 'N';
+
+      final bool hasRaffstore = (w['hasRaffstore'] == 1 || w['hasRaffstore'] == true || w['hasRaffstore'] == '1');
+      final bool raffstoreOk = (w['raffstoreOK'] == 1 || w['raffstoreOK'] == true || w['raffstoreOK'] == '1');
+      final String raffstoreStr = hasRaffstore ? (raffstoreOk ? 'Ja' : 'Nein') : '';
+
+      final windowValues = [
+        windowNumVal,
+        floorVal,
+        _cleanText(w['roomNumber'].toString().isNotEmpty ? w['roomNumber'] : '-'),
+        _wrapText(sonstigesVal, 40),
+        _wrapText(_cleanText(w['windowType']), 30),
+        _wrapText(_cleanText(w['material']), 30),
+        _wrapText(_cleanText(w['wingDimensions']), 25),
+        _wrapText(_cleanText(w['fittings']), 30),
+        okStr,
+        raffstoreStr,
+      ];
+
+      final bool isLastWindowRow = (r == windows.length - 1);
+
+      for (int c = 0; c < windowValues.length; c++) {
+        ExcelColor cellBg = fillWhite;
+        if (c == 8) {
+          // Fenster in Ordnung: light blue background for 'J', light-light blue for 'N'
+          cellBg = (okStr == 'J') ? fillMediumBlue : fillSoftBlue;
+        } else if (c == 9) {
+          // Raffstore in Ordnung: light blue for 'Ja', light-light blue for 'Nein', white if empty
+          if (raffstoreStr == 'Ja' || raffstoreStr == 'J') {
+            cellBg = fillMediumBlue;
+          } else if (raffstoreStr == 'Nein' || raffstoreStr == 'N') {
+            cellBg = fillSoftBlue;
+          } else {
+            cellBg = fillWhite;
+          }
+        }
+
+        final cellStyle = CellStyle(
+          fontSize: 10,
+          fontColorHex: fontBlack,
+          backgroundColorHex: cellBg,
+          horizontalAlign: HorizontalAlign.Center,
+          verticalAlign: VerticalAlign.Center,
+          textWrapping: TextWrapping.WrapText,
+          topBorder: (r == 0) ? borderThick : borderThin,
+          bottomBorder: isLastWindowRow ? borderThick : borderThin,
+          leftBorder: isLeftEdge(c) ? borderThick : borderThin,
+          rightBorder: isRightEdge(c) ? borderThick : borderThin,
+        );
+
+        _setCell(
+          sheet,
+          colWidths,
+          rowLineCounts,
+          col: c,
+          row: rowIndex,
+          text: windowValues[c],
+          style: cellStyle,
+          trackWidth: false,
+        );
+      }
+
+      // Defect quantities
+      for (int i = 0; i < sortedDefectKeys.length; i++) {
+        final key = sortedDefectKeys[i];
+        final colIdx = fixedCols + i;
+        String valText = '';
+        if (windowDefectQtyMap.containsKey(key)) {
+          final qty = windowDefectQtyMap[key]!;
+          valText = '$qty';
+          defectColumnTotals[key] = (defectColumnTotals[key] ?? 0) + qty;
+        }
+        final defectCellStyle = CellStyle(
+          fontSize: 10,
+          fontColorHex: fontBlack,
+          backgroundColorHex: fillWhite,
+          horizontalAlign: HorizontalAlign.Center,
+          verticalAlign: VerticalAlign.Center,
+          textWrapping: TextWrapping.WrapText,
+          topBorder: (r == 0) ? borderThick : borderThin,
+          bottomBorder: isLastWindowRow ? borderThick : borderThin,
+          leftBorder: isLeftEdge(colIdx) ? borderThick : borderThin,
+          rightBorder: isRightEdge(colIdx) ? borderThick : borderThin,
+        );
+        _setCell(
+          sheet,
+          colWidths,
+          rowLineCounts,
+          col: colIdx,
+          row: rowIndex,
+          text: valText,
+          style: defectCellStyle,
+          trackWidth: false,
+        );
+      }
+
+      // Anmerkung Cell
+      final noteCellStyle = CellStyle(
+        fontSize: 10,
+        fontColorHex: fontBlack,
+        backgroundColorHex: fillWhite,
+        horizontalAlign: HorizontalAlign.Center,
+        verticalAlign: VerticalAlign.Center,
+        textWrapping: TextWrapping.WrapText,
+        topBorder: (r == 0) ? borderThick : borderThin,
+        bottomBorder: isLastWindowRow ? borderThick : borderThin,
+        leftBorder: borderThick,
+        rightBorder: borderThick,
+      );
+      _setCell(
+        sheet,
+        colWidths,
+        rowLineCounts,
+        col: notesColIdx,
+        row: rowIndex,
+        text: combinedNotes,
+        style: noteCellStyle,
+        trackWidth: false,
+      );
+
+      rowIndex++;
+    }
+
+    // ── BOTTOM SUMMARY ROW: Total Sums ───────────────────────────────────
+    for (int c = 0; c < totalCols; c++) {
+      ExcelColor bg = fillWhite;
+      if (c >= 6 && c <= 9) {
+        // Columns 6..9 are light-light blue
+        bg = fillSoftBlue;
+      } else if (c >= fixedCols && c < notesColIdx) {
+        // Dynamic inserted columns of errors are light-light blue
+        bg = fillSoftBlue;
+      } else {
+        bg = fillWhite;
+      }
+
+      final summaryCellStyle = CellStyle(
+        bold: true,
+        fontSize: 10,
+        fontColorHex: fontBlack,
+        backgroundColorHex: bg,
+        horizontalAlign: HorizontalAlign.Center,
+        verticalAlign: VerticalAlign.Center,
+        topBorder: borderThick,
+        bottomBorder: borderThick,
+        leftBorder: isLeftEdge(c) ? borderThick : borderThin,
+        rightBorder: isRightEdge(c) ? borderThick : borderThin,
+      );
+      _setCell(
+        sheet,
+        colWidths,
+        rowLineCounts,
+        col: c,
+        row: rowIndex,
+        text: '',
+        style: summaryCellStyle,
+        trackWidth: false,
+      );
+    }
+
+    // Merge columns 0 to 5 in white
+    final emptySpanStyle = CellStyle(
+      bold: true,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex),
+      CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex),
+      customValue: TextCellValue(''),
+    );
+    for (int c = 0; c <= 5; c++) {
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowIndex)).cellStyle = emptySpanStyle;
+    }
+
+    // Merge columns 6 to 9 with light-light blue background and label "Summe für Mängelbeseitigung"
+    final blueSpanStyle = CellStyle(
+      bold: true,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillSoftBlue,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+    sheet.merge(
+      CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: rowIndex),
+      CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: rowIndex),
+      customValue: TextCellValue('Summe für Mängelbeseitigung'),
+    );
+    for (int c = 6; c <= 9; c++) {
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: rowIndex)).cellStyle = blueSpanStyle;
+    }
+
+    for (int i = 0; i < sortedDefectKeys.length; i++) {
+      final key = sortedDefectKeys[i];
+      final colIdx = fixedCols + i;
+      final total = defectColumnTotals[key] ?? 0;
+      final summaryDefectStyle = CellStyle(
+        bold: true,
+        fontSize: 10,
+        fontColorHex: fontBlack,
+        backgroundColorHex: fillSoftBlue,
+        horizontalAlign: HorizontalAlign.Center,
+        verticalAlign: VerticalAlign.Center,
+        topBorder: borderThick,
+        bottomBorder: borderThick,
+        leftBorder: isLeftEdge(colIdx) ? borderThick : borderThin,
+        rightBorder: isRightEdge(colIdx) ? borderThick : borderThin,
+      );
+      _setCell(
+        sheet,
+        colWidths,
+        rowLineCounts,
+        col: colIdx,
+        row: rowIndex,
+        text: '$total',
+        style: summaryDefectStyle,
+        trackWidth: false,
+      );
+    }
+
+    // Anmerkung column in summary row (white colored)
+    final noteSummaryStyle = CellStyle(
+      bold: true,
+      fontSize: 10,
+      fontColorHex: fontBlack,
+      backgroundColorHex: fillWhite,
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+      topBorder: borderThick,
+      bottomBorder: borderThick,
+      leftBorder: borderThick,
+      rightBorder: borderThick,
+    );
+    _setCell(
+      sheet,
+      colWidths,
+      rowLineCounts,
+      col: notesColIdx,
+      row: rowIndex,
+      text: '',
+      style: noteSummaryStyle,
+      trackWidth: false,
+    );
+
+    // Apply exact template dimensions
+    for (final entry in colWidths.entries) {
+      sheet.setColumnWidth(entry.key, entry.value);
+    }
+
+    sheet.setRowHeight(0, 18.75);
+    sheet.setRowHeight(1, 52.50);
+    sheet.setRowHeight(2, 201.75);
+
+    for (int r = 3; r < rowIndex; r++) {
+      final lines = rowLineCounts[r] ?? 1;
+      sheet.setRowHeight(r, max(33.0, lines * 17.0));
+    }
+    sheet.setRowHeight(rowIndex, 25.0);
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    final rawBytes = excel.save();
+    if (rawBytes != null) {
+      final finalBytes = _injectPrintHeaderAndLogo(
+        rawBytes,
+        sheetName: sheetName,
+        headerTitle: 'Prüfprotokol Fenster',
+      );
+      await file.writeAsBytes(finalBytes);
+    }
+    return file;
   }
 
   /// Exports complete historical audit data for a client into a multi-tab Excel workbook
@@ -1318,10 +2989,18 @@ class ExcelExportService {
       ..cellStyle = metaStyle;
 
     overviewSheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 2))
-      ..value = TextCellValue('Erstellungsdatum des Berichts: ${DateTime.now().toString().split('.').first}')
+      ..value = TextCellValue('Erstellungsdatum des Berichts: ${DateFormatHelper.formatDate(DateTime.now())}')
       ..cellStyle = metaStyle;
 
-    final overviewHeaders = ['Inspektions-ID', 'Auftragsnummer', 'Datum', 'Objektadresse', 'Projektnummer', 'Anzahl Türen'];
+    final overviewHeaders = [
+      'Inspektions-ID',
+      'Auftragsnummer',
+      'Gebäudeteil / Bereich',
+      'Datum',
+      'Objektadresse',
+      'Projektnummer',
+      'Anzahl Türen',
+    ];
     for (int col = 0; col < overviewHeaders.length; col++) {
       _setCell(
         overviewSheet,
@@ -1345,10 +3024,11 @@ class ExcelExportService {
 
       _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 0, row: rowIdx, text: '${insp['inspectionId']}', style: cStyle);
       _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 1, row: rowIdx, text: _cleanText(insp['jobNumber']), style: cStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 2, row: rowIdx, text: _cleanText(insp['date']), style: cStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 3, row: rowIdx, text: _wrapText(insp['objectAddress'], 40), style: lStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 4, row: rowIdx, text: _cleanText(insp['projectNumber']), style: cStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 5, row: rowIdx, text: '${doors.length}', style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 2, row: rowIdx, text: _cleanText(insp['buildingSection']), style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 3, row: rowIdx, text: _formatDateValue(insp['date']), style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 4, row: rowIdx, text: _wrapText(insp['objectAddress'], 40), style: lStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 5, row: rowIdx, text: _cleanText(insp['projectNumber']), style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 6, row: rowIdx, text: '${doors.length}', style: cStyle);
       rowIdx++;
     }
 
@@ -1360,7 +3040,7 @@ class ExcelExportService {
     final Map<int, int> defectRowLineCounts = {};
 
     final defectHeaders = [
-      'Datum', 'Auftrag', 'Barcode', 'Tür-Nr.', 'Geschoss', 'Raumnr.', 'Raum',
+      'Datum', 'Auftrag', 'Gebäudeteil / Bereich', 'Barcode', 'Tür-Nr.', 'Geschoss', 'Raumnr.', 'Raum',
       'Türart', 'Zulassung', 'Hersteller', 'Herstellernr', 'DoP-Nr', 'Baujahr', 'Flügel', 'Material', 'DIN',
       'Schließer', 'Schließfolge', 'Schlossmaß', 'Abnahme FSA', 'Bandseite', 'Bandgegenseite',
       'Sturzhöhe innen', 'Sturzhöhe außen', 'Zutrittskontrolle', 'Fluchttürsteu.', 'Fluchtwegsit.', 'Beschilderung', 'Blindzyl.', 'PZ-Zyl.',
@@ -1369,7 +3049,7 @@ class ExcelExportService {
     ];
 
     for (int col = 0; col < defectHeaders.length; col++) {
-      final isRotated = (col >= 7 && col <= 34);
+      final isRotated = (col >= 8 && col <= 35);
       _setCell(
         defectSheet,
         defectColWidths,
@@ -1383,13 +3063,14 @@ class ExcelExportService {
     }
 
     int defectRowIdx = 1;
-    final leftColsDefect = {2, 3, 5, 6, 7, 9, 14, 16, 17, 18, 30, 35, 36, 37, 38};
+    final leftColsDefect = {3, 4, 6, 7, 8, 10, 15, 17, 18, 19, 31, 36, 37, 38, 39};
 
     for (final inspData in inspections) {
       final insp = inspData['inspection'] as Map<String, dynamic>;
       final doors = inspData['doors'] as List<Map<String, dynamic>>;
-      final date = _cleanText(insp['date']);
+      final date = _formatDateValue(insp['date']);
       final job = _cleanText(insp['jobNumber']);
+      final buildingSection = _cleanText(insp['buildingSection']);
 
       for (final d in doors) {
         final alias = _cleanText(d['doorAlias']);
@@ -1405,7 +3086,7 @@ class ExcelExportService {
           final lStyle = isEven ? dataLeftEven : dataLeftOdd;
 
           final rowData = [
-            date, job, alias, doorNum, floor, roomNum, room,
+            date, job, buildingSection, alias, doorNum, floor, roomNum, room,
             _wrapText(d['doorType'], 40), _cleanText(d['approvalNumber'] ?? '?'), _wrapText(d['manufacturer'], 40), _cleanText(d['manufacturerNumber'] ?? '?'), _cleanText(d['dopNumber'] ?? '?'), _cleanText(d['manufactureYear'] ?? '?'),
             '${d['wingCount'] ?? 1}', _wrapText(d['material'], 40), _cleanText(d['dinConfiguration']),
             _wrapText(d['closerType'], 40), _wrapText(d['closingSequenceSystem'], 40), _cleanText(d['lockDimensions']),
@@ -1444,6 +3125,35 @@ class ExcelExportService {
     }
 
     _applyDimensions(defectSheet, defectColWidths, defectRowLineCounts, defaultRowHeight: 22.0, headerRowHeight: 110.0, headerRowIndex: 0);
+
+    // ── Optional RWA Checklist Tabs (using exact RWA reference layout) ─────
+    int rwaTabCounter = 0;
+    for (final inspData in inspections) {
+      final insp = inspData['inspection'] as Map<String, dynamic>;
+      final rwaSystems = List<Map<String, dynamic>>.from(
+          inspData['rwaSystems'] as List<dynamic>? ?? []);
+      final isRwa = (insp['assetType']?.toString().toLowerCase() == 'rwa') ||
+          rwaSystems.isNotEmpty;
+      if (!isRwa) continue;
+
+      final systemsToExport = rwaSystems.isNotEmpty
+          ? rwaSystems
+          : <Map<String, dynamic>>[
+              {'objectAddress': insp['objectAddress'] ?? ''}
+            ];
+      final dateStr = _cleanText(insp['date']);
+      final yearStr = dateStr.isNotEmpty
+          ? dateStr.split('-').first
+          : DateTime.now().year.toString();
+
+      for (final rwa in systemsToExport) {
+        rwaTabCounter++;
+        final baseName = 'RWA $yearStr';
+        final tabName = rwaTabCounter == 1 ? baseName : '${baseName}_$rwaTabCounter';
+        final rwaSheet = excel[tabName];
+        _populateRwaSheet(rwaSheet, insp, rwa);
+      }
+    }
 
     final file = File(outputPath);
     final bytes = excel.save();
@@ -1649,9 +3359,13 @@ class ExcelExportService {
       final cStyle = isEven ? dataCenterEven : dataCenterOdd;
       final lStyle = isEven ? dataLeftEven : dataLeftOdd;
 
-      _setCell(sheet, colWidths, rowLineCounts, col: 0, row: rowIdx, text: _cleanText(insp['date']), style: cStyle);
+      final displayAddr = BuildingSectionHelper.appendSectionToAddress(
+        _cleanText(insp['objectAddress']),
+        insp['buildingSection']?.toString(),
+      );
+      _setCell(sheet, colWidths, rowLineCounts, col: 0, row: rowIdx, text: _formatDateValue(insp['date']), style: cStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 1, row: rowIdx, text: _wrapText(insp['clientName'], 40), style: lStyle);
-      _setCell(sheet, colWidths, rowLineCounts, col: 2, row: rowIdx, text: _wrapText(insp['objectAddress'], 40), style: lStyle);
+      _setCell(sheet, colWidths, rowLineCounts, col: 2, row: rowIdx, text: _wrapText(displayAddr, 40), style: lStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 3, row: rowIdx, text: _cleanText(insp['jobNumber']), style: cStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 4, row: rowIdx, text: _cleanText(insp['junctionStatus'] ?? insp['status']), style: cStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 5, row: rowIdx, text: _wrapText(errorSummary, 40), style: lStyle);

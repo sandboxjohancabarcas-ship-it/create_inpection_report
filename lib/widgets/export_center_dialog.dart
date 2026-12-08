@@ -13,6 +13,7 @@ import 'package:wartungstool/services/craftnote_sync_service.dart';
 import 'package:wartungstool/models/craftnote_models.dart';
 import 'package:wartungstool/services/craftnote_credentials_service.dart';
 import 'package:wartungstool/widgets/craftnote_settings_dialog.dart';
+import '../utils/building_section_helper.dart';
 import '../utils/file_export_helper.dart';
 
 enum ExportScope { singleInspection, clientAudit, doorHistory }
@@ -97,11 +98,13 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
     return _inspections.where((insp) {
       final client = (insp['clientName'] ?? '').toString().toLowerCase();
       final job = (insp['jobNumber'] ?? '').toString().toLowerCase();
+      final section = (insp['buildingSection'] ?? '').toString().toLowerCase();
       final address = (insp['objectAddress'] ?? '').toString().toLowerCase();
       final date = (insp['date'] ?? '').toString().toLowerCase();
       final id = insp['inspectionId'];
       return client.contains(query) ||
           job.contains(query) ||
+          section.contains(query) ||
           address.contains(query) ||
           date.contains(query) ||
           (id != null && id == _selectedInspectionId);
@@ -317,9 +320,21 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _craftnoteProjectsError = '$e';
-          _errorMessage = 'Craftnote-Projekte konnten nicht geladen werden: $e';
-          _selectedCraftnoteProject = null;
+          if (CraftnoteCredentialsService.isTestMode) {
+            // In Test Mode: fallback gracefully to sandbox test project even if network search fails
+            _selectedCraftnoteProject = CraftnoteProject(
+              id: CraftnoteCredentialsService.testProjectId,
+              name: CraftnoteCredentialsService.testProjectName,
+              orderNumber: CraftnoteCredentialsService.testProjectOrderNumber,
+            );
+            _craftnoteProjects = [_selectedCraftnoteProject!];
+            _craftnoteProjectsError = null;
+            _errorMessage = null;
+          } else {
+            _craftnoteProjectsError = '$e';
+            _errorMessage = 'Craftnote-Projekte konnten nicht geladen werden: $e';
+            _selectedCraftnoteProject = null;
+          }
         });
       }
     } finally {
@@ -355,9 +370,9 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
       final exportDir = await _getExportDirectory();
       final now = DateTime.now();
       final dateStr =
-          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+          '${now.day.toString().padLeft(2, '0')}${now.month.toString().padLeft(2, '0')}${now.year.toString().padLeft(4, '0')}';
       final timeStr =
-          '${now.hour.toString().padLeft(2, '0')}-${now.minute.toString().padLeft(2, '0')}-${now.second.toString().padLeft(2, '0')}';
+          '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
       final timestamp = '${dateStr}_$timeStr';
       String targetPath = '';
 
@@ -386,17 +401,22 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
 
         final insp = _inspections
             .firstWhere((i) => i['inspectionId'] == _selectedInspectionId);
-        final jobStr = insp['jobNumber'] ?? 'Auftrag';
+        final jobStr = (insp['jobNumber'] ?? 'Auftrag').toString();
         final safeJob = jobStr.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+        final rawSection = BuildingSectionHelper.normalize(
+            insp['buildingSection']?.toString());
+        final safeSectionSuffix = rawSection.isNotEmpty
+            ? '_${rawSection.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')}'
+            : '';
 
         if (_selectedFormat == ExportFormat.excel) {
-          targetPath =
-              p.join(exportDir, 'Inspektion_${safeJob}_$timestamp.xlsx');
+          targetPath = p.join(
+              exportDir, 'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.xlsx');
           await ExcelExportService.exportSingleInspection(
               _selectedInspectionId!, targetPath);
         } else if (_selectedFormat == ExportFormat.pdf) {
-          targetPath =
-              p.join(exportDir, 'Inspektion_${safeJob}_$timestamp.pdf');
+          targetPath = p.join(
+              exportDir, 'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.pdf');
           await PdfExportService.exportSingleInspectionPdf(
               _selectedInspectionId!, targetPath);
         } else if (_selectedFormat == ExportFormat.dbPackage) {
@@ -406,6 +426,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             projectNumber: insp['projectNumber']?.toString(),
             objectAddress: insp['objectAddress']?.toString() ??
                 insp['clientName']?.toString(),
+            buildingSection: rawSection,
             packageType: 'inspektion_paket',
           );
           targetPath = p.join(exportDir, fileName);
@@ -766,11 +787,19 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                                     horizontal: 12, vertical: 10)),
                             items: _filteredInspections.map((insp) {
                               final client = insp['clientName'] ?? 'Unbekannt';
-                              final job = insp['jobNumber'] ?? '';
+                              final job = (insp['jobNumber'] ?? '').toString();
+                              final section =
+                                  (insp['buildingSection'] ?? '').toString();
+                              final jobLabel =
+                                  BuildingSectionHelper.formatJobDisplay(
+                                      job, section);
                               final date = insp['date'] ?? '';
                               return DropdownMenuItem<int>(
                                 value: insp['inspectionId'] as int,
-                                child: Text('$client | Auftrag: $job ($date)'),
+                                child: Text(
+                                  '$client | Auftrag: $jobLabel ($date)',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               );
                             }).toList(),
                             onChanged: (val) {

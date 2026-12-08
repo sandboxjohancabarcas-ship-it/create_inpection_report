@@ -2,14 +2,29 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:spreadsheet_decoder/spreadsheet_decoder.dart';
+import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/customer_normalizer.dart';
 import 'package:wartungstool/services/database_service.dart';
+import 'package:wartungstool/services/local_database_service.dart';
+import 'package:wartungstool/services/rwa_excel_importer.dart';
+import 'package:wartungstool/services/window_options_service.dart';
+import 'package:wartungstool/utils/building_section_helper.dart';
 
 class ExcelImportResult {
   final int sheetsProcessed;
   final int doorsImported;
+  final int windowsImported;
+  final int rwaSystemsImported;
   final int errorsLinked;
+  final String assetType;
+  final String objectAddress;
+  final String buildingSection;
+  final String jobNumber;
+  final List<String> importedJobNumbers;
+  final String inspectionDate;
+  final bool isSkipped;
+  final String? skipReason;
   final List<String> warnings;
   final List<String> logs;
 
@@ -20,39 +35,102 @@ class ExcelImportResult {
   /// Catalog conflicts found during Fehlerübersicht processing.
   final List<ImportConflict> catalogConflicts;
 
+  /// List of individual item changes (doors or windows) imported.
+  final List<DoorChangeItem> doorChanges;
+
+  /// Catalog proposals added or discovered during import.
+  final List<String> newCatalogProposals;
+
+  /// Metadata extracted during inspection migration
+  final String clientName;
+
   ExcelImportResult({
     required this.sheetsProcessed,
-    required this.doorsImported,
+    this.doorsImported = 0,
+    this.windowsImported = 0,
+    this.rwaSystemsImported = 0,
     required this.errorsLinked,
+    this.assetType = 'door',
+    this.objectAddress = '',
+    this.buildingSection = '',
+    this.jobNumber = '',
+    this.importedJobNumbers = const [],
+    this.inspectionDate = '',
+    this.isSkipped = false,
+    this.skipReason,
     required this.warnings,
     this.logs = const [],
     this.doorConflicts = const [],
     this.catalogConflicts = const [],
+    this.doorChanges = const [],
+    this.newCatalogProposals = const [],
+    this.clientName = '',
   });
 
   bool get hasDoorConflicts => doorConflicts.isNotEmpty;
   bool get hasCatalogConflicts => catalogConflicts.isNotEmpty;
+  int get totalItemsImported {
+    if (assetType == 'window') return windowsImported;
+    if (assetType == 'rwa') return rwaSystemsImported;
+    return doorsImported;
+  }
 }
 
 class ExcelDataImporter {
-  /// Main entry point: parses the Excel file and imports its door inspection history
-  static Future<ExcelImportResult> importFromFile(
-    File excelFile, {
-    List<ConflictResolution>? resolutions,
-  }) async {
-    final logs = <String>[];
-    final warnings = <String>[];
-    final allDoorConflicts = <DoorConflict>[];
-    final allCatalogConflicts = <ImportConflict>[];
+  /// Strictly extracts the job number (Auftragsnummer) from an Excel file name.
+  /// Matches German standard format: e.g., 26-15230-AB or 25-12115, separated by spaces or underscores.
+  static String extractJobNumberFromFileName(String fileName) {
+    final jobMatch = RegExp(
+            r'(?:^|[^0-9A-Za-z])(\d{2}-\d{4,5}(?:-[A-Za-z0-9]+)?)(?=[^0-9A-Za-z-]|$)')
+        .firstMatch(fileName);
+    return jobMatch != null ? jobMatch.group(1)! : '';
+  }
 
-    logs.add('Starte Excel-Import für Datei: ${excelFile.path}');
+  /// Normalizes a job number string by trimming whitespace and rejecting placeholder characters.
+  static String normalizeJobNumber(String raw) {
+    final cleaned = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (cleaned.isEmpty ||
+        cleaned == '-' ||
+        cleaned == '--' ||
+        cleaned == '---' ||
+        cleaned == '?' ||
+        cleaned.toLowerCase() == 'n/a') {
+      return '';
+    }
+    return cleaned;
+  }
 
-    final String fileName = p.basename(excelFile.path);
-    final RegExp projRegExp = RegExp(r'(P-\d+)', caseSensitive: false);
-    final RegExpMatch? projMatch = projRegExp.firstMatch(fileName);
-    final String projectNumber =
-        projMatch != null ? projMatch.group(1)!.toUpperCase() : '';
+  /// Case-insensitive, trimmed exact match between two non-empty job numbers.
+  static bool jobNumbersMatchExact(String a, String b) {
+    final na = normalizeJobNumber(a);
+    final nb = normalizeJobNumber(b);
+    if (na.isEmpty || nb.isEmpty) return false;
+    return na.toLowerCase() == nb.toLowerCase();
+  }
 
+  /// Detects near-matches such as "26-15464" vs "26-15464-AB" (not exact match).
+  static bool jobNumbersNearMatch(String a, String b) {
+    final na = normalizeJobNumber(a).toLowerCase();
+    final nb = normalizeJobNumber(b).toLowerCase();
+    if (na.isEmpty || nb.isEmpty || na == nb) return false;
+
+    String stripSuffix(String s) =>
+        s.replaceFirst(RegExp(r'-[a-z]{1,4}$'), '').trim();
+    if (stripSuffix(na) == stripSuffix(nb)) return true;
+
+    String alnum(String s) => s.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (alnum(na) == alnum(nb)) return true;
+
+    return false;
+  }
+
+  /// Decodes an Excel file (handling .xlsm/.xlms macro workbooks via temporary .xlsx copy)
+  /// and invokes [callback], guaranteeing cleanup of any temporary file.
+  static Future<T> _withDecodedWorkbook<T>(
+    File excelFile,
+    List<String> logs,
+    Future<T> Function(SpreadsheetDecoder decoder) callback,
+  ) async {
     File fileToRead = excelFile;
     File? tempXlsx;
 
@@ -72,13 +150,500 @@ class ExcelDataImporter {
       }
     }
 
-    final List<int> bytes = await fileToRead.readAsBytes();
-    final decoder = SpreadsheetDecoder.decodeBytes(bytes);
+    try {
+      final List<int> bytes = await fileToRead.readAsBytes();
+      final decoder = SpreadsheetDecoder.decodeBytes(bytes);
+      return await callback(decoder);
+    } finally {
+      if (tempXlsx != null && tempXlsx.existsSync()) {
+        try {
+          tempXlsx.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
 
-    final allSheets = decoder.tables.keys.toList();
-    logs.add(
-        'Gefundene Arbeitsblätter (${allSheets.length}): ${allSheets.join(', ')}');
+  static bool _detectIsRwaFile(String fileName, SpreadsheetDecoder decoder) {
+    if (fileName.toLowerCase().contains('rwa')) return true;
+    for (final sName in decoder.tables.keys) {
+      if (sName.toLowerCase().contains('rwa')) return true;
+      final table = decoder.tables[sName]!;
+      for (int r = 0; r < table.maxRows && r < 5; r++) {
+        final row = table.rows[r];
+        for (final cell in row) {
+          final str = cell?.toString().trim().toLowerCase() ?? '';
+          if (str.contains('rwa-system') || str == 'rwa-system:') {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
 
+  static bool _detectIsWindowFile(String fileName, SpreadsheetDecoder decoder) {
+    if (fileName.toLowerCase().contains('fenster')) return true;
+    for (final sName in decoder.tables.keys) {
+      if (sName.toLowerCase().contains('fenster')) return true;
+      final table = decoder.tables[sName]!;
+      for (int r = 0; r < table.maxRows && r < 5; r++) {
+        final row = table.rows[r];
+        for (final cell in row) {
+          final str = cell?.toString().trim().toLowerCase() ?? '';
+          if (str == 'fenster nr.' ||
+              str == 'fenster nr' ||
+              str == 'fensternummer' ||
+              str == 'fenstertyp' ||
+              str == 'raffstore in ordnung') {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  static int _findDoorHeaderRowIndex(SpreadsheetTable sheet) {
+    int headerRowIndex = 2;
+    for (int r = 0; r < sheet.maxRows && r < 10; r++) {
+      final rRow = sheet.rows[r];
+      if (rRow.isNotEmpty) {
+        for (int c = 0; c < rRow.length && c < 5; c++) {
+          if (rRow[c] != null) {
+            final cellVal = rRow[c].toString().trim().toLowerCase();
+            if (cellVal == 'pos' ||
+                cellVal == 'pos.' ||
+                cellVal == 'lfd' ||
+                cellVal == 'nr' ||
+                cellVal == 'tür-nr' ||
+                cellVal == 'türnummer' ||
+                cellVal == 'tür nr') {
+              return r;
+            }
+          }
+        }
+      }
+    }
+    if (headerRowIndex >= sheet.rows.length) return 0;
+    return headerRowIndex;
+  }
+
+  static int _countDoorRowsInSheet(SpreadsheetTable sheet) {
+    final headerRowIndex = _findDoorHeaderRowIndex(sheet);
+    int count = 0;
+    for (int r = headerRowIndex + 1; r < sheet.maxRows; r++) {
+      final row = sheet.rows[r];
+      if (row.isEmpty) continue;
+      final posVal = _toStr(_cell(row, 0));
+      final doorNumVal = _toStr(_cell(row, 1));
+      if ((posVal.isEmpty && doorNumVal.isEmpty) ||
+          _isSummaryOrFooterText(posVal) ||
+          _isSummaryOrFooterText(doorNumVal)) {
+        continue;
+      }
+      count++;
+    }
+    return count;
+  }
+
+  /// Read-only pre-import analysis of an Excel workbook.
+  /// Extracts the job number from the file name and, for Doors (`'door'`),
+  /// inspects every valid inspection sheet inside the workbook (including DB existence,
+  /// duplicates, missing numbers, and near matches) without modifying the database.
+  ///
+  /// Windows (`'window'`), RWA-Anlagen (`'rwa'`), and Tore (`'tor'` / `'gate'`) are
+  /// exempt from per-sheet job-number resolution and always use the job number from the file name.
+  static Future<ExcelPreImportAnalysis> analyzeFile(File excelFile) async {
+    final logs = <String>[];
+    final warnings = <String>[];
+    final String fileName = p.basename(excelFile.path);
+    final RegExp projRegExp = RegExp(r'(P-\d+)', caseSensitive: false);
+    final RegExpMatch? projMatch = projRegExp.firstMatch(fileName);
+    final String projectNumber =
+        projMatch != null ? projMatch.group(1)!.toUpperCase() : '';
+    final String fileNameJobNumber =
+        normalizeJobNumber(extractJobNumberFromFileName(fileName));
+    final bool suggestedIsReparatur =
+        fileName.toLowerCase().contains('mängelbeseitigung') ||
+            fileName.toLowerCase().contains('reparatur');
+
+    return await _withDecodedWorkbook(excelFile, logs, (decoder) async {
+      if (_detectIsRwaFile(fileName, decoder)) {
+        final String rwaSection =
+            BuildingSectionHelper.extractFromFileName(fileName);
+        final bool fileJobInDb = fileNameJobNumber.isNotEmpty &&
+            await DatabaseService.isJobNumberExists(
+              fileNameJobNumber,
+              buildingSection: rwaSection,
+              assetType: 'rwa',
+            );
+        return ExcelPreImportAnalysis(
+          file: excelFile,
+          fileName: fileName,
+          assetType: 'rwa',
+          projectNumber: projectNumber,
+          buildingSection: rwaSection,
+          fileNameJobNumber: fileNameJobNumber,
+          scenario: ExcelJobMatchScenario.singleSheetExactMatch,
+          fileNameJobAlreadyInDb: fileJobInDb,
+          suggestedIsReparatur: suggestedIsReparatur,
+        );
+      }
+
+      if (_detectIsWindowFile(fileName, decoder)) {
+        final String winSection =
+            BuildingSectionHelper.extractFromFileName(fileName);
+        final bool fileJobInDb = fileNameJobNumber.isNotEmpty &&
+            await DatabaseService.isJobNumberExists(
+              fileNameJobNumber,
+              buildingSection: winSection,
+              assetType: 'window',
+            );
+        return ExcelPreImportAnalysis(
+          file: excelFile,
+          fileName: fileName,
+          assetType: 'window',
+          projectNumber: projectNumber,
+          buildingSection: winSection,
+          fileNameJobNumber: fileNameJobNumber,
+          scenario: ExcelJobMatchScenario.singleSheetExactMatch,
+          fileNameJobAlreadyInDb: fileJobInDb,
+          suggestedIsReparatur: suggestedIsReparatur,
+        );
+      }
+
+      const String assetType = 'door';
+      final List<ExcelSheetInspectionInfo> rawSheets = [];
+
+      for (final sheetName in decoder.tables.keys) {
+        final lowerName = sheetName.trim().toLowerCase();
+        final isTuerlistenSheet = lowerName.startsWith('türlisten') ||
+            lowerName.startsWith('türliste') ||
+            lowerName.startsWith('türen') ||
+            lowerName.startsWith('doors');
+        if (!isTuerlistenSheet) continue;
+
+        final sheet = decoder.tables[sheetName]!;
+        if (sheet.maxRows < 2) continue;
+
+        String metadataText = '';
+        for (int r = 0; r < sheet.maxRows && r < 3; r++) {
+          final row = sheet.rows[r];
+          if (row.isNotEmpty &&
+              row[0] != null &&
+              row[0].toString().trim().isNotEmpty) {
+            metadataText = row[0].toString();
+            break;
+          }
+        }
+
+        final meta = _parseMetadata(metadataText);
+        final sheetDateMatch =
+            RegExp(r'(\d{2})[\.\-_](\d{2})[\.\-_](\d{4}|\d{2})')
+                    .firstMatch(sheetName) ??
+                RegExp(r'(\d{4})[\.\-_](\d{2})[\.\-_](\d{2})')
+                    .firstMatch(sheetName);
+        if (sheetDateMatch != null) {
+          if (sheetDateMatch.group(1)!.length == 4) {
+            meta['date'] =
+                '${sheetDateMatch.group(1)}-${sheetDateMatch.group(2)!.padLeft(2, '0')}-${sheetDateMatch.group(3)!.padLeft(2, '0')}';
+          } else {
+            final day = sheetDateMatch.group(1)!.padLeft(2, '0');
+            final month = sheetDateMatch.group(2)!.padLeft(2, '0');
+            var year = sheetDateMatch.group(3)!;
+            if (year.length == 2) year = '20$year';
+            meta['date'] = '$year-$month-$day';
+          }
+        }
+
+        final dateStr = meta['date'] ?? '';
+        final sheetDate = DateTime.tryParse(dateStr) ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final client = meta['clientName'] ?? '';
+        final normalizedClient = client.isNotEmpty
+            ? CustomerNormalizer.getCanonicalName(client)
+            : '';
+
+        rawSheets.add(ExcelSheetInspectionInfo(
+          sheetName: sheetName,
+          internalJobNumber: normalizeJobNumber(meta['jobNumber'] ?? ''),
+          date: dateStr,
+          parsedDate: sheetDate,
+          clientName: normalizedClient.isNotEmpty ? normalizedClient : client,
+          objectAddress: (meta['objectAddress'] ?? '').trim(),
+          contactPerson: (meta['contactPerson'] ?? '').trim(),
+          inspectorName: (meta['inspectorName'] ?? '').trim(),
+          itemCount: _countDoorRowsInSheet(sheet),
+        ));
+      }
+
+      // Sort newest-first
+      rawSheets.sort((a, b) => b.parsedDate.compareTo(a.parsedDate));
+
+      // Canonical address resolution
+      final String fileNameAddress = _extractAddressFromFileName(fileName);
+      String canonicalObjectAddress =
+          _hasStreetOrNumber(fileNameAddress) ? fileNameAddress : '';
+      for (final s in rawSheets) {
+        if (_hasStreetOrNumber(s.objectAddress) &&
+            (canonicalObjectAddress.isEmpty ||
+                s.objectAddress.length > canonicalObjectAddress.length)) {
+          canonicalObjectAddress = s.objectAddress;
+        }
+      }
+      if (canonicalObjectAddress.isEmpty) {
+        final firstAddr = rawSheets.firstOrNull?.objectAddress ?? '';
+        canonicalObjectAddress =
+            firstAddr.isNotEmpty ? firstAddr : fileNameAddress;
+      }
+
+      final String fileBuildingSection = BuildingSectionHelper.resolve(
+        fileName: fileName,
+        objectAddress: canonicalObjectAddress,
+      );
+
+      if (rawSheets.isEmpty) {
+        warnings
+            .add('Keine gültigen Inspektionsblätter in "$fileName" gefunden.');
+        return ExcelPreImportAnalysis(
+          file: excelFile,
+          fileName: fileName,
+          assetType: assetType,
+          projectNumber: projectNumber,
+          canonicalObjectAddress: canonicalObjectAddress,
+          buildingSection: fileBuildingSection,
+          fileNameJobNumber: fileNameJobNumber,
+          sheets: const [],
+          scenario: ExcelJobMatchScenario.noValidSheets,
+          suggestedIsReparatur: suggestedIsReparatur,
+          warnings: warnings,
+        );
+      }
+
+      // Count duplicate internal job numbers (Case 5)
+      final Map<String, int> internalJobCounts = {};
+      for (final s in rawSheets) {
+        final norm = s.internalJobNumber.toLowerCase();
+        if (norm.isNotEmpty) {
+          internalJobCounts[norm] = (internalJobCounts[norm] ?? 0) + 1;
+        }
+      }
+
+      // Enrich sheets with mostRecent, duplicate flag, and DB existence check (Case 7)
+      final List<ExcelSheetInspectionInfo> enrichedSheets = [];
+      final List<String> matchedSheetNames = [];
+      final List<String> nearMatchSheetNames = [];
+
+      for (int i = 0; i < rawSheets.length; i++) {
+        final s = rawSheets[i];
+        final effectiveAddr = canonicalObjectAddress.isNotEmpty &&
+                (s.objectAddress.isEmpty ||
+                    !_hasStreetOrNumber(s.objectAddress) ||
+                    projectNumber.isNotEmpty)
+            ? canonicalObjectAddress
+            : s.objectAddress;
+        final sheetSection = fileBuildingSection.isNotEmpty
+            ? fileBuildingSection
+            : BuildingSectionHelper.extractFromAddress(effectiveAddr);
+
+        final existingId = await DatabaseService.findExistingInspectionId({
+          'jobNumber': s.internalJobNumber,
+          'buildingSection': sheetSection,
+          'clientName': s.clientName,
+          'objectAddress': effectiveAddr,
+          'date': s.date,
+          'assetType': assetType,
+        });
+
+        final bool isDup = s.internalJobNumber.isNotEmpty &&
+            (internalJobCounts[s.internalJobNumber.toLowerCase()] ?? 0) > 1;
+
+        if (fileNameJobNumber.isNotEmpty) {
+          if (jobNumbersMatchExact(fileNameJobNumber, s.internalJobNumber)) {
+            matchedSheetNames.add(s.sheetName);
+          } else if (jobNumbersNearMatch(
+              fileNameJobNumber, s.internalJobNumber)) {
+            nearMatchSheetNames.add(s.sheetName);
+          }
+        }
+
+        enrichedSheets.add(s.copyWith(
+          objectAddress: effectiveAddr,
+          buildingSection: sheetSection,
+          isMostRecent: i == 0,
+          alreadyExistsInDb: existingId != null,
+          existingInspectionId: existingId,
+          hasDuplicateInternalJobNumber: isDup,
+        ));
+      }
+
+      final bool hasDuplicateInternal =
+          enrichedSheets.any((s) => s.hasDuplicateInternalJobNumber);
+      final bool hasMissingInternal =
+          enrichedSheets.any((s) => s.isMissingJobNumber);
+      final bool fileNameJobInDb = fileNameJobNumber.isNotEmpty &&
+          await DatabaseService.isJobNumberExists(
+            fileNameJobNumber,
+            buildingSection: fileBuildingSection,
+            assetType: assetType,
+          );
+
+      // Classify scenario
+      ExcelJobMatchScenario scenario;
+      if (hasDuplicateInternal) {
+        scenario = ExcelJobMatchScenario.duplicateInternalJobNumbers;
+      } else if (fileNameJobNumber.isEmpty) {
+        scenario = ExcelJobMatchScenario.missingFileNameJobNumber;
+      } else if (matchedSheetNames.isEmpty) {
+        scenario = ExcelJobMatchScenario.notFoundInFile;
+      } else if (enrichedSheets.length == 1 && matchedSheetNames.length == 1) {
+        scenario = ExcelJobMatchScenario.singleSheetExactMatch;
+      } else if (matchedSheetNames.contains(enrichedSheets.first.sheetName)) {
+        scenario = ExcelJobMatchScenario.matchedMostRecent;
+      } else {
+        scenario = ExcelJobMatchScenario.matchedOlder;
+      }
+
+      return ExcelPreImportAnalysis(
+        file: excelFile,
+        fileName: fileName,
+        assetType: assetType,
+        projectNumber: projectNumber,
+        canonicalObjectAddress: canonicalObjectAddress,
+        buildingSection: fileBuildingSection,
+        fileNameJobNumber: fileNameJobNumber,
+        sheets: enrichedSheets,
+        scenario: scenario,
+        matchedSheetNames: matchedSheetNames,
+        nearMatchSheetNames: nearMatchSheetNames,
+        fileNameJobAlreadyInDb: fileNameJobInDb,
+        hasDuplicateInternalJobNumbers: hasDuplicateInternal,
+        hasMissingSheetJobNumbers: hasMissingInternal,
+        suggestedIsReparatur: suggestedIsReparatur,
+        warnings: warnings,
+      );
+    });
+  }
+
+  /// Main entry point: parses the Excel file and imports its inspection history
+  /// according to the optional user-defined [plan].
+  static Future<ExcelImportResult> importFromFile(
+    File excelFile, {
+    List<ConflictResolution>? resolutions,
+    ExcelImportPlan? plan,
+  }) async {
+    final logs = <String>[];
+    final warnings = <String>[];
+    final allDoorConflicts = <DoorConflict>[];
+    final allCatalogConflicts = <ImportConflict>[];
+
+    if (plan != null && plan.skipMigration) {
+      final reason = plan.skipReason ?? 'Vom Benutzer übersprungen';
+      logs.add('Excel-Import übersprungen für ${excelFile.path}: $reason');
+      return ExcelImportResult(
+        sheetsProcessed: 0,
+        errorsLinked: 0,
+        isSkipped: true,
+        skipReason: reason,
+        warnings: warnings,
+        logs: logs,
+      );
+    }
+
+    logs.add('Starte Excel-Import für Datei: ${excelFile.path}');
+
+    final String fileName = p.basename(excelFile.path);
+    final RegExp projRegExp = RegExp(r'(P-\d+)', caseSensitive: false);
+    final RegExpMatch? projMatch = projRegExp.firstMatch(fileName);
+    final String projectNumber =
+        projMatch != null ? projMatch.group(1)!.toUpperCase() : '';
+
+    // Extract job number (Auftragsnummer) from the file name (used as reference / fallback / plan target)
+    final String fileNameJobNumber =
+        normalizeJobNumber(extractJobNumberFromFileName(fileName));
+
+    return await _withDecodedWorkbook(excelFile, logs, (decoder) async {
+      final allSheets = decoder.tables.keys.toList();
+      logs.add(
+          'Gefundene Arbeitsblätter (${allSheets.length}): ${allSheets.join(', ')}');
+
+      // Auto-detect asset type: RWA vs Windows vs Doors
+      final bool isRwaFile = _detectIsRwaFile(fileName, decoder);
+
+      if (isRwaFile) {
+        logs.add('Erkanntes Prüfobjekt: RWA (assetType: rwa)');
+        final rwaRes = await RwaExcelImporter.importFromFile(
+          excelFile,
+          jobNumber: fileNameJobNumber,
+          buildingSection: plan?.buildingSectionOverride,
+        );
+        logs.addAll(rwaRes.logs);
+        warnings.addAll(rwaRes.warnings);
+        final resolvedJobNumber =
+            rwaRes.jobNumber.isNotEmpty ? rwaRes.jobNumber : fileNameJobNumber;
+        return ExcelImportResult(
+          sheetsProcessed: rwaRes.sheetsProcessed,
+          rwaSystemsImported: rwaRes.rwaSystemsImported,
+          errorsLinked: rwaRes.errorsLinked,
+          assetType: 'rwa',
+          clientName: rwaRes.clientName,
+          objectAddress: rwaRes.objectAddress,
+          buildingSection: rwaRes.buildingSection,
+          jobNumber: resolvedJobNumber,
+          importedJobNumbers:
+              resolvedJobNumber.isNotEmpty ? [resolvedJobNumber] : const [],
+          inspectionDate: rwaRes.inspectionDate,
+          warnings: warnings,
+          logs: logs,
+          doorChanges: rwaRes.doorChanges,
+        );
+      }
+
+      final bool isWindowFile = _detectIsWindowFile(fileName, decoder);
+
+      if (isWindowFile) {
+        logs.add('Erkanntes Prüfobjekt: FENSTER (assetType: window)');
+        return await _importWindowsFromFile(
+          decoder: decoder,
+          fileName: fileName,
+          projectNumber: projectNumber,
+          logs: logs,
+          warnings: warnings,
+          plan: plan,
+        );
+      }
+
+      return await _importDoorsFromWorkbook(
+        excelFile: excelFile,
+        decoder: decoder,
+        fileName: fileName,
+        projectNumber: projectNumber,
+        fileNameJobNumber: fileNameJobNumber,
+        allSheets: allSheets,
+        logs: logs,
+        warnings: warnings,
+        allDoorConflicts: allDoorConflicts,
+        allCatalogConflicts: allCatalogConflicts,
+        resolutions: resolutions,
+        plan: plan,
+      );
+    });
+  }
+
+  static Future<ExcelImportResult> _importDoorsFromWorkbook({
+    required File excelFile,
+    required SpreadsheetDecoder decoder,
+    required String fileName,
+    required String projectNumber,
+    required String fileNameJobNumber,
+    required List<String> allSheets,
+    required List<String> logs,
+    required List<String> warnings,
+    required List<DoorConflict> allDoorConflicts,
+    required List<ImportConflict> allCatalogConflicts,
+    List<ConflictResolution>? resolutions,
+    ExcelImportPlan? plan,
+  }) async {
     // 1. Ensure master error catalog is initialized from asset/db and apply any resolutions
     await DatabaseService.checkAndInitializeCatalog();
     final Map<String, String> resolvedCodes = {};
@@ -96,11 +661,15 @@ class ExcelDataImporter {
           resolvedCodes[res.conflict.code] = newCode;
           resolvedCodes[res.conflict.description] = newCode;
           resolvedCodes[res.conflict.incoming.description] = newCode;
-          await DatabaseService.insertErrorCatalog(
-              res.conflict.incoming.copyWith(
+          final approvedIncoming = res.conflict.incoming.copyWith(
             code: newCode,
             status: 'Approved',
-          ));
+            assetType: 'door',
+          );
+          await DatabaseService.insertErrorCatalog(approvedIncoming);
+          try {
+            await LocalDatabaseService.insertErrorCatalog(approvedIncoming);
+          } catch (_) {}
         } else if (res.action == ResolutionAction.replaceExisting ||
             res.action == ResolutionAction.keepExisting) {
           if (res.newCode != null && res.newCode!.isNotEmpty) {
@@ -114,13 +683,14 @@ class ExcelDataImporter {
           'Konfliktlösungen angewendet: ${resolvedCodes.length} Codes überschrieben, ${skippedCodes.length} übersprungen.');
     }
 
-    // Refresh memory catalog list
-    final catalog = await DatabaseService.getAllErrorCatalog();
+    // Refresh memory catalog list (doors only)
+    final catalog = await DatabaseService.getAllErrorCatalog(assetType: 'door');
     final officialCatalog = catalog
         .where((e) =>
             e.status == 'Approved' &&
             e.category != 'Altdaten' &&
-            !e.code.toUpperCase().startsWith('ALT-'))
+            !e.code.toUpperCase().startsWith('ALT-') &&
+            e.assetType.toLowerCase() != 'window')
         .toList();
     int sheetsProcessed = 0;
     int totalDoorsImported = 0;
@@ -163,6 +733,8 @@ class ExcelDataImporter {
       }
 
       final meta = _parseMetadata(metadataText);
+      // Preserve the sheet's own internal Auftragsnummer (do NOT overwrite with filename jobNumber)
+      meta['jobNumber'] = normalizeJobNumber(meta['jobNumber'] ?? '');
 
       // Extract date from sheet name if present (e.g. "Türlisten 04.09.2025")
       final sheetDateMatch =
@@ -202,11 +774,96 @@ class ExcelDataImporter {
       return dateB.compareTo(dateA);
     });
 
+    // When no explicit override is provided and the newest sheet has no internal job number,
+    // fall back to fileNameJobNumber only if no other sheet already claims it.
+    if (doorSheetsToProcess.isNotEmpty && fileNameJobNumber.isNotEmpty) {
+      final anyClaimsFileNameJob = doorSheetsToProcess.any((ds) =>
+          jobNumbersMatchExact(
+              (ds['meta']['jobNumber'] ?? '').toString(), fileNameJobNumber));
+      final newestMeta =
+          doorSheetsToProcess.first['meta'] as Map<String, String>;
+      if (!anyClaimsFileNameJob &&
+          (newestMeta['jobNumber'] ?? '').trim().isEmpty &&
+          (plan == null ||
+              !plan.sheetJobNumberOverrides
+                  .containsKey(doorSheetsToProcess.first['sheetName']))) {
+        newestMeta['jobNumber'] = fileNameJobNumber;
+      }
+    }
+
+    // Build ordered work queue according to plan (Option 1.2 synthetic clone + selected sheets)
+    final Map<String, dynamic>? workbookLatestSheetInfo =
+        doorSheetsToProcess.firstOrNull;
+    final List<Map<String, dynamic>> workQueue = [];
+
+    if (plan != null &&
+        plan.createNewFromMostRecent &&
+        workbookLatestSheetInfo != null) {
+      final clonedMeta =
+          Map<String, String>.from(workbookLatestSheetInfo['meta'] as Map);
+      final targetJob = (plan.newInspectionJobNumber?.trim().isNotEmpty == true)
+          ? plan.newInspectionJobNumber!.trim()
+          : fileNameJobNumber;
+      final targetDate = (plan.newInspectionDate?.trim().isNotEmpty == true)
+          ? plan.newInspectionDate!.trim()
+          : DateTime.now().toIso8601String().substring(0, 10);
+      clonedMeta['jobNumber'] = targetJob;
+      clonedMeta['date'] = targetDate;
+      if (plan.newInspectionCloneMode == NewInspectionCloneMode.reparatur) {
+        clonedMeta['orderType'] = 'Reparatur';
+        clonedMeta['repairDate'] = targetDate;
+      } else {
+        clonedMeta['orderType'] = 'Wartung';
+      }
+
+      workQueue.add({
+        'sheetName': workbookLatestSheetInfo['sheetName'],
+        'displayName':
+            '${workbookLatestSheetInfo['sheetName']} (Neu: $targetJob)',
+        'sheet': workbookLatestSheetInfo['sheet'],
+        'meta': clonedMeta,
+        'date': DateTime.tryParse(targetDate) ?? DateTime.now(),
+        'isWorkbookLatest': true,
+        'cloneMode': plan.newInspectionCloneMode,
+      });
+    }
+
+    for (int i = 0; i < doorSheetsToProcess.length; i++) {
+      final ds = doorSheetsToProcess[i];
+      final sName = ds['sheetName'] as String;
+      if (plan != null &&
+          plan.selectedSheetNames != null &&
+          !plan.selectedSheetNames!.contains(sName)) {
+        logs.add('Arbeitsblatt "$sName" gemäß Benutzerauswahl übersprungen.');
+        continue;
+      }
+      final effectiveMeta = Map<String, String>.from(ds['meta'] as Map);
+      if (plan != null) {
+        effectiveMeta['jobNumber'] = plan.resolveJobNumberForSheet(
+          sName,
+          effectiveMeta['jobNumber'] ?? '',
+        );
+      }
+      workQueue.add({
+        'sheetName': sName,
+        'displayName': sName,
+        'sheet': ds['sheet'],
+        'meta': effectiveMeta,
+        'date': ds['date'],
+        'isWorkbookLatest': i == 0,
+        'cloneMode': null,
+      });
+    }
+
     logs.add(
-        'Reihenfolge der verarbeiteten Blätter (neueste zuerst): ${doorSheetsToProcess.map((ds) => '${ds['sheetName']} (${ds['meta']['date']})').join(', ')}');
+        'Reihenfolge der verarbeiteten Blätter (neueste zuerst): ${workQueue.map((ds) => '${ds['displayName']} (${ds['meta']['date']}, Auftrag: ${ds['meta']['jobNumber']})').join(', ')}');
 
     // ── Evaluate Error Catalog Conflicts on the Latest Inspection Sheet ──
-    final latestSheetInfo = doorSheetsToProcess.firstOrNull;
+    final latestSheetInfo = workQueue
+        .where((w) =>
+            w['isWorkbookLatest'] == true &&
+            w['cloneMode'] != NewInspectionCloneMode.wartung)
+        .firstOrNull;
     if (latestSheetInfo != null && resolutions == null) {
       final latestSheet = latestSheetInfo['sheet'] as dynamic;
       final String latestSheetName = latestSheetInfo['sheetName'] as String;
@@ -267,7 +924,9 @@ class ExcelDataImporter {
         if (val == null) continue;
         final headerStr = val.toString().trim();
         if (headerStr.isEmpty ||
-            headerStr.toLowerCase().startsWith('anmerkung')) break;
+            headerStr.toLowerCase().startsWith('anmerkung')) {
+          break;
+        }
 
         final match = RegExp(r'^([\d\.]+)\s+(.*)$').firstMatch(headerStr);
         String code;
@@ -362,6 +1021,7 @@ class ExcelDataImporter {
                   category: cat,
                   severity: sev,
                   status: 'Proposed',
+                  assetType: 'door',
                 ),
                 existing: existingMatch ?? existingForCode ?? existingForDesc,
                 reason: reason,
@@ -415,12 +1075,32 @@ class ExcelDataImporter {
           'Projekt-Anker $projectNumber: Kanonische Liegenschaftsadresse festgelegt als: "$canonicalObjectAddress"');
     }
 
-    for (final dsInfo in doorSheetsToProcess) {
+    final String detectedBuildingSection = BuildingSectionHelper.resolve(
+      fileName: fileName,
+      objectAddress: canonicalObjectAddress,
+    );
+    final String effectiveBuildingSection = plan != null
+        ? plan.resolveBuildingSection(detectedBuildingSection)
+        : detectedBuildingSection;
+    if (effectiveBuildingSection.isNotEmpty) {
+      logs.add('Erkannter Gebäudeteil / Bereich: "$effectiveBuildingSection"');
+    }
+
+    final List<String> importedJobNumbers = [];
+
+    for (final dsInfo in workQueue) {
       final String sheetName = dsInfo['sheetName'] as String;
+      final String displayName =
+          (dsInfo['displayName'] as String?) ?? sheetName;
+      final NewInspectionCloneMode? cloneMode =
+          dsInfo['cloneMode'] as NewInspectionCloneMode?;
+      final bool isWorkbookLatest =
+          (dsInfo['isWorkbookLatest'] as bool?) ?? false;
       final sheet = dsInfo['sheet'];
       final Map<String, String> meta =
           Map<String, String>.from(dsInfo['meta'] as Map);
       meta['projectNumber'] = projectNumber;
+      meta['assetType'] = 'door';
       if (meta['clientName'] != null && meta['clientName']!.isNotEmpty) {
         meta['clientName'] =
             CustomerNormalizer.getCanonicalName(meta['clientName']!);
@@ -436,15 +1116,25 @@ class ExcelDataImporter {
         }
       }
 
-      logs.add(
-          'Verarbeite Türlisten-Blatt: "$sheetName" (${sheet.maxRows} Zeilen)...');
-      logs.add(
-          'Metadaten für "$sheetName": Kunde="${meta['clientName']}", Objekt="${meta['objectAddress']}", Datum="${meta['date']}", Auftrag="${meta['jobNumber']}", Projektnummer="${meta['projectNumber']}"');
+      final String sheetBuildingSection = effectiveBuildingSection.isNotEmpty
+          ? effectiveBuildingSection
+          : BuildingSectionHelper.extractFromAddress(meta['objectAddress']);
+      meta['buildingSection'] = sheetBuildingSection;
 
-      // Check for existing inspection to warn user on duplicate re-import
+      logs.add(
+          'Verarbeite Türlisten-Blatt: "$displayName" (${sheet.maxRows} Zeilen)...');
+      logs.add(
+          'Metadaten für "$displayName": Kunde="${meta['clientName']}", Objekt="${meta['objectAddress']}", Gebäudeteil="${meta['buildingSection']}", Datum="${meta['date']}", Auftrag="${meta['jobNumber']}", Projektnummer="${meta['projectNumber']}"');
+
+      // Check for existing inspection to warn user or skip on duplicate re-import (Case 7)
       final existingInspId =
           await DatabaseService.findExistingInspectionId(meta);
       if (existingInspId != null) {
+        if (plan != null && plan.skipExistingInDb) {
+          logs.add(
+              'ÜBERSPRUNGEN: Auftrag "${meta['jobNumber']}" (Blatt "$displayName") existiert bereits in der Datenbank.');
+          continue;
+        }
         logs.add(
             'WARNUNG: Das Inspektionsdokument für Auftrag "${meta['jobNumber']}" (Kunde: "${meta['clientName']}", Objekt: "${meta['objectAddress']}", Datum: "${meta['date']}") existiert bereits im Stammdatenbestand.');
       }
@@ -452,8 +1142,13 @@ class ExcelDataImporter {
       // Fetch existing inspection or create new inspection record to prevent duplication on re-import
       final inspectionId = await DatabaseService.getOrInsertInspection(meta);
       sheetsProcessed++;
+      final effectiveJobNum = (meta['jobNumber'] ?? '').trim();
+      if (effectiveJobNum.isNotEmpty &&
+          !importedJobNumbers.contains(effectiveJobNum)) {
+        importedJobNumbers.add(effectiveJobNum);
+      }
       logs.add(
-          'Inspektion ID $inspectionId für "$sheetName" (Auftrag: ${meta['jobNumber']}) verarbeitet.');
+          'Inspektion ID $inspectionId für "$displayName" (Auftrag: ${meta['jobNumber']}) verarbeitet.');
 
       // Analyze Column headers to build error column mappings
       int headerRowIndex = 2;
@@ -681,8 +1376,9 @@ class ExcelDataImporter {
           closingSeq = _toStr(_cell(row, 16));
           lockDim = _toStr(_cell(row, 17));
           final fsaStr = _toStr(_cell(row, 18));
-          if (fsaStr.isNotEmpty && fsaStr != '?')
+          if (fsaStr.isNotEmpty && fsaStr != '?') {
             fsaDriveAcceptanceDate = fsaStr;
+          }
           closerHinge = _toBool(_cell(row, 19));
           closerOpposite = _toBool(_cell(row, 20));
 
@@ -769,9 +1465,10 @@ class ExcelDataImporter {
         }
         final notes = _formatNotes(rawNotes);
 
-        // Handle door alias creation (format: [Projektnummer (without P-)]-[Pos]-[Floor]-[DoorNumber])
+        // Handle door alias creation (format: [Projektnummer]-[SECTION?]-[Pos]-[Floor]-[DoorNumber])
         final alias = Door.generateAlias(
           projectNumber: meta['projectNumber'] ?? '',
+          buildingSection: sheetBuildingSection,
           pos: pos,
           floor: floor,
           doorNumber: doorNumber,
@@ -839,6 +1536,7 @@ class ExcelDataImporter {
         jobNumber: meta['jobNumber'] ?? '',
         clientName: meta['clientName'] ?? '',
         objectAddress: meta['objectAddress'] ?? '',
+        buildingSection: sheetBuildingSection,
         sourceContext: sheetSourceContext,
         currentInspectionDate: meta['date'] ?? '',
       );
@@ -873,17 +1571,46 @@ class ExcelDataImporter {
         final row = sheetDoorRows[di] ?? [];
         final doorNote = door.notes.trim();
 
+        // Determine junction status & notes depending on cloneMode (Option 1.2)
+        String junctionStatus;
+        String junctionNotes;
+        if (cloneMode == NewInspectionCloneMode.wartung) {
+          junctionStatus = 'Pending';
+          junctionNotes = '';
+        } else if (cloneMode == NewInspectionCloneMode.reparatur) {
+          bool rowHasError = false;
+          for (final entry in errorColumns.entries) {
+            final cIndex = entry.key;
+            if (cIndex < row.length &&
+                row[cIndex] != null &&
+                _toErrorQty(row[cIndex]) > 0) {
+              rowHasError = true;
+              break;
+            }
+          }
+          junctionStatus = rowHasError ? 'Failed' : 'Pending';
+          junctionNotes = doorNote;
+        } else {
+          junctionStatus = doorFunctionOK ? 'Passed' : 'Failed';
+          junctionNotes = doorNote;
+        }
+
         final junctionId = await DatabaseService.insertInspectionDoor({
           'inspectionId': inspectionId,
           'doorId': doorId,
-          'status': doorFunctionOK ? 'Passed' : 'Failed',
-          'notes': doorNote,
+          'status': junctionStatus,
+          'notes': junctionNotes,
         });
         totalDoorsImported++;
         sheetDoorsCount++;
 
+        // For Option 1.2 Wartung clone mode: do NOT copy historical defects (0 errors)
+        if (cloneMode == NewInspectionCloneMode.wartung) {
+          continue;
+        }
+
         // Process error quantities in error columns
-        final bool isLatestSheet = (dsInfo == doorSheetsToProcess.first);
+        final bool isLatestSheet = isWorkbookLatest;
         for (var entry in errorColumns.entries) {
           final cIndex = entry.key;
           final code = entry.value;
@@ -933,7 +1660,7 @@ class ExcelDataImporter {
                 } else {
                   // No auto-registration: unapproved errors are skipped until Manager resolves conflict
                   logs.add(
-                      'Mangel "$targetCode" für Tür ${door.doorNumber} in "$sheetName" nicht verknüpft (wartet auf Konfliktlösung durch Manager).');
+                      'Mangel "$targetCode" für Tür ${door.doorNumber} in "$displayName" nicht verknüpft (wartet auf Konfliktlösung durch Manager).');
                 }
               } else {
                 // Older inspection sheet (Alternative 1: Best-match without raising conflicts)
@@ -995,18 +1722,22 @@ class ExcelDataImporter {
         }
       }
 
-      if (meta['orderType'] == 'Reparatur' || meta['orderType'] == 'Erledigt') {
+      if (cloneMode == null &&
+          (meta['orderType'] == 'Reparatur' ||
+              meta['orderType'] == 'Erledigt')) {
         final jobNum = meta['jobNumber'] ?? '';
         if (jobNum.isNotEmpty) {
           await DatabaseService.consolidateJobToErledigt(
             jobNumber: jobNum,
             projectNumber: meta['projectNumber'],
+            buildingSection: sheetBuildingSection,
+            assetType: 'door',
           );
         }
       }
 
       logs.add(
-          'Blatt "$sheetName" abgeschlossen: $sheetDoorsCount Türen importiert, $sheetErrorsCount Mängel verknüpft.');
+          'Blatt "$displayName" abgeschlossen: $sheetDoorsCount Türen importiert, $sheetErrorsCount Mängel verknüpft.');
     }
 
     logs.add(
@@ -1024,6 +1755,7 @@ class ExcelDataImporter {
           '======================================================================');
       sb.writeln('SUMMARY:');
       sb.writeln('  - Sheets Processed: $sheetsProcessed');
+      sb.writeln('  - Job Numbers Imported: ${importedJobNumbers.join(', ')}');
       sb.writeln('  - Doors Imported: $totalDoorsImported');
       sb.writeln('  - Errors Linked: $totalErrorsLinked');
       sb.writeln('  - Warnings: ${warnings.length}');
@@ -1043,22 +1775,31 @@ class ExcelDataImporter {
       print('Migration protocol written to: ${logFile.absolute.path}');
     } catch (e) {
       print('Failed to write migration protocol log file: $e');
-    } finally {
-      if (tempXlsx != null && tempXlsx.existsSync()) {
-        try {
-          tempXlsx.deleteSync();
-        } catch (_) {}
-      }
     }
+
+    final primaryWorkItem =
+        workQueue.firstOrNull ?? doorSheetsToProcess.firstOrNull;
+    final resolvedJobSummary = importedJobNumbers.isNotEmpty
+        ? importedJobNumbers.join(', ')
+        : (fileNameJobNumber.isNotEmpty
+            ? fileNameJobNumber
+            : (primaryWorkItem?['meta']?['jobNumber'] ?? ''));
 
     return ExcelImportResult(
       sheetsProcessed: sheetsProcessed,
       doorsImported: totalDoorsImported,
       errorsLinked: totalErrorsLinked,
+      assetType: 'door',
       warnings: warnings,
       logs: logs,
       doorConflicts: allDoorConflicts,
       catalogConflicts: allCatalogConflicts,
+      clientName: primaryWorkItem?['meta']?['clientName'] ?? '',
+      objectAddress: canonicalObjectAddress,
+      buildingSection: effectiveBuildingSection,
+      jobNumber: resolvedJobSummary,
+      importedJobNumbers: importedJobNumbers,
+      inspectionDate: primaryWorkItem?['meta']?['date'] ?? '',
     );
   }
 
@@ -1066,9 +1807,9 @@ class ExcelDataImporter {
     String extract(String label, List<String> nextLabels) {
       final nextOrEnd = nextLabels.isNotEmpty ? nextLabels.join('|') : '\$';
       final pattern =
-          RegExp('$label:\\s*(.*?)(?=$nextOrEnd|\\s+\\w+:\\s*|\\s*\$)');
+          RegExp('$label:\\s*(.*?)(?=$nextOrEnd|\\r|\\n|\\s+\\w+:\\s*|\\s*\$)');
       final match = pattern.firstMatch(text);
-      return match?.group(1)?.trim() ?? '';
+      return match?.group(1)?.replaceAll(RegExp(r'[\s|]+$'), '').trim() ?? '';
     }
 
     final client = extract('Kunde', [
@@ -1124,7 +1865,7 @@ class ExcelDataImporter {
       'Auftragsnr.',
       'Projekt'
     ]);
-    final jobNum = extract('(?:Auftragsnummer|Auftragsnr\\.)', [
+    final jobNum = extract('(?:Auftragsnummer|Auftragsnr\\.?)', [
       'Kunde',
       'Objekt',
       'Datum',
@@ -1134,7 +1875,6 @@ class ExcelDataImporter {
       'Service Techniker',
       'Projekt'
     ]);
-
     String formattedDate = '';
     if (dateStr.isNotEmpty) {
       final dateMatch =
@@ -1156,26 +1896,29 @@ class ExcelDataImporter {
       'date': formattedDate,
       'contactPerson': contact.isNotEmpty ? contact : 'Herr Basau',
       'inspectorName': inspector.isNotEmpty ? inspector : 'Gert',
-      'jobNumber': jobNum.isNotEmpty ? jobNum : '25-12115-AB',
+      'jobNumber': normalizeJobNumber(jobNum),
     };
   }
 
   static String _extractAddressFromFileName(String fileName) {
     String clean = p.basenameWithoutExtension(fileName);
-    // Remove job number pattern e.g. 25-13966-AB or 26-14332-AB
+    // Remove job number pattern e.g. 25-13966-AB, 26-14332-AB, 23-08561-AB
     clean = clean.replaceAll(RegExp(r'\b\d{2}-\d{5}(?:-[A-Za-z0-9]+)?\b'), ' ');
-    // Remove project number pattern e.g. P-000604 or P-003341
+    // Remove project number pattern e.g. P-000604, P-003341, P-000362
     clean = clean.replaceAll(RegExp(r'\bP-\d+\b', caseSensitive: false), ' ');
-    // Remove suffixes like Türen, Türliste, final, Monteur, Wartung, KINCHI, TEST, Kopie, template
+    // Remove suffixes like Türen, Türliste, final, Monteur, Wartung, KINCHI, TEST, Kopie, template, Fenster, Fensterliste, Mängelbeseitigung, Altbau, Neubau
     clean = clean.replaceAll(
         RegExp(
-            r'\b(Türen|Türliste|final|Monteur|Wartung|KINCHI|TEST|Kopie|template|1 Monteur)\b',
+            r'\b(Fensterliste|Fensterprüfung|Fenster|Türen|Türliste|final|Monteur|Wartung|KINCHI|TEST|Kopie|template|1 Monteur|Mängelbeseitigung|Altbau|Neubau)\b',
             caseSensitive: false),
         ' ');
+    // Remove trailing "Mieter ..." if present in filename
+    clean =
+        clean.replaceAll(RegExp(r'\bMieter\b.*$', caseSensitive: false), ' ');
     // Remove underscores and isolated hyphens (preserving hyphenated German street names like Carl-Cohn-Straße)
     clean = clean.replaceAll('_', ' ');
     clean = clean.replaceAll(RegExp(r'\s+-\s+'), ' ');
-    clean = clean.replaceAll(RegExp(r'^[-_\s]+|[-_\s]+$'), '');
+    clean = clean.replaceAll(RegExp(r'^[-_,\s]+|[-_,\s]+$'), '');
     clean = clean.replaceAll(RegExp(r'\s+'), ' ').trim();
     return clean;
   }
@@ -1183,6 +1926,7 @@ class ExcelDataImporter {
   static bool _hasStreetOrNumber(String address) {
     if (address.isEmpty) return false;
     final lower = address.toLowerCase();
+    final hasPostalCode = RegExp(r'\b\d{5}\b').hasMatch(address);
     final hasStreetKeyword = lower.contains('straße') ||
         lower.contains('strasse') ||
         lower.contains('str.') ||
@@ -1196,9 +1940,77 @@ class ExcelDataImporter {
         lower.contains('chaussee') ||
         lower.contains('gasse') ||
         lower.contains('krug') ||
-        lower.contains('bogen');
+        lower.contains('bogen') ||
+        lower.contains('hafen') ||
+        lower.contains('kai') ||
+        lower.contains('fleet') ||
+        lower.contains('deich') ||
+        lower.contains('wall') ||
+        lower.contains('stieg') ||
+        lower.contains('twiete') ||
+        lower.contains('kamp') ||
+        lower.contains('berg') ||
+        lower.contains('brücke') ||
+        lower.contains('markt');
     final hasNumber = RegExp(r'\d+').hasMatch(address);
-    return hasStreetKeyword && hasNumber;
+    return (hasStreetKeyword || hasPostalCode) && hasNumber;
+  }
+
+  /// Extracts the property address from row 0/1 (Columns E, F, G or cells labeled "Objekt:" / "Objeckt:").
+  static String _extractObjectAddressFromWindowSheet(SpreadsheetTable table) {
+    if (table.maxRows == 0) return '';
+
+    for (int r = 0; r < table.maxRows && r < 2; r++) {
+      final row = table.rows[r];
+
+      // 1. Scan for cell matching "objekt:" or "objeckt:"
+      for (int i = 0; i < row.length; i++) {
+        final cellStr = _toStr(_cell(row, i)).trim();
+        if (cellStr.isEmpty) continue;
+
+        final match = RegExp(r'^objec?kt:?\s*(.*)$', caseSensitive: false)
+            .firstMatch(cellStr);
+        if (match != null) {
+          final inlineAddr = match.group(1)!.trim();
+          if (inlineAddr.isNotEmpty) {
+            return inlineAddr;
+          }
+          // "Objekt:" is alone in cell i. Check adjacent cells (e.g., Col F, G)
+          for (int nextIdx = i + 1;
+              nextIdx < row.length && nextIdx <= i + 3;
+              nextIdx++) {
+            final nextVal = _toStr(_cell(row, nextIdx)).trim();
+            if (nextVal.isNotEmpty &&
+                !nextVal.toLowerCase().startsWith('angebot') &&
+                !nextVal.toLowerCase().startsWith('auftrag') &&
+                !nextVal.toLowerCase().startsWith('kunde')) {
+              return nextVal;
+            }
+          }
+        }
+      }
+
+      // 2. Also check specifically Columns E (idx 4), F (idx 5), G (idx 6) in row r
+      for (final cIdx in [4, 5, 6]) {
+        if (cIdx < row.length) {
+          final cellStr = _toStr(_cell(row, cIdx)).trim();
+          if (cellStr.isNotEmpty) {
+            final lower = cellStr.toLowerCase();
+            if (lower.startsWith('objekt:') || lower.startsWith('objeckt:')) {
+              final addr = cellStr
+                  .replaceFirst(
+                      RegExp(r'^objec?kt:?\s*', caseSensitive: false), '')
+                  .trim();
+              if (addr.isNotEmpty) return addr;
+            } else if (_hasStreetOrNumber(cellStr)) {
+              return cellStr;
+            }
+          }
+        }
+      }
+    }
+
+    return '';
   }
 
   static bool _isSummaryOrFooterText(String str) {
@@ -1397,5 +2209,1146 @@ class ExcelDataImporter {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim()
         .toLowerCase();
+  }
+
+  static String _determineWindowDefectCategory(String description) {
+    final d = description.toLowerCase();
+    if (d.contains('dichtung')) return 'Dichtungen';
+    if (d.contains('schließblech') || d.contains('scließblech')) {
+      return 'Schließbleche';
+    }
+    if (d.contains('raffstore') ||
+        d.contains('jalousie') ||
+        d.contains('leiterkordel') ||
+        d.contains('texband')) {
+      return 'Sonnenschutz & Raffstore';
+    }
+    if (d.contains('scheibe') ||
+        d.contains('glas') ||
+        d.contains('verglasung')) {
+      return 'Verglasung';
+    }
+    if (d.contains('griff') || d.contains('oliven')) {
+      return 'Fenstergriffe & Bedienung';
+    }
+    if (d.contains('lager') ||
+        d.contains('schere') ||
+        d.contains('schnapper') ||
+        d.contains('begrenzer') ||
+        d.contains('beschlag')) {
+      return 'Fensterbeschläge & Mechanik';
+    }
+    if (d.contains('hinweis') || d.contains('anmerkung')) {
+      return 'Hinweise und Anmerkungen';
+    }
+    return 'Fenster Mängelerfassung';
+  }
+
+  static List<ErrorCatalog> _extractErrorsFromNotes(
+      String notes, List<ErrorCatalog> catalogList) {
+    if (notes.trim().isEmpty) return [];
+    final List<ErrorCatalog> matchedErrors = [];
+    final lowerNotes = notes.toLowerCase();
+
+    for (final cat in catalogList) {
+      if (cat.assetType.toLowerCase() != 'window') continue;
+      final desc = cat.description.toLowerCase().trim();
+      if (desc.isEmpty) continue;
+
+      bool isMatch = false;
+      if (lowerNotes.contains(desc)) {
+        isMatch = true;
+      } else if (desc.contains('entwässerung') &&
+          lowerNotes.contains('entwässerung')) {
+        isMatch = true;
+      } else if (desc.contains('525099') && lowerNotes.contains('525099')) {
+        isMatch = true;
+      } else if (desc.contains('mitteldichtung') &&
+          desc.contains('blendrahmen') &&
+          lowerNotes.contains('mitteldichtung') &&
+          lowerNotes.contains('blendrahmen')) {
+        isMatch = true;
+      } else if (desc.contains('mitteldichtung') &&
+          desc.contains('flügel') &&
+          lowerNotes.contains('mitteldichtung') &&
+          lowerNotes.contains('flügel')) {
+        isMatch = true;
+      } else if (desc.contains('ecklager') && lowerNotes.contains('ecklager')) {
+        isMatch = true;
+      } else if (desc.contains('schere') && lowerNotes.contains('schere')) {
+        isMatch = true;
+      } else if (desc.contains('schnapper') &&
+          lowerNotes.contains('schnapper')) {
+        isMatch = true;
+      } else if (desc.contains('öffnungsbegrenzer') &&
+          lowerNotes.contains('öffnungsbegrenzer')) {
+        isMatch = true;
+      } else if (desc.contains('kipp') &&
+          desc.contains('schließblech') &&
+          lowerNotes.contains('kipp') &&
+          lowerNotes.contains('schließblech')) {
+        isMatch = true;
+      } else if (desc.contains('rc2') && lowerNotes.contains('rc2')) {
+        isMatch = true;
+      } else if (desc.contains('texband') && lowerNotes.contains('texband')) {
+        isMatch = true;
+      } else if (desc.contains('scheibe') &&
+          lowerNotes.contains('scheibe') &&
+          lowerNotes.contains('gerissen')) {
+        isMatch = true;
+      } else if (desc.contains('leiterkordel') &&
+          lowerNotes.contains('leiterkordel')) {
+        isMatch = true;
+      } else if ((desc.contains('raffstore fährt nicht') ||
+              desc.contains('jalousie defekt')) &&
+          (lowerNotes.contains('raffstore fährt nicht') ||
+              lowerNotes.contains('jalousie defekt'))) {
+        isMatch = true;
+      }
+
+      if (isMatch) {
+        if (!matchedErrors
+            .any((m) => m.errorId == cat.errorId || m.code == cat.code)) {
+          matchedErrors.add(cat);
+        }
+      }
+    }
+    return matchedErrors;
+  }
+
+  static Future<ExcelImportResult> _importWindowsFromFile({
+    required SpreadsheetDecoder decoder,
+    required String fileName,
+    required String projectNumber,
+    required List<String> logs,
+    required List<String> warnings,
+    ExcelImportPlan? plan,
+  }) async {
+    await WindowOptionsService.ensureLoaded();
+    await DatabaseService.checkAndInitializeCatalog();
+    await DatabaseService.checkAndInitializeWindowCatalog();
+
+    // Extract job number (Auftragsnummer) from file name (used as fallback / reference)
+    final String fileNameJobNumber =
+        normalizeJobNumber(extractJobNumberFromFileName(fileName));
+
+    final List<String> newCatalogProposals = [];
+
+    // ── STEP 1: Process "Fehlerliste Codes" sheet if present ──
+    for (final sName in decoder.tables.keys) {
+      final sLower = sName.trim().toLowerCase();
+      if (sLower.contains('fehlerliste') ||
+          sLower.contains('fehler code') ||
+          sLower == 'codes') {
+        logs.add('Lese Fehlerkatalog-Arbeitsblatt "$sName"...');
+        final cSheet = decoder.tables[sName]!;
+        String currentCategory = 'Fenster Mängelerfassung';
+
+        final existingWindowCatalog =
+            await DatabaseService.getAllErrorCatalog(assetType: 'window');
+        final existingCodes = existingWindowCatalog
+            .map((e) => e.code.trim().toLowerCase())
+            .toSet();
+        final existingDescriptions = existingWindowCatalog
+            .map((e) => e.description.trim().toLowerCase())
+            .toSet();
+
+        for (int r = 0; r < cSheet.maxRows; r++) {
+          final row = cSheet.rows[r];
+          if (row.isEmpty) continue;
+          final cellText = _toStr(_cell(row, 0)).trim();
+          if (cellText.isEmpty) continue;
+
+          // Header switch for Wood windows: e.g. "Holzfenster"
+          if (cellText.toLowerCase() == 'holzfenster' ||
+              cellText.toLowerCase().startsWith('holzfenster')) {
+            currentCategory = 'Holzfenster';
+            continue;
+          }
+
+          // Parse line: e.g. "9.1-Öffnungssperre...", "9.3-x Drehkippschere...", "20.1-Hinweis:..."
+          String code = '';
+          String desc = cellText;
+
+          final codeMatch =
+              RegExp(r'^(\d+\.\d+)(?:-x|-|\s+)?\s*(.*)$').firstMatch(cellText);
+          if (codeMatch != null) {
+            code = codeMatch.group(1)!.trim();
+            desc = codeMatch.group(2)!.trim();
+          } else if (cellText.contains('-')) {
+            final parts = cellText.split('-');
+            code = parts.first.trim();
+            desc = parts.sublist(1).join('-').trim();
+            if (desc.toLowerCase().startsWith('x ')) {
+              desc = desc.substring(2).trim();
+            }
+          }
+
+          if (desc.isEmpty) desc = cellText;
+          if (code.isEmpty) code = 'WIN_FL_${r + 1}';
+
+          final isAlreadyPresent = existingCodes.contains(code.toLowerCase()) ||
+              existingDescriptions.contains(desc.toLowerCase());
+
+          if (!isAlreadyPresent) {
+            final newError = ErrorCatalog(
+              code: code,
+              description: desc,
+              category: currentCategory,
+              severity: 'medium',
+              recommendation: 'Prüfen / Instandsetzen',
+              assetType: 'window',
+              status: 'Approved',
+            );
+            await DatabaseService.insertErrorCatalog(newError);
+            try {
+              await LocalDatabaseService.insertErrorCatalog(newError);
+            } catch (_) {}
+            existingCodes.add(code.toLowerCase());
+            existingDescriptions.add(desc.toLowerCase());
+            newCatalogProposals.add('$code: $desc ($currentCategory)');
+            logs.add(
+                'Neuer Fenster-Fehlercode aus "$sName" hinzugefügt: $code - $desc');
+          }
+        }
+      }
+    }
+
+    // ── STEP 2: Find all Window Inspection sheets (Multi-year, "YYYY" or "Tabelle...") ──
+    final List<Map<String, dynamic>> windowSheetsToProcess = [];
+
+    for (final sName in decoder.tables.keys) {
+      final sLower = sName.trim().toLowerCase();
+      // Skip catalog / empty / irrelevant sheets
+      if (sLower.contains('fehler') ||
+          sLower.contains('code') ||
+          sLower == 'tabelle3') {
+        continue;
+      }
+
+      final table = decoder.tables[sName]!;
+      if (table.maxRows < 2) continue;
+
+      int foundHeaderRow = -1;
+      for (int r = 0; r < table.maxRows && r < 5; r++) {
+        final row = table.rows[r];
+        for (final cell in row) {
+          final str = cell?.toString().trim().toLowerCase() ?? '';
+          if (str == 'fenster nr.' ||
+              str == 'fenster nr' ||
+              str == 'fensternummer' ||
+              str == 'flügelabmaße' ||
+              str == 'fenstertyp' ||
+              str == 'beschläge') {
+            foundHeaderRow = r;
+            break;
+          }
+        }
+        if (foundHeaderRow >= 0) break;
+      }
+
+      final isYearSheet = RegExp(r'^(19|20)\d{2}$').hasMatch(sName.trim());
+      final isTableSheet =
+          sLower.startsWith('tabelle') || sLower.startsWith('fenster');
+
+      if (foundHeaderRow == -1 &&
+          (isYearSheet || isTableSheet) &&
+          table.maxRows >= 2) {
+        if (table.rows.length > 1 &&
+            table.rows[1]
+                    .where((c) => c != null && c.toString().trim().isNotEmpty)
+                    .length >=
+                4) {
+          foundHeaderRow = 1;
+        }
+      }
+
+      if (foundHeaderRow == -1) {
+        logs.add(
+            'Arbeitsblatt "$sName" übersprungen (keine Fenster-Spalten gefunden).');
+        continue;
+      }
+
+      // Parse metadata from header area / row 0 (and row 1)
+      // Windows are exempt from per-sheet job number resolution: always use job number from file name
+      String sClient = '';
+      String sObject = _extractObjectAddressFromWindowSheet(table);
+      String sJobNum = fileNameJobNumber;
+      String sDateStr = '';
+
+      if (table.maxRows > 0) {
+        final r0 = table.rows[0];
+        for (int i = 0; i < r0.length; i++) {
+          final cellStr = _toStr(_cell(r0, i)).trim();
+          if (cellStr.isEmpty) continue;
+          final cellLower = cellStr.toLowerCase();
+
+          if (cellLower.startsWith('kunde:')) {
+            final rem = cellStr.substring(6).trim();
+            if (rem.isNotEmpty) {
+              sClient = rem;
+            } else if (i + 1 < r0.length &&
+                _toStr(_cell(r0, i + 1)).trim().isNotEmpty) {
+              sClient = _toStr(_cell(r0, i + 1)).trim();
+            } else if (i + 2 < r0.length &&
+                _toStr(_cell(r0, i + 2)).trim().isNotEmpty) {
+              sClient = _toStr(_cell(r0, i + 2)).trim();
+            }
+          } else if (sObject.isEmpty &&
+              (cellLower.startsWith('objekt:') ||
+                  cellLower.startsWith('objeckt:'))) {
+            final rem = cellStr
+                .replaceFirst(
+                    RegExp(r'^objec?kt:?\s*', caseSensitive: false), '')
+                .trim();
+            if (rem.isNotEmpty) {
+              sObject = rem;
+            } else if (i + 1 < r0.length &&
+                _toStr(_cell(r0, i + 1)).trim().isNotEmpty) {
+              sObject = _toStr(_cell(r0, i + 1)).trim();
+            } else if (i + 2 < r0.length &&
+                _toStr(_cell(r0, i + 2)).trim().isNotEmpty) {
+              sObject = _toStr(_cell(r0, i + 2)).trim();
+            }
+          } else if (cellLower.startsWith('datum:')) {
+            sDateStr = cellStr.substring(6).trim();
+          }
+        }
+      }
+
+      // Determine year and date
+      DateTime sheetDate;
+      int? sheetYear;
+
+      final yearMatch = RegExp(r'(19|20)\d{2}').firstMatch(sName);
+      if (yearMatch != null) {
+        sheetYear = int.tryParse(yearMatch.group(0)!);
+      }
+
+      if (sDateStr.isNotEmpty) {
+        final dMatch =
+            RegExp(r'(\d{2})\.(\d{2})\.(\d{4})').firstMatch(sDateStr);
+        if (dMatch != null) {
+          final y = int.parse(dMatch.group(3)!);
+          final m = int.parse(dMatch.group(2)!);
+          final d = int.parse(dMatch.group(1)!);
+          sheetDate = DateTime(sheetYear ?? y, m, d);
+          sDateStr =
+              '${sheetDate.year}-${sheetDate.month.toString().padLeft(2, '0')}-${sheetDate.day.toString().padLeft(2, '0')}';
+        } else {
+          sheetDate =
+              DateTime.tryParse(sDateStr) ?? DateTime(sheetYear ?? 2024, 1, 1);
+        }
+      } else if (sheetYear != null) {
+        final fileDateMatch =
+            RegExp(r'(\d{2})\.(\d{2})\.(\d{4})').firstMatch(fileName);
+        if (fileDateMatch != null) {
+          final m = int.parse(fileDateMatch.group(2)!);
+          final d = int.parse(fileDateMatch.group(1)!);
+          sheetDate = DateTime(sheetYear, m, d);
+        } else {
+          sheetDate = DateTime(sheetYear, 1, 1);
+        }
+        sDateStr =
+            '${sheetDate.year}-${sheetDate.month.toString().padLeft(2, '0')}-${sheetDate.day.toString().padLeft(2, '0')}';
+      } else {
+        sheetDate = DateTime.now();
+        sDateStr = sheetDate.toIso8601String().substring(0, 10);
+      }
+
+      windowSheetsToProcess.add({
+        'sheetName': sName,
+        'sheet': table,
+        'headerRowIndex': foundHeaderRow,
+        'date': sheetDate,
+        'dateStr': sDateStr,
+        'clientName': sClient,
+        'objectAddress': sObject,
+        'jobNumber': sJobNum,
+      });
+    }
+
+    if (windowSheetsToProcess.isEmpty) {
+      final warn =
+          'Keine gültigen Fenster-Arbeitsblätter in "$fileName" gefunden.';
+      warnings.add(warn);
+      logs.add('WARNUNG: $warn');
+      return ExcelImportResult(
+        sheetsProcessed: 0,
+        doorsImported: 0,
+        windowsImported: 0,
+        errorsLinked: 0,
+        assetType: 'window',
+        warnings: warnings,
+        logs: logs,
+        newCatalogProposals: newCatalogProposals,
+      );
+    }
+
+    // Sort sheets newest-first
+    windowSheetsToProcess.sort((a, b) {
+      final DateTime dateA = a['date'] as DateTime;
+      final DateTime dateB = b['date'] as DateTime;
+      return dateB.compareTo(dateA);
+    });
+
+    logs.add(
+        'Gefundene Fenster-Arbeitsblätter (${windowSheetsToProcess.length}): '
+        '${windowSheetsToProcess.map((s) => "${s['sheetName']} (${s['dateStr']})").join(", ")}');
+
+    String effectiveProj = projectNumber;
+    if (effectiveProj.isEmpty) {
+      final projMatch =
+          RegExp(r'(P-\d+)', caseSensitive: false).firstMatch(fileName);
+      if (projMatch != null) {
+        effectiveProj = projMatch.group(1)!.toUpperCase();
+      }
+    }
+    if (effectiveProj.isEmpty) effectiveProj = 'P-000000';
+
+    int totalErrorsLinked = 0;
+    final Set<String> distinctWindowAliases = {};
+    final List<DoorChangeItem> allWindowChanges = [];
+
+    // Fallbacks from filename if not in row 0
+    String fallbackClient = '';
+    String fallbackJobNum = fileNameJobNumber;
+
+    final db = await DatabaseService.getDb();
+    final Map<String, Window> windowCache = {};
+    final existingWindowRows = await db.query('windows');
+    for (final r in existingWindowRows) {
+      final w = Window.fromMap(r);
+      if (w.windowAlias != null && w.windowAlias!.isNotEmpty) {
+        windowCache[w.windowAlias!] = w;
+      }
+      if (w.provisionalAlias != null && w.provisionalAlias!.isNotEmpty) {
+        windowCache[w.provisionalAlias!] = w;
+      }
+    }
+
+    // ── Resolve Canonical Object Address for this Project/File ──────────
+    final String fileNameAddress = _extractAddressFromFileName(fileName);
+    String canonicalObjectAddress = '';
+
+    // Check if filename contains a valid street address
+    if (_hasStreetOrNumber(fileNameAddress)) {
+      canonicalObjectAddress = fileNameAddress;
+    }
+
+    // Check sheets (newest sheet first)
+    for (final ws in windowSheetsToProcess) {
+      final rawAddr = (ws['objectAddress'] ?? '').toString().trim();
+      if (_hasStreetOrNumber(rawAddr)) {
+        if (canonicalObjectAddress.isEmpty ||
+            rawAddr.length > canonicalObjectAddress.length) {
+          canonicalObjectAddress = rawAddr;
+        }
+      }
+    }
+
+    // If still empty, use sheet's objectAddress if non-empty, otherwise fileNameAddress
+    if (canonicalObjectAddress.isEmpty) {
+      for (final ws in windowSheetsToProcess) {
+        final rawAddr = (ws['objectAddress'] ?? '').toString().trim();
+        if (rawAddr.isNotEmpty) {
+          canonicalObjectAddress = rawAddr;
+          break;
+        }
+      }
+      if (canonicalObjectAddress.isEmpty) {
+        canonicalObjectAddress = fileNameAddress;
+      }
+    }
+
+    if (canonicalObjectAddress.isNotEmpty) {
+      logs.add(
+          'Liegenschaftsadresse für ${projectNumber.isNotEmpty ? "Projekt $projectNumber" : fileName} festgelegt als: "$canonicalObjectAddress"');
+    } else {
+      final warn =
+          'WARNUNG: Keine Objektadresse in Dateiname oder Kopfzeile (Zeile 1, Spalten E/F/G) für "$fileName" gefunden.';
+      warnings.add(warn);
+      logs.add(warn);
+    }
+
+    final String detectedBuildingSection = BuildingSectionHelper.resolve(
+      fileName: fileName,
+      objectAddress: canonicalObjectAddress,
+    );
+    final String effectiveBuildingSection = plan != null
+        ? plan.resolveBuildingSection(detectedBuildingSection)
+        : detectedBuildingSection;
+    if (effectiveBuildingSection.isNotEmpty) {
+      logs.add(
+          'Erkannter Gebäudeteil / Bereich (Fenster): "$effectiveBuildingSection"');
+    }
+
+    int sheetsProcessed = 0;
+
+    for (int sheetIndex = 0;
+        sheetIndex < windowSheetsToProcess.length;
+        sheetIndex++) {
+      final sInfo = windowSheetsToProcess[sheetIndex];
+      final String sName = sInfo['sheetName'] as String;
+      final table = sInfo['sheet'] as SpreadsheetTable;
+      final int headerRowIndex = sInfo['headerRowIndex'] as int;
+      final String dateStr = sInfo['dateStr'] as String;
+
+      String clientName = sInfo['clientName'] as String;
+      String objectAddress = sInfo['objectAddress'] as String;
+      if (canonicalObjectAddress.isNotEmpty) {
+        if (objectAddress.isEmpty || !_hasStreetOrNumber(objectAddress)) {
+          objectAddress = canonicalObjectAddress;
+        }
+      }
+      // Windows always take the job number strictly from the file name
+      final String jobNumber = fileNameJobNumber;
+
+      if (clientName.isEmpty && fallbackClient.isNotEmpty) {
+        clientName = fallbackClient;
+      }
+      final normalizedClient = CustomerNormalizer.getCanonicalName(clientName);
+      final effectiveClient = normalizedClient.isNotEmpty
+          ? normalizedClient
+          : (clientName.isNotEmpty ? clientName : 'Sprinkenhof');
+
+      if (sheetIndex == 0) {
+        fallbackClient = effectiveClient;
+        if (jobNumber.isNotEmpty) fallbackJobNum = jobNumber;
+      }
+
+      final String sheetBuildingSection = effectiveBuildingSection.isNotEmpty
+          ? effectiveBuildingSection
+          : BuildingSectionHelper.extractFromAddress(objectAddress);
+
+      logs.add(
+          'Verarbeite Fenster-Arbeitsblatt "$sName" (Jahr/Datum: $dateStr, Kopfzeile: Index $headerRowIndex): '
+          'Kunde="$effectiveClient", Objekt="$objectAddress", Gebäudeteil="$sheetBuildingSection", Auftrag="$jobNumber"');
+
+      // Create Inspection for this year/sheet
+      final inspectionData = <String, dynamic>{
+        'clientName': effectiveClient,
+        'objectAddress': objectAddress,
+        'buildingSection': sheetBuildingSection,
+        'date': dateStr,
+        'jobNumber': jobNumber,
+        'projectNumber': effectiveProj,
+        'orderType': 'Wartung',
+        'assetType': 'window',
+      };
+
+      final inspectionId =
+          await DatabaseService.insertInspection(inspectionData);
+      sheetsProcessed++;
+      logs.add(
+          'Inspektion angelegt mit ID: $inspectionId für Blatt "$sName" ($dateStr)');
+
+      // 3. Map Header Row Columns
+      final headerRow = table.rows[headerRowIndex];
+      int colWinNum = 0;
+      int colFloor = 1;
+      int colRoomNum = 2;
+      int colRoomDesig = 3;
+      int colWinType = 4;
+      int colMat = 5;
+      int colDimensions = 6;
+      int colFittings = 7;
+      int colWinOK = -1;
+      int colWinNotOK = -1;
+      int colRaffstore = -1;
+      int colJalousie = -1;
+      int colNotes = -1;
+
+      bool isDefectText(String text) {
+        final t = text.toLowerCase();
+        return t.contains('defekt') ||
+            t.contains('fährt') ||
+            t.contains('strom') ||
+            t.contains('fehlt') ||
+            t.contains('schaden') ||
+            t.contains('beschädigt') ||
+            t.contains('kaputt') ||
+            t.contains('gerissen') ||
+            t.contains('gebrochen') ||
+            t.contains('schere') ||
+            t.contains('schnapper') ||
+            t.contains('kordel') ||
+            t.contains('dichtung') ||
+            t.contains('schließblech') ||
+            t.contains('scließblech');
+      }
+
+      for (int c = 0; c < headerRow.length; c++) {
+        final h = _toStr(_cell(headerRow, c)).trim().toLowerCase();
+        if (h.contains('fenster nr') || h.contains('fensternummer')) {
+          colWinNum = c;
+        }
+        if (h.contains('etage')) colFloor = c;
+        if (h.contains('raum nr')) colRoomNum = c;
+        if (h.contains('sonstiges')) colRoomDesig = c;
+        if (h.contains('fenstertyp')) colWinType = c;
+        if (h.contains('material')) colMat = c;
+        if (h.contains('flügelabmaße') || h.contains('abmaße')) {
+          colDimensions = c;
+        }
+        if (h.contains('beschläge')) colFittings = c;
+        if (h.contains('fenster in ordnung') ||
+            h == 'fenster i.o.' ||
+            h == 'fenster ok') {
+          colWinOK = c;
+        }
+        if (h.contains('fenster nicht in ordnung')) colWinNotOK = c;
+        if ((h.contains('raffstore in ordnung') ||
+                h.contains('raffstore i.o.') ||
+                h.contains('raffstore ok') ||
+                h == 'raffstore') &&
+            !isDefectText(h)) {
+          colRaffstore = c;
+        }
+        if ((h.contains('jalousie in ordnung') ||
+                h.contains('jalousie i.o.') ||
+                h.contains('jalousie ok') ||
+                h == 'jalousie') &&
+            !isDefectText(h)) {
+          colJalousie = c;
+        }
+        if (h.contains('anmerkung') ||
+            h.contains('beschreibung der mängel') ||
+            h.contains('beschreibung') ||
+            h.contains('bemerkung') ||
+            h.contains('notiz')) {
+          colNotes = c;
+        }
+      }
+
+      // Check row above header (e.g. row 0) for "anmerkung" if colNotes not found in headerRow
+      if (colNotes == -1 && headerRowIndex > 0) {
+        final rAbove = table.rows[headerRowIndex - 1];
+        for (int c = 0; c < rAbove.length; c++) {
+          final cellAbove = _toStr(_cell(rAbove, c)).trim().toLowerCase();
+          if (cellAbove.contains('anmerkung') ||
+              cellAbove.contains('beschreibung') ||
+              cellAbove.contains('bemerkung') ||
+              cellAbove.contains('notiz')) {
+            colNotes = c;
+            break;
+          }
+        }
+      }
+      if (colNotes == -1) {
+        colNotes = headerRow.length;
+      }
+
+      // Determine where defect columns start:
+      // After the condition / shading columns ("Fenster in Ordnung", "Fenster nicht in Ordnung", "Raffstore in Ordnung", "Jalousie in Ordnung")
+      int colDefectsStart = [colWinOK, colWinNotOK, colRaffstore, colJalousie]
+          .where((c) => c >= 0)
+          .fold<int>(-1, (prev, elem) => elem > prev ? elem : prev);
+
+      if (colDefectsStart == -1) {
+        colDefectsStart = [
+          colWinNum,
+          colFloor,
+          colRoomNum,
+          colRoomDesig,
+          colWinType,
+          colMat,
+          colDimensions,
+          colFittings
+        ]
+            .where((c) => c >= 0)
+            .fold<int>(-1, (prev, elem) => elem > prev ? elem : prev);
+      }
+      colDefectsStart += 1;
+
+      // Map defect columns: between colDefectsStart and colNotes
+      final Map<int, ErrorCatalog> defectColumnMap = {};
+      final catalogList =
+          await DatabaseService.getAllErrorCatalog(assetType: 'window');
+
+      for (int c = colDefectsStart; c < colNotes && c < headerRow.length; c++) {
+        String headerText = _toStr(_cell(headerRow, c)).trim();
+        if (headerText.isEmpty && headerRowIndex > 0) {
+          headerText = _toStr(_cell(table.rows[headerRowIndex - 1], c)).trim();
+        }
+        if (headerText.isEmpty) continue;
+
+        // Check if row above contains a designated error code (e.g. 1, 2, ..., 15)
+        String colCode = '';
+        if (headerRowIndex > 0 && c < table.rows[headerRowIndex - 1].length) {
+          final rawCode =
+              _toStr(_cell(table.rows[headerRowIndex - 1], c)).trim();
+          if (rawCode.isNotEmpty &&
+              !rawCode.toLowerCase().contains('anmerkung') &&
+              !rawCode.toLowerCase().contains('beschreibung')) {
+            colCode = rawCode;
+          }
+        }
+
+        ErrorCatalog? match;
+        // 1. Try matching by exact or clean description first
+        for (final cat in catalogList) {
+          if (cat.description.trim().toLowerCase() ==
+              headerText.toLowerCase()) {
+            match = cat;
+            break;
+          }
+        }
+
+        // 2. Only if NOT matched by description, check if colCode is a structured error code (e.g. "9.1", "WIN_...", NOT a plain integer like "1", "2")
+        if (match == null &&
+            colCode.isNotEmpty &&
+            !RegExp(r'^\d+$').hasMatch(colCode)) {
+          for (final cat in catalogList) {
+            if (cat.code.trim().toLowerCase() == colCode.toLowerCase() &&
+                cat.assetType.toLowerCase() == 'window') {
+              match = cat;
+              break;
+            }
+          }
+        }
+
+        if (match == null) {
+          String codeToUse = '';
+          if (colCode.isNotEmpty && !RegExp(r'^\d+$').hasMatch(colCode)) {
+            codeToUse = colCode;
+          }
+
+          if (codeToUse.isEmpty) {
+            // Check if plain integer colCode can be used without collision
+            if (colCode.isNotEmpty && RegExp(r'^\d+$').hasMatch(colCode)) {
+              final exists = catalogList.any((cat) =>
+                  cat.code.trim().toLowerCase() == colCode.toLowerCase());
+              if (!exists) {
+                codeToUse = colCode;
+              }
+            }
+            if (codeToUse.isEmpty) {
+              codeToUse = 'WIN_COL_$c';
+              int suffix = 1;
+              while (catalogList.any((cat) =>
+                  cat.code.trim().toLowerCase() == codeToUse.toLowerCase())) {
+                codeToUse = 'WIN_COL_${c}_$suffix';
+                suffix++;
+              }
+            }
+          } else {
+            final codeCollision = catalogList.any((cat) =>
+                cat.code.trim().toLowerCase() == codeToUse.toLowerCase());
+            if (codeCollision) {
+              codeToUse = 'W-$codeToUse';
+            }
+          }
+
+          final category = _determineWindowDefectCategory(headerText);
+          final newEntry = ErrorCatalog(
+            code: codeToUse,
+            description: headerText,
+            category: category,
+            severity: 'medium',
+            recommendation: 'Prüfen / Instandsetzen',
+            assetType: 'window',
+            status: 'Approved',
+          );
+          final insertedId = await DatabaseService.insertErrorCatalog(newEntry);
+          try {
+            await LocalDatabaseService.insertErrorCatalog(newEntry);
+          } catch (_) {}
+          match =
+              newEntry.copyWith(errorId: insertedId > 0 ? insertedId : null);
+          catalogList.add(match);
+          newCatalogProposals.add('$codeToUse: $headerText ($category)');
+          logs.add(
+              'Neuer Fenster-Katalogfehler aus Spalte $c angelegt: $codeToUse - $headerText ($category)');
+        }
+
+        defectColumnMap[c] = match;
+      }
+
+      logs.add(
+          'Blatt "$sName": ${defectColumnMap.length} Mängelspalten erkannt (Spalten $colDefectsStart bis ${colNotes - 1}).');
+
+      // 4. Parse Window Rows for this sheet
+      int sheetWindowsCount = 0;
+      int sheetErrorsCount = 0;
+      final Map<int, int> sheetWindowJunctions = {};
+
+      await db.transaction((txn) async {
+        for (int r = headerRowIndex + 1; r < table.maxRows; r++) {
+          final row = table.rows[r];
+          if (row.isEmpty) continue;
+
+          final winNum = _toStr(_cell(row, colWinNum)).trim();
+          if (winNum.isEmpty) continue;
+
+          final fittingsVal = (colFittings >= 0 && colFittings < row.length
+                  ? _toStr(_cell(row, colFittings))
+                  : '')
+              .trim();
+          if (winNum.toLowerCase().startsWith('summe') ||
+              fittingsVal.toLowerCase().startsWith('summe')) {
+            logs.add(
+                'Blatt "$sName": Summenzeile bei Zeile ${r + 1} erreicht. Beende Zeilen-Import.');
+            break;
+          }
+
+          final floor = (colFloor >= 0 && colFloor < row.length
+                  ? _toStr(_cell(row, colFloor))
+                  : '')
+              .trim();
+          final roomNum = (colRoomNum >= 0 && colRoomNum < row.length
+                  ? _toStr(_cell(row, colRoomNum))
+                  : '')
+              .trim();
+          final roomDesig = (colRoomDesig >= 0 && colRoomDesig < row.length
+                  ? _toStr(_cell(row, colRoomDesig))
+                  : '')
+              .trim();
+          final winType = (colWinType >= 0 && colWinType < row.length
+                  ? _toStr(_cell(row, colWinType))
+                  : '')
+              .trim();
+          final material = (colMat >= 0 && colMat < row.length
+                  ? _toStr(_cell(row, colMat))
+                  : '')
+              .trim();
+          final dimensions = (colDimensions >= 0 && colDimensions < row.length
+                  ? _toStr(_cell(row, colDimensions))
+                  : '')
+              .trim();
+          final fittings = (colFittings >= 0 && colFittings < row.length
+                  ? _toStr(_cell(row, colFittings))
+                  : '')
+              .trim();
+
+          // Evaluate window function OK
+          bool windowFunctionOK = true;
+          if (colWinOK >= 0 && colWinOK < row.length) {
+            final winOKStr = _toStr(_cell(row, colWinOK)).trim().toLowerCase();
+            if (winOKStr == 'n' ||
+                winOKStr == 'nein' ||
+                winOKStr == '0' ||
+                winOKStr == 'false') {
+              windowFunctionOK = false;
+            }
+          }
+          if (colWinNotOK >= 0 && colWinNotOK < row.length) {
+            final winNotOKStr =
+                _toStr(_cell(row, colWinNotOK)).trim().toLowerCase();
+            if (winNotOKStr == 'j' ||
+                winNotOKStr == 'ja' ||
+                winNotOKStr == '1' ||
+                winNotOKStr == 'x' ||
+                winNotOKStr == 'true') {
+              windowFunctionOK = false;
+            }
+          }
+
+          // Evaluate Raffstore / Jalousie
+          bool hasRaffstore = false;
+          bool? raffstoreOK;
+
+          String raffStr = '';
+          if (colRaffstore >= 0 && colRaffstore < row.length) {
+            raffStr = _toStr(_cell(row, colRaffstore)).trim().toLowerCase();
+          } else if (colJalousie >= 0 && colJalousie < row.length) {
+            raffStr = _toStr(_cell(row, colJalousie)).trim().toLowerCase();
+          }
+
+          if (raffStr.isNotEmpty &&
+              raffStr != '-' &&
+              raffStr != '/' &&
+              raffStr != 'nein' &&
+              raffStr != 'nicht vorhanden' &&
+              raffStr != 'kein raffstore' &&
+              raffStr != 'keine' &&
+              raffStr != 'kein') {
+            if (raffStr == 'x' ||
+                raffStr == 'j' ||
+                raffStr == 'ja' ||
+                raffStr == '1' ||
+                raffStr == 'ok' ||
+                raffStr == 'i.o.' ||
+                raffStr == '√' ||
+                raffStr == 'true' ||
+                raffStr == 'in ordnung') {
+              hasRaffstore = true;
+              raffstoreOK = true;
+            } else if (raffStr == 'n' ||
+                raffStr == '0' ||
+                raffStr == 'false' ||
+                raffStr == 'defekt' ||
+                raffStr == 'nicht in ordnung' ||
+                raffStr == 'schaden') {
+              hasRaffstore = true;
+              raffstoreOK = false;
+            } else {
+              hasRaffstore = true;
+              raffstoreOK = true;
+            }
+          } else {
+            // If there is no value in this parameter (or explicitly 'nein'/'nicht vorhanden'), set as "nicht vorhanden"
+            hasRaffstore = false;
+            raffstoreOK = null;
+          }
+
+          final notes = (colNotes >= 0 && colNotes < row.length
+                  ? _toStr(_cell(row, colNotes))
+                  : '')
+              .trim();
+
+          // Check defect marks
+          bool hasDefect = false;
+          int rowErrorCount = 0;
+          final List<MapEntry<ErrorCatalog, int>> rowErrors = [];
+
+          for (final colIdx in defectColumnMap.keys) {
+            if (colIdx < row.length) {
+              final val = _toStr(_cell(row, colIdx)).trim();
+              final qty = int.tryParse(val) ??
+                  ((val.toLowerCase() == 'x' ||
+                          val == '1' ||
+                          val == '√' ||
+                          val.toLowerCase() == 'ja')
+                      ? 1
+                      : 0);
+              if (qty > 0) {
+                hasDefect = true;
+                rowErrorCount += qty;
+                rowErrors.add(MapEntry(defectColumnMap[colIdx]!, qty));
+                if (defectColumnMap[colIdx]!
+                        .description
+                        .toLowerCase()
+                        .contains('raffstore') ||
+                    defectColumnMap[colIdx]!
+                        .category
+                        .toLowerCase()
+                        .contains('raffstore')) {
+                  hasRaffstore = true;
+                  raffstoreOK = false;
+                }
+              }
+            }
+          }
+
+          // If sheet has no separate defect columns (e.g. 2022, 2021, 2019), check notes for recorded defects
+          if (defectColumnMap.isEmpty && notes.isNotEmpty) {
+            final noteErrors = _extractErrorsFromNotes(notes, catalogList);
+            for (final ne in noteErrors) {
+              hasDefect = true;
+              rowErrorCount += 1;
+              rowErrors.add(MapEntry(ne, 1));
+              if (ne.description.toLowerCase().contains('raffstore') ||
+                  ne.category.toLowerCase().contains('raffstore')) {
+                hasRaffstore = true;
+                raffstoreOK = false;
+              }
+            }
+          }
+
+          if (notes.toLowerCase().contains('kein raffstore')) {
+            hasRaffstore = false;
+            raffstoreOK = null;
+          }
+
+          final effectiveWinNum = (floor.isNotEmpty &&
+                  !winNum.contains('-') &&
+                  !winNum.contains('.'))
+              ? '${floor.replaceAll(' ', '')}-$winNum'
+              : winNum;
+
+          final alias = Window.generateAlias(
+            projectNumber: effectiveProj,
+            buildingSection: sheetBuildingSection,
+            windowNumber: effectiveWinNum,
+          );
+
+          if (floor.isNotEmpty) WindowOptionsService.addOption('floor', floor);
+          if (roomNum.isNotEmpty) {
+            WindowOptionsService.addOption('roomNumber', roomNum);
+          }
+          if (roomDesig.isNotEmpty) {
+            WindowOptionsService.addOption('roomDesignation', roomDesig);
+          }
+          if (winType.isNotEmpty) {
+            WindowOptionsService.addOption('windowType', winType);
+          }
+          if (material.isNotEmpty) {
+            WindowOptionsService.addOption('material', material);
+          }
+          if (dimensions.isNotEmpty) {
+            WindowOptionsService.addOption('wingDimensions', dimensions);
+          }
+          if (fittings.isNotEmpty) {
+            WindowOptionsService.addOption('fittings', fittings);
+          }
+
+          final existingWindow = windowCache[alias];
+          int windowId;
+          if (existingWindow != null && existingWindow.id != null) {
+            windowId = existingWindow.id!;
+            // If this is the newest sheet, update latest master properties
+            if (sheetIndex == 0) {
+              final updated = existingWindow.copyWith(
+                floor: floor.isNotEmpty ? floor : existingWindow.floor,
+                roomNumber:
+                    roomNum.isNotEmpty ? roomNum : existingWindow.roomNumber,
+                roomDesignation: roomDesig.isNotEmpty
+                    ? roomDesig
+                    : existingWindow.roomDesignation,
+                windowType:
+                    winType.isNotEmpty ? winType : existingWindow.windowType,
+                material:
+                    material.isNotEmpty ? material : existingWindow.material,
+                wingDimensions: dimensions.isNotEmpty
+                    ? dimensions
+                    : existingWindow.wingDimensions,
+                fittings:
+                    fittings.isNotEmpty ? fittings : existingWindow.fittings,
+                windowFunctionOK: windowFunctionOK,
+                hasRaffstore: hasRaffstore,
+                raffstoreOK: raffstoreOK,
+                notes: notes.isNotEmpty ? notes : existingWindow.notes,
+              );
+              await txn.update(
+                'windows',
+                updated.toMap(),
+                where: 'id = ?',
+                whereArgs: [windowId],
+              );
+              windowCache[alias] = updated;
+            }
+          } else {
+            final newWin = Window(
+              id: null,
+              windowAlias: alias,
+              provisionalAlias: alias,
+              windowNumber: effectiveWinNum,
+              floor: floor,
+              roomNumber: roomNum,
+              roomDesignation: roomDesig,
+              windowType: winType,
+              material: material,
+              wingDimensions: dimensions,
+              fittings: fittings,
+              windowFunctionOK: windowFunctionOK,
+              hasRaffstore: hasRaffstore,
+              raffstoreOK: raffstoreOK,
+              notes: notes,
+            );
+            windowId = await txn.insert(
+              'windows',
+              newWin.toMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            final cached = newWin.copyWith(id: windowId);
+            windowCache[alias] = cached;
+          }
+
+          distinctWindowAliases.add(alias);
+
+          final status =
+              (!windowFunctionOK || hasDefect) ? 'HasErrors' : 'Inspected';
+          int inspWinId;
+          if (sheetWindowJunctions.containsKey(windowId)) {
+            inspWinId = sheetWindowJunctions[windowId]!;
+            await txn.update(
+              'inspection_windows',
+              {
+                'status': status,
+                'notes': notes,
+              },
+              where: 'id = ?',
+              whereArgs: [inspWinId],
+            );
+          } else {
+            inspWinId = await txn.insert(
+              'inspection_windows',
+              {
+                'inspectionId': inspectionId,
+                'windowId': windowId,
+                'status': status,
+                'notes': notes,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            sheetWindowJunctions[windowId] = inspWinId;
+          }
+
+          for (final errEntry in rowErrors) {
+            final catError = errEntry.key;
+            final qty = errEntry.value;
+            final winError = InspectionWindowError(
+              inspectionWindowId: inspWinId,
+              errorId: catError.errorId,
+              errorCode: catError.code,
+              quantity: qty,
+              severity: catError.severity,
+              notes: '',
+              resolutionStatus: 'Open',
+            );
+            await txn.insert(
+              'inspection_window_errors',
+              winError.toMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            sheetErrorsCount++;
+            totalErrorsLinked++;
+          }
+
+          sheetWindowsCount++;
+
+          // Add to allWindowChanges for the primary report (from latest sheet)
+          if (sheetIndex == 0) {
+            allWindowChanges.add(DoorChangeItem(
+              doorAlias: alias,
+              doorNumber: effectiveWinNum,
+              roomDesignation: roomDesig.isNotEmpty
+                  ? roomDesig
+                  : (roomNum.isNotEmpty ? 'Raum $roomNum' : ''),
+              floor: floor,
+              changeType: existingWindow != null ? 'updated' : 'new',
+              status:
+                  (!windowFunctionOK || hasDefect) ? 'HasErrors' : 'geprüft',
+              errorCount: rowErrorCount,
+              assetType: 'window',
+            ));
+          }
+        }
+      });
+
+      logs.add(
+          'Blatt "$sName" abgeschlossen: $sheetWindowsCount Fenster erfasst, $sheetErrorsCount Mängel verknüpft.');
+    }
+
+    await WindowOptionsService.save();
+    try {
+      await LocalDatabaseService.refreshLocalCatalogFromMain();
+    } catch (_) {}
+    logs.add(
+        'Fenster-Import vollständig: $sheetsProcessed Blätter verarbeitet, '
+        '${distinctWindowAliases.length} eindeutige Fenster, $totalErrorsLinked Mängel verknüpft.');
+
+    final resolvedWinJob =
+        fileNameJobNumber.isNotEmpty ? fileNameJobNumber : fallbackJobNum;
+
+    return ExcelImportResult(
+      sheetsProcessed: sheetsProcessed,
+      doorsImported: 0,
+      windowsImported: distinctWindowAliases.length,
+      errorsLinked: totalErrorsLinked,
+      assetType: 'window',
+      warnings: warnings,
+      logs: logs,
+      doorChanges: allWindowChanges,
+      newCatalogProposals: newCatalogProposals,
+      clientName: fallbackClient,
+      objectAddress: canonicalObjectAddress,
+      buildingSection: effectiveBuildingSection,
+      jobNumber: resolvedWinJob,
+      importedJobNumbers:
+          resolvedWinJob.isNotEmpty ? [resolvedWinJob] : const [],
+      inspectionDate: windowSheetsToProcess.firstOrNull?['dateStr'] ?? '',
+    );
   }
 }

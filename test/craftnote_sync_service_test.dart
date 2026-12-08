@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -625,6 +627,316 @@ void main() {
       );
       expect(resultManager.success, isFalse);
       expect(resultManager.message, contains('bereits archiviert'));
+    });
+
+    test('completeAndUploadFromLocalDb clears existing offline queue item for same inspection after direct online upload', () async {
+      CraftnoteCredentialsService.setTestMode(false);
+
+      final localDb = await LocalDatabaseService.getDb();
+      await localDb.insert('doors', {
+        'id': 110,
+        'doorAlias': 'QUEUE-CLEAR-DOOR-01',
+        'doorNumber': 'T-110',
+        'floor': 'EG',
+        'doorType': 'T30',
+      });
+      await localDb.insert('inspections', {
+        'inspectionId': 210,
+        'clientName': 'Universitätsklinikum Hamburg',
+        'jobNumber': '26-15440-AB',
+        'inspectorName': 'Techniker',
+        'craftnoteSyncStatus': 'inProgress',
+      });
+      await localDb.insert('inspection_doors', {
+        'id': 310,
+        'inspectionId': 210,
+        'doorId': 110,
+        'status': 'Inspected',
+      });
+
+      // 1. Offline attempt enqueues orderNumber because craftnoteProjectId is null
+      syncService.overrideOnlineStatus = false;
+      final offlineRes =
+          await syncService.completeAndUploadFromLocalDb(inspectionId: 210);
+      expect(offlineRes.success, isTrue);
+      expect(offlineRes.isQueuedOffline, isTrue);
+
+      var queue = await LocalDatabaseService.getPendingCraftnoteUploads();
+      expect(queue.length, 1);
+      expect(queue.first.craftnoteProjectId, '26-15440-AB');
+
+      // 2. Subsequent direct online upload succeeds and must clear the queue item
+      syncService.overrideOnlineStatus = true;
+      final onlineRes =
+          await syncService.completeAndUploadFromLocalDb(inspectionId: 210);
+      expect(onlineRes.success, isTrue);
+      expect(onlineRes.isQueuedOffline, isFalse);
+
+      queue = await LocalDatabaseService.getPendingCraftnoteUploads();
+      expect(queue, isEmpty);
+
+      final updatedInsp = await LocalDatabaseService.getInspectionById(210);
+      expect(updatedInsp?['craftnoteSyncStatus'], 'synced');
+      expect(updatedInsp?['craftnoteProjectId'], 'CN-PROJ-MOCK-01');
+    });
+
+    test('enqueueCraftnoteUpload replaces duplicate pending entries for the same inspectionId', () async {
+      final tempDir = Directory.systemTemp.createTempSync('queue_dedup_');
+      final pkg1 = File('${tempDir.path}/pkg1.db')..writeAsStringSync('PKG1');
+      final pkg2 = File('${tempDir.path}/pkg2.db')..writeAsStringSync('PKG2');
+
+      await LocalDatabaseService.enqueueCraftnoteUpload(
+        CraftnoteUploadQueueItem(
+          inspectionId: 555,
+          craftnoteProjectId: '26-15686-AB',
+          packageFilePath: pkg1.path,
+          queuedAt: '2026-12-01T14:00:00.000',
+        ),
+      );
+      await LocalDatabaseService.enqueueCraftnoteUpload(
+        CraftnoteUploadQueueItem(
+          inspectionId: 555,
+          craftnoteProjectId: '26-15686-AB',
+          packageFilePath: pkg2.path,
+          queuedAt: '2026-12-01T14:47:29.591',
+        ),
+      );
+
+      final pending = await LocalDatabaseService.getPendingCraftnoteUploads();
+      expect(pending.length, 1);
+      expect(pending.first.packageFilePath, pkg2.path);
+    });
+
+    test('processPendingUploadQueue resolves non-UUID orderNumber to Craftnote project UUID before uploading', () async {
+      CraftnoteCredentialsService.setMockMode(false);
+      CraftnoteCredentialsService.setTestMode(false);
+
+      const resolvedUuid = '11111111-2222-3333-4444-555555555555';
+      final requestedPaths = <String>[];
+
+      final mockClient = MockClient((request) async {
+        requestedPaths.add('${request.method} ${request.url.path}');
+
+        // Never allow uploading directly to orderNumber
+        if (request.url.path.contains('26-15686-AB')) {
+          return http.Response(
+            jsonEncode({
+              'code': 'document_not_found_error',
+              'description':
+                  'No document could be found for projects/26-15686-AB.',
+            }),
+            404,
+          );
+        }
+
+        if (request.method == 'GET' && request.url.path.endsWith('/projects')) {
+          return http.Response(
+            jsonEncode({
+              'projects': [
+                {
+                  'id': resolvedUuid,
+                  'name': 'Objekt 26-15686-AB',
+                  'orderNumber': '26-15686-AB',
+                  'archived': false,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (request.method == 'GET' &&
+            request.url.path.endsWith('/projects/$resolvedUuid/files')) {
+          return http.Response(
+            jsonEncode({
+              'files': [
+                {
+                  'id': 'FOLDER-WL-1',
+                  'name': 'Wartungslisten',
+                  'type': 'FOLDER',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/projects/$resolvedUuid/files')) {
+          return http.Response(
+            jsonEncode({
+              'id': 'FILE-UPLOADED-UUID',
+              'name': '26-15686-AB_paket_ergebnis.db',
+              'type': 'DOCUMENT',
+            }),
+            201,
+          );
+        }
+
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/projects/$resolvedUuid/messages')) {
+          return http.Response('{}', 200);
+        }
+
+        return http.Response('Not found', 404);
+      });
+
+      final localDb = await LocalDatabaseService.getDb();
+      await localDb.insert('inspections', {
+        'inspectionId': 7,
+        'clientName': 'Kunde',
+        'jobNumber': '26-15686-AB',
+        'craftnoteSyncStatus': 'queued',
+      });
+
+      final tempDir = Directory.systemTemp.createTempSync('queue_resolve_');
+      final dummyPkg = File('${tempDir.path}/26-15686-AB_paket_ergebnis.db')
+        ..writeAsStringSync('SQLITE_BYTES');
+
+      await LocalDatabaseService.enqueueCraftnoteUpload(
+        CraftnoteUploadQueueItem(
+          inspectionId: 7,
+          craftnoteProjectId: '26-15686-AB',
+          packageFilePath: dummyPkg.path,
+          queuedAt: '2026-12-01T14:47:29.591',
+        ),
+      );
+
+      final httpSyncService = CraftnoteSyncService(
+        apiService: CraftnoteApiService(
+          client: mockClient,
+          apiKey: 'test-key',
+          clientId: 'test-client',
+          baseUrl: 'https://example.test/api/v1',
+        ),
+        overrideOnlineStatus: true,
+      );
+
+      final report = await httpSyncService.processPendingUploadQueue();
+
+      expect(report.processed, 1);
+      expect(report.succeeded, 1);
+      expect(report.failed, 0);
+      expect(report.cleanedUp, 0);
+      expect(
+        requestedPaths.any((p) => p.contains('26-15686-AB')),
+        isFalse,
+      );
+      expect(
+        requestedPaths
+            .any((p) => p == 'POST /api/v1/projects/$resolvedUuid/files'),
+        isTrue,
+      );
+
+      final remaining = await LocalDatabaseService.getPendingCraftnoteUploads();
+      expect(remaining, isEmpty);
+
+      final updatedInsp = await LocalDatabaseService.getInspectionById(7);
+      expect(updatedInsp?['craftnoteProjectId'], resolvedUuid);
+      expect(updatedInsp?['craftnoteSyncStatus'], 'synced');
+    });
+
+    test('processPendingUploadQueue self-heals and removes stale queue item when inspection was already synced afterwards', () async {
+      CraftnoteCredentialsService.setMockMode(false);
+      CraftnoteCredentialsService.setTestMode(false);
+
+      int httpCalls = 0;
+      final mockClient = MockClient((request) async {
+        httpCalls++;
+        return http.Response('Should not be called', 500);
+      });
+
+      final localDb = await LocalDatabaseService.getDb();
+      await localDb.insert('inspections', {
+        'inspectionId': 7,
+        'clientName': 'Kunde',
+        'jobNumber': '26-15686-AB',
+        'craftnoteProjectId': '11111111-2222-3333-4444-555555555555',
+        'craftnoteSyncStatus': 'synced',
+        'craftnoteLastSyncTime': '2026-12-02T07:03:53.884',
+      });
+
+      await LocalDatabaseService.enqueueCraftnoteUpload(
+        CraftnoteUploadQueueItem(
+          inspectionId: 7,
+          craftnoteProjectId: '26-15686-AB',
+          packageFilePath: '/nonexistent/old_file.db',
+          queuedAt: '2026-12-01T14:47:29.591',
+        ),
+      );
+
+      final httpSyncService = CraftnoteSyncService(
+        apiService: CraftnoteApiService(
+          client: mockClient,
+          apiKey: 'test-key',
+          clientId: 'test-client',
+          baseUrl: 'https://example.test/api/v1',
+        ),
+        overrideOnlineStatus: true,
+      );
+
+      final report = await httpSyncService.processPendingUploadQueue();
+
+      expect(report.processed, 1);
+      expect(report.cleanedUp, 1);
+      expect(report.succeeded, 0);
+      expect(report.failed, 0);
+      expect(report.hasChanges, isTrue);
+      expect(httpCalls, 0);
+
+      final remaining = await LocalDatabaseService.getPendingCraftnoteUploads();
+      expect(remaining, isEmpty);
+    });
+
+    test('processPendingUploadQueue fails cleanly without sending 404 file upload when orderNumber is not found', () async {
+      CraftnoteCredentialsService.setMockMode(false);
+      CraftnoteCredentialsService.setTestMode(false);
+
+      final requestedPaths = <String>[];
+      final mockClient = MockClient((request) async {
+        requestedPaths.add('${request.method} ${request.url.path}');
+        if (request.method == 'GET' && request.url.path.endsWith('/projects')) {
+          return http.Response(jsonEncode({'projects': []}), 200);
+        }
+        return http.Response('Unexpected call', 500);
+      });
+
+      final tempDir = Directory.systemTemp.createTempSync('queue_notfound_');
+      final dummyPkg = File('${tempDir.path}/26-99999-XX.db')
+        ..writeAsStringSync('SQLITE_BYTES');
+
+      await LocalDatabaseService.enqueueCraftnoteUpload(
+        CraftnoteUploadQueueItem(
+          inspectionId: 99,
+          craftnoteProjectId: '26-99999-XX',
+          packageFilePath: dummyPkg.path,
+          queuedAt: '2026-12-01T14:47:29.591',
+        ),
+      );
+
+      final httpSyncService = CraftnoteSyncService(
+        apiService: CraftnoteApiService(
+          client: mockClient,
+          apiKey: 'test-key',
+          clientId: 'test-client',
+          baseUrl: 'https://example.test/api/v1',
+        ),
+        overrideOnlineStatus: true,
+      );
+
+      final report = await httpSyncService.processPendingUploadQueue();
+
+      expect(report.processed, 1);
+      expect(report.failed, 1);
+      expect(report.succeeded, 0);
+      expect(
+        report.errorMessages.first,
+        contains('Kein passendes aktives Projekt'),
+      );
+      expect(
+        requestedPaths.any((p) => p.startsWith('POST ')),
+        isFalse,
+      );
     });
   });
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:wartungstool/models/error_catalog.dart';
 import '../services/database_service.dart';
+import '../services/local_database_service.dart';
 import '../models/models.dart';
 import 'error_consolidation_page.dart';
 import 'door_options_manager_page.dart';
@@ -16,11 +17,29 @@ class ManagerDashboard extends StatefulWidget {
 }
 
 class _ManagerDashboardState extends State<ManagerDashboard> {
-  List<ErrorCatalog> errors = [];
-  List<ErrorCatalog> filteredErrors = [];
-  List<String> categories = ['Alle'];
-  String selectedCategory = 'Alle';
-  int pendingCount = 0;
+  // Navigation: 'door', 'window', 'rwa', 'all'
+  String selectedAssetType = 'door';
+
+  List<ErrorCatalog> doorErrors = [];
+  List<ErrorCatalog> windowErrors = [];
+  List<ErrorCatalog> rwaErrors = [];
+  List<ErrorCatalog> filteredDoorErrors = [];
+  List<ErrorCatalog> filteredWindowErrors = [];
+  List<ErrorCatalog> filteredRwaErrors = [];
+
+  List<String> doorCategories = ['Alle'];
+  List<String> windowCategories = ['Alle'];
+  List<String> rwaCategories = ['Alle'];
+  String selectedDoorCategory = 'Alle';
+  String selectedWindowCategory = 'Alle';
+  String selectedRwaCategory = 'Alle';
+
+  int pendingDoorCount = 0;
+  int pendingWindowCount = 0;
+  int pendingRwaCount = 0;
+  int get totalPendingCount =>
+      pendingDoorCount + pendingWindowCount + pendingRwaCount;
+
   bool isLoading = true;
   final searchController = TextEditingController();
 
@@ -28,6 +47,12 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   void initState() {
     super.initState();
     _loadErrors();
+  }
+
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadErrors() async {
@@ -41,44 +66,123 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         await DatabaseService.checkAndInitializeCatalog();
         approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
         pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
+      } else if (!approved.any((e) => e.assetType.toLowerCase() == 'rwa') &&
+          !pending.any((e) => e.assetType.toLowerCase() == 'rwa')) {
+        await DatabaseService.checkAndInitializeRwaCatalog();
+        approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
+        pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
       }
 
-      final dbCategories = await DatabaseService.getErrorCatalogCategories();
+      final dbDoorCats =
+          await DatabaseService.getErrorCatalogCategories(assetType: 'door');
+      final dbWindowCats =
+          await DatabaseService.getErrorCatalogCategories(assetType: 'window');
+      final dbRwaCats =
+          await DatabaseService.getErrorCatalogCategories(assetType: 'rwa');
+
+      final doors = approved.where((e) {
+        final t = e.assetType.toLowerCase();
+        return t != 'window' && t != 'rwa';
+      }).toList();
+      final windows = approved
+          .where((e) => e.assetType.toLowerCase() == 'window')
+          .toList();
+      final rwas =
+          approved.where((e) => e.assetType.toLowerCase() == 'rwa').toList();
+
+      final pDoors = pending.where((e) {
+        final t = e.assetType.toLowerCase();
+        return t != 'window' && t != 'rwa';
+      }).length;
+      final pWindows = pending
+          .where((e) => e.assetType.toLowerCase() == 'window')
+          .length;
+      final pRwas =
+          pending.where((e) => e.assetType.toLowerCase() == 'rwa').length;
 
       setState(() {
-        errors = approved;
-        filteredErrors = approved;
-        categories = ['Alle', ...dbCategories];
-        pendingCount = pending.length;
+        doorErrors = doors;
+        windowErrors = windows;
+        rwaErrors = rwas;
+        doorCategories = ['Alle', ...dbDoorCats];
+        windowCategories = ['Alle', ...dbWindowCats];
+        rwaCategories = ['Alle', ...dbRwaCats];
+
+        if (!doorCategories.contains(selectedDoorCategory)) {
+          selectedDoorCategory = 'Alle';
+        }
+        if (!windowCategories.contains(selectedWindowCategory)) {
+          selectedWindowCategory = 'Alle';
+        }
+        if (!rwaCategories.contains(selectedRwaCategory)) {
+          selectedRwaCategory = 'Alle';
+        }
+
+        pendingDoorCount = pDoors;
+        pendingWindowCount = pWindows;
+        pendingRwaCount = pRwas;
         isLoading = false;
       });
+
+      _filterErrors();
     } catch (e) {
       setState(() => isLoading = false);
-      print('Error loading errors: $e');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Fehler beim Laden: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Fehler beim Laden: $e')),
+        );
+      }
     }
   }
 
   void _filterErrors() {
+    final query = searchController.text.trim().toLowerCase();
+
     setState(() {
-      filteredErrors = errors.where((error) {
-        final matchesCategory =
-            selectedCategory == 'Alle' || error.category == selectedCategory;
-        final matchesSearch = searchController.text.isEmpty ||
-            error.description
-                .toLowerCase()
-                .contains(searchController.text.toLowerCase()) ||
-            error.code
-                .toLowerCase()
-                .contains(searchController.text.toLowerCase());
+      filteredDoorErrors = doorErrors.where((error) {
+        final matchesCategory = selectedDoorCategory == 'Alle' ||
+            error.category == selectedDoorCategory;
+        final matchesSearch = query.isEmpty ||
+            error.description.toLowerCase().contains(query) ||
+            error.code.toLowerCase().contains(query) ||
+            error.category.toLowerCase().contains(query);
+        return matchesCategory && matchesSearch;
+      }).toList();
+
+      filteredWindowErrors = windowErrors.where((error) {
+        final matchesCategory = selectedWindowCategory == 'Alle' ||
+            error.category == selectedWindowCategory;
+        final matchesSearch = query.isEmpty ||
+            error.description.toLowerCase().contains(query) ||
+            error.code.toLowerCase().contains(query) ||
+            error.category.toLowerCase().contains(query);
+        return matchesCategory && matchesSearch;
+      }).toList();
+
+      filteredRwaErrors = rwaErrors.where((error) {
+        final matchesCategory = selectedRwaCategory == 'Alle' ||
+            error.category == selectedRwaCategory;
+        final matchesSearch = query.isEmpty ||
+            error.description.toLowerCase().contains(query) ||
+            error.code.toLowerCase().contains(query) ||
+            error.category.toLowerCase().contains(query);
         return matchesCategory && matchesSearch;
       }).toList();
     });
   }
 
   void _showEditErrorDialog({ErrorCatalog? error}) {
+    String dialogAssetType = error?.assetType.toLowerCase() ??
+        (selectedAssetType == 'window'
+            ? 'window'
+            : selectedAssetType == 'rwa'
+                ? 'rwa'
+                : 'door');
+    if (dialogAssetType != 'door' &&
+        dialogAssetType != 'window' &&
+        dialogAssetType != 'rwa') {
+      dialogAssetType = 'door';
+    }
     final codeController = TextEditingController(text: error?.code ?? '');
     final descriptionController =
         TextEditingController(text: error?.description ?? '');
@@ -98,136 +202,234 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(error == null ? 'Neuer Fehler' : 'Fehler bearbeiten'),
-        content: SizedBox(
-          width: 500,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: codeController,
-                  decoration: InputDecoration(
-                    labelText: 'Fehlercode',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                SizedBox(height: 16),
-                TextField(
-                  controller: descriptionController,
-                  decoration: InputDecoration(
-                    labelText: 'Beschreibung',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 3,
-                ),
-                SizedBox(height: 16),
-                TextField(
-                  controller: categoryController,
-                  decoration: InputDecoration(
-                    labelText: 'Kategorie',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  initialValue: validSeverities
-                          .contains(severityController.text.toLowerCase())
-                      ? severityController.text.toLowerCase()
-                      : 'medium',
-                  decoration: InputDecoration(
-                    labelText: 'Schweregrad',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: validSeverities.map((severity) {
-                    return DropdownMenuItem<String>(
-                      value: severity,
-                      child: Text(_getSeverityDisplay(severity)),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      severityController.text = value;
-                    }
-                  },
-                ),
-                SizedBox(height: 16),
-                TextField(
-                  controller: recommendationController,
-                  decoration: InputDecoration(
-                    labelText: 'Empfehlung',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 2,
-                ),
-                SizedBox(height: 16),
-                TextField(
-                  controller: normReferenceController,
-                  decoration: InputDecoration(
-                    labelText: 'Normreferenz',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Abbrechen'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              if (codeController.text.isNotEmpty &&
-                  descriptionController.text.isNotEmpty) {
-                final newError = ErrorCatalog(
-                  errorId: error?.errorId,
-                  code: codeController.text,
-                  description: descriptionController.text,
-                  category: categoryController.text.isNotEmpty
-                      ? categoryController.text
-                      : 'Allgemein',
-                  severity: severityController.text,
-                  recommendation: recommendationController.text,
-                  normReference: normReferenceController.text,
-                );
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final currentCategories = dialogAssetType == 'window'
+              ? windowCategories.where((c) => c != 'Alle').toList()
+              : dialogAssetType == 'rwa'
+                  ? rwaCategories.where((c) => c != 'Alle').toList()
+                  : doorCategories.where((c) => c != 'Alle').toList();
 
-                await DatabaseService.insertErrorCatalog(newError);
-                Navigator.pop(context);
-                _loadErrors();
-              }
-            },
-            child: Text(error == null ? 'Erstellen' : 'Speichern'),
-          ),
-        ],
+          return AlertDialog(
+            title: Text(
+                error == null ? 'Neuer Katalog-Fehler' : 'Fehler bearbeiten'),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('dialog_asset_type_$dialogAssetType'),
+                      initialValue: dialogAssetType,
+                      decoration: const InputDecoration(
+                        labelText: 'Objekttyp',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem<String>(
+                          value: 'door',
+                          child: Row(
+                            children: [
+                              Icon(Icons.door_front_door,
+                                  size: 18, color: Colors.indigo),
+                              SizedBox(width: 8),
+                              Text('Tür'),
+                            ],
+                          ),
+                        ),
+                        DropdownMenuItem<String>(
+                          value: 'window',
+                          child: Row(
+                            children: [
+                              Icon(Icons.window, size: 18, color: Colors.teal),
+                              SizedBox(width: 8),
+                              Text('Fenster'),
+                            ],
+                          ),
+                        ),
+                        DropdownMenuItem<String>(
+                          value: 'rwa',
+                          child: Row(
+                            children: [
+                              Icon(Icons.fire_extinguisher,
+                                  size: 18, color: Colors.deepOrange),
+                              SizedBox(width: 8),
+                              Text('RWA-Anlage'),
+                            ],
+                          ),
+                        ),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() {
+                            dialogAssetType = val;
+                          });
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: codeController,
+                      decoration: InputDecoration(
+                        labelText: 'Fehlercode',
+                        hintText: dialogAssetType == 'rwa'
+                            ? 'z.B. RWA-FT-001'
+                            : 'z.B. 1.01 oder 9.05',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: descriptionController,
+                      decoration: const InputDecoration(
+                        labelText: 'Beschreibung',
+                        border: OutlineInputBorder(),
+                      ),
+                      maxLines: 3,
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: categoryController,
+                            decoration: const InputDecoration(
+                              labelText: 'Kategorie',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        if (currentCategories.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          PopupMenuButton<String>(
+                            tooltip: 'Aus bestehenden Kategorien wählen',
+                            icon: const Icon(Icons.arrow_drop_down_circle_outlined),
+                            onSelected: (cat) {
+                              setDialogState(() {
+                                categoryController.text = cat;
+                              });
+                            },
+                            itemBuilder: (ctx) => currentCategories
+                                .map((c) => PopupMenuItem(value: c, child: Text(c)))
+                                .toList(),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      initialValue: validSeverities
+                              .contains(severityController.text.toLowerCase())
+                          ? severityController.text.toLowerCase()
+                          : 'medium',
+                      decoration: const InputDecoration(
+                        labelText: 'Schweregrad',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: validSeverities.map((severity) {
+                        return DropdownMenuItem<String>(
+                          value: severity,
+                          child: Text(_getSeverityDisplay(severity)),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        if (value != null) {
+                          severityController.text = value;
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: recommendationController,
+                      decoration: const InputDecoration(
+                        labelText: 'Empfehlung',
+                        border: OutlineInputBorder(),
+                      ),
+                      maxLines: 2,
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: normReferenceController,
+                      decoration: const InputDecoration(
+                        labelText: 'Normreferenz',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Abbrechen'),
+              ),
+              ElevatedButton(
+                onPressed: () async {
+                  if (codeController.text.trim().isNotEmpty &&
+                      descriptionController.text.trim().isNotEmpty) {
+                    final newError = ErrorCatalog(
+                      errorId: error?.errorId,
+                      code: codeController.text.trim(),
+                      description: descriptionController.text.trim(),
+                      category: categoryController.text.trim().isNotEmpty
+                          ? categoryController.text.trim()
+                          : 'Allgemein',
+                      severity: severityController.text,
+                      recommendation: recommendationController.text.trim(),
+                      normReference: normReferenceController.text.trim(),
+                      assetType: dialogAssetType,
+                      status: error?.status ?? 'Approved',
+                    );
+
+                    await DatabaseService.insertErrorCatalog(newError);
+                    if (context.mounted) {
+                      Navigator.pop(context);
+                    }
+                    _loadErrors();
+                  }
+                },
+                child: Text(error == null ? 'Erstellen' : 'Speichern'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
   void _deleteError(ErrorCatalog error) {
+    final type = error.assetType.toLowerCase();
+    final typePrefix = type == 'window'
+        ? 'Fenster-'
+        : type == 'rwa'
+            ? 'RWA-'
+            : 'Tür-';
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Fehler löschen'),
+        title: Text('${typePrefix}Fehler löschen'),
         content: Text(
             'Möchten Sie den Fehler "${error.code} - ${error.description}" wirklich löschen?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: Text('Abbrechen'),
+            child: const Text('Abbrechen'),
           ),
           ElevatedButton(
             onPressed: () async {
               if (error.errorId != null) {
                 await DatabaseService.deleteErrorCatalog(error.errorId!);
-                Navigator.pop(context);
+                if (context.mounted) {
+                  Navigator.pop(context);
+                }
                 _loadErrors();
               }
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: Text('Löschen'),
+            child: const Text('Löschen'),
           ),
         ],
       ),
@@ -235,60 +437,146 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   }
 
   Future<void> _confirmAndReloadCatalog() async {
-    final confirmed = await showDialog<bool>(
+    String scope = selectedAssetType; // 'door', 'window', 'rwa', or 'all'
+    String mode = 'prune'; // 'prune' (remove test/custom only) or 'reset' (factory reset)
+
+    final result = await showDialog<Map<String, String>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 28),
-            SizedBox(width: 8),
-            Text('Fehlerkatalog neu laden?'),
-          ],
-        ),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Achtung: Dieser Vorgang liest den Fehlerkatalog aus der Vorlage (error_catalog.json) neu ein.\n',
-              style: TextStyle(fontWeight: FontWeight.bold),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.restore_page, color: Colors.orange, size: 28),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text('Katalog bereinigen / zurücksetzen'),
+                ),
+              ],
             ),
-            Text(
-              '• Alle Standard-Fehlerbeschreibungen, Kategorien und Normverweise werden auf die Standardwerte zurückgesetzt.\n'
-              '• Eigene Textanpassungen an Standardfehlern werden dabei überschrieben.\n'
-              '• Bestehende Prüfungen, Mängelfotos und selbst erstellte Fehlercodes bleiben erhalten.\n\n'
-              'Möchten Sie den Katalog wirklich auf die Standardwerte zurücksetzen?',
+            content: SizedBox(
+              width: 520,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '1. Katalog-Bereich wählen:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: scope,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'door', child: Text('Nur Türen-Katalog')),
+                      DropdownMenuItem(value: 'window', child: Text('Nur Fenster-Katalog')),
+                      DropdownMenuItem(value: 'rwa', child: Text('Nur RWA-Katalog')),
+                      DropdownMenuItem(
+                          value: 'all',
+                          child: Text('Alle Kataloge (Türen, Fenster & RWA)')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => scope = val);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '2. Aktion wählen:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  RadioListTile<String>(
+                    contentPadding: EdgeInsets.zero,
+                    value: 'prune',
+                    groupValue: mode,
+                    title: const Text(
+                        'Nur Test- & Benutzerfehler entfernen (Empfohlen)'),
+                    subtitle: const Text(
+                      'Entfernt selbst angelegte/Test-Fehler sowie offene Anfragen. '
+                      'Alle Standardfehler, IDs und bestehenden Prüfungen bleiben erhalten.',
+                    ),
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => mode = val);
+                    },
+                  ),
+                  RadioListTile<String>(
+                    contentPadding: EdgeInsets.zero,
+                    value: 'reset',
+                    groupValue: mode,
+                    title: const Text('Vollständig auf Werkszustand zurücksetzen'),
+                    subtitle: const Text(
+                      'Entfernt alle Test-/Benutzerfehler UND setzt alle Standardtexte, '
+                      'Kategorien und Normverweise auf die JSON-Vorlagen zurück.',
+                    ),
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => mode = val);
+                    },
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Abbrechen'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => Navigator.pop(ctx, true),
-            icon: const Icon(Icons.restore_page, size: 18),
-            label: const Text('Auf Standard zurücksetzen'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.orange.shade800,
-              foregroundColor: Colors.white,
-            ),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, null),
+                child: const Text('Abbrechen'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () =>
+                    Navigator.pop(ctx, {'scope': scope, 'mode': mode}),
+                icon: Icon(
+                  mode == 'prune' ? Icons.cleaning_services : Icons.restore_page,
+                  size: 18,
+                ),
+                label: Text(
+                  mode == 'prune'
+                      ? 'Testfehler entfernen'
+                      : 'Auf Werkszustand zurücksetzen',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: mode == 'prune'
+                      ? Colors.indigo.shade700
+                      : Colors.orange.shade800,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
 
-    if (confirmed != true) return;
+    if (result == null) return;
+
+    final selectedScope = result['scope'] ?? 'all';
+    final selectedMode = result['mode'] ?? 'prune';
+    final String? assetParam = selectedScope == 'all' ? null : selectedScope;
 
     setState(() => isLoading = true);
     try {
-      await DatabaseService.checkAndInitializeCatalog(force: true);
+      final int removedCount;
+      if (selectedMode == 'prune') {
+        removedCount = await DatabaseService.pruneNonDefaultCatalogErrors(
+            assetType: assetParam);
+      } else {
+        removedCount = await DatabaseService.resetCatalogToDefault(
+            assetType: assetParam);
+      }
+      try {
+        await LocalDatabaseService.refreshLocalCatalogFromMain();
+      } catch (_) {}
       await _loadErrors();
       if (mounted) {
+        final msg = selectedMode == 'prune'
+            ? '$removedCount Test-/Benutzerfehler entfernt. Standardkatalog unverändert.'
+            : 'Katalog auf Werkszustand zurückgesetzt ($removedCount Test-/Benutzerfehler entfernt).';
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Fehlerkatalog erfolgreich auf Standardwerte zurückgesetzt.'),
+          SnackBar(
+            content: Text(msg),
             backgroundColor: Colors.green,
           ),
         );
@@ -298,7 +586,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         setState(() => isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Fehler beim Neuladen: $e'),
+            content: Text('Fehler beim Zurücksetzen: $e'),
             backgroundColor: Colors.red,
           ),
         );
@@ -338,6 +626,62 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    final displayedErrors = selectedAssetType == 'door'
+        ? filteredDoorErrors
+        : selectedAssetType == 'window'
+            ? filteredWindowErrors
+            : selectedAssetType == 'rwa'
+                ? filteredRwaErrors
+                : ([
+                    ...filteredDoorErrors,
+                    ...filteredWindowErrors,
+                    ...filteredRwaErrors,
+                  ]..sort((a, b) => a.code.compareTo(b.code)));
+
+    final totalFilteredCount = filteredDoorErrors.length +
+        filteredWindowErrors.length +
+        filteredRwaErrors.length;
+
+    final pendingParts = <Widget>[];
+    if (pendingDoorCount > 0) {
+      pendingParts.add(Text(
+        '$pendingDoorCount Türen',
+        style: TextStyle(
+          fontSize: 12,
+          color: Colors.indigo.shade800,
+          fontWeight: FontWeight.w600,
+        ),
+      ));
+    }
+    if (pendingWindowCount > 0) {
+      if (pendingParts.isNotEmpty) {
+        pendingParts.add(
+            const Text('  •  ', style: TextStyle(color: Colors.grey)));
+      }
+      pendingParts.add(Text(
+        '$pendingWindowCount Fenster',
+        style: TextStyle(
+          fontSize: 12,
+          color: Colors.teal.shade800,
+          fontWeight: FontWeight.w600,
+        ),
+      ));
+    }
+    if (pendingRwaCount > 0) {
+      if (pendingParts.isNotEmpty) {
+        pendingParts.add(
+            const Text('  •  ', style: TextStyle(color: Colors.grey)));
+      }
+      pendingParts.add(Text(
+        '$pendingRwaCount RWA-Anlagen',
+        style: TextStyle(
+          fontSize: 12,
+          color: Colors.deepOrange.shade800,
+          fontWeight: FontWeight.w600,
+        ),
+      ));
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -353,14 +697,14 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           ],
         ),
         actions: [
-          if (pendingCount > 0)
+          if (totalPendingCount > 0)
             IconButton(
               icon: Badge.count(
-                count: pendingCount,
+                count: totalPendingCount,
                 backgroundColor: Colors.deepOrange,
                 child: const Icon(Icons.rule, color: Colors.deepOrange),
               ),
-              tooltip: '$pendingCount Anfragen prüfen',
+              tooltip: '$totalPendingCount Anfragen prüfen',
               onPressed: () async {
                 await Navigator.push(
                   context,
@@ -376,7 +720,13 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                    builder: (context) => const DoorOptionsManagerPage()),
+                    builder: (context) => DoorOptionsManagerPage(
+                          initialAssetType: selectedAssetType == 'window'
+                              ? 'window'
+                              : selectedAssetType == 'rwa'
+                                  ? 'rwa'
+                                  : 'door',
+                        )),
               );
             },
             tooltip: 'Stammdaten-Optionen verwalten',
@@ -404,10 +754,11 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         ],
       ),
       body: isLoading
-          ? Center(child: CircularProgressIndicator())
+          ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                if (pendingCount > 0)
+                // Pending proposals banner
+                if (totalPendingCount > 0)
                   Container(
                     margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                     padding: const EdgeInsets.symmetric(
@@ -422,12 +773,23 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                         Icon(Icons.rule, color: Colors.deepOrange.shade800),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Text(
-                            '$pendingCount ${pendingCount == 1 ? "neue Fehler-Anfrage" : "neue Fehler-Anfragen"} ausstehend',
-                            style: TextStyle(
-                              color: Colors.deepOrange.shade900,
-                              fontWeight: FontWeight.bold,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '$totalPendingCount ${totalPendingCount == 1 ? "neue Fehler-Anfrage" : "neue Fehler-Anfragen"} ausstehend',
+                                style: TextStyle(
+                                  color: Colors.deepOrange.shade900,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: pendingParts,
+                              ),
+                            ],
                           ),
                         ),
                         ElevatedButton.icon(
@@ -451,205 +813,275 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     ),
                   ),
 
-                // Search and filter section
+                // Search, Object Dropdown Selector, and Category filters
                 Padding(
-                  padding: EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(16),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Search bar
+                      // Shared Search bar
                       TextField(
                         controller: searchController,
                         style: TextStyle(
                             color: Theme.of(context).colorScheme.onSurface),
                         decoration: InputDecoration(
-                          labelText: 'Suchen',
-                          prefixIcon: Icon(Icons.search),
-                          border: OutlineInputBorder(),
+                          labelText:
+                              'Katalog durchsuchen (Türen, Fenster & RWA-Anlagen)',
+                          hintText: 'Code, Beschreibung oder Kategorie...',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: searchController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    searchController.clear();
+                                    _filterErrors();
+                                  },
+                                )
+                              : null,
+                          border: const OutlineInputBorder(),
                         ),
                         onChanged: (value) => _filterErrors(),
                       ),
-                      SizedBox(height: 16),
-                      // Category filter
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: categories
-                              .map((category) => Padding(
-                                    padding: EdgeInsets.only(right: 8),
-                                    child: FilterChip(
-                                      label: Text(category),
-                                      selected: selectedCategory == category,
-                                      onSelected: (selected) {
-                                        setState(() {
-                                          selectedCategory = category;
-                                        });
-                                        _filterErrors();
-                                      },
-                                    ),
-                                  ))
-                              .toList(),
+                      const SizedBox(height: 12),
+
+                      // Object Selector Drop-down Menu (Türen, Fenster, RWA-Anlagen, Alle)
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('asset_type_filter_$selectedAssetType'),
+                        initialValue: selectedAssetType,
+                        decoration: InputDecoration(
+                          labelText: 'Objekttyp / Fehlerkatalog',
+                          border: const OutlineInputBorder(),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 12),
+                          prefixIcon: Icon(
+                            selectedAssetType == 'door'
+                                ? Icons.door_front_door
+                                : selectedAssetType == 'window'
+                                    ? Icons.window
+                                    : selectedAssetType == 'rwa'
+                                        ? Icons.fire_extinguisher
+                                        : Icons.all_inclusive,
+                            color: selectedAssetType == 'door'
+                                ? Colors.indigo
+                                : selectedAssetType == 'window'
+                                    ? Colors.teal
+                                    : selectedAssetType == 'rwa'
+                                        ? Colors.deepOrange
+                                        : Colors.blueGrey,
+                          ),
                         ),
+                        items: [
+                          DropdownMenuItem<String>(
+                            value: 'door',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.door_front_door,
+                                    size: 18, color: Colors.indigo),
+                                const SizedBox(width: 8),
+                                Text(
+                                    'Türen-Fehler (${filteredDoorErrors.length})'),
+                              ],
+                            ),
+                          ),
+                          DropdownMenuItem<String>(
+                            value: 'window',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.window,
+                                    size: 18, color: Colors.teal),
+                                const SizedBox(width: 8),
+                                Text(
+                                    'Fenster-Fehler (${filteredWindowErrors.length})'),
+                              ],
+                            ),
+                          ),
+                          DropdownMenuItem<String>(
+                            value: 'rwa',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.fire_extinguisher,
+                                    size: 18, color: Colors.deepOrange),
+                                const SizedBox(width: 8),
+                                Text(
+                                    'RWA-Anlagen-Fehler (${filteredRwaErrors.length})'),
+                              ],
+                            ),
+                          ),
+                          DropdownMenuItem<String>(
+                            value: 'all',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.all_inclusive,
+                                    size: 18, color: Colors.blueGrey),
+                                const SizedBox(width: 8),
+                                Text('Alle Objekte ($totalFilteredCount)'),
+                              ],
+                            ),
+                          ),
+                        ],
+                        onChanged: (String? newValue) {
+                          if (newValue != null) {
+                            setState(() {
+                              selectedAssetType = newValue;
+                            });
+                          }
+                        },
                       ),
+                      const SizedBox(height: 12),
+
+                      // Separated Category filters
+                      if (selectedAssetType == 'door')
+                        _buildCategoryChipList(
+                          categories: doorCategories,
+                          selectedCategory: selectedDoorCategory,
+                          activeColor: Colors.indigo,
+                          onSelected: (cat) {
+                            setState(() => selectedDoorCategory = cat);
+                            _filterErrors();
+                          },
+                        )
+                      else if (selectedAssetType == 'window')
+                        _buildCategoryChipList(
+                          categories: windowCategories,
+                          selectedCategory: selectedWindowCategory,
+                          activeColor: Colors.teal,
+                          onSelected: (cat) {
+                            setState(() => selectedWindowCategory = cat);
+                            _filterErrors();
+                          },
+                        )
+                      else if (selectedAssetType == 'rwa')
+                        _buildCategoryChipList(
+                          categories: rwaCategories,
+                          selectedCategory: selectedRwaCategory,
+                          activeColor: Colors.deepOrange,
+                          onSelected: (cat) {
+                            setState(() => selectedRwaCategory = cat);
+                            _filterErrors();
+                          },
+                        )
+                      else
+                        // 'all' mode: Show all three separated category rows
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.door_front_door,
+                                    size: 14, color: Colors.indigo),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Kategorien Türen:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.indigo.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            _buildCategoryChipList(
+                              categories: doorCategories,
+                              selectedCategory: selectedDoorCategory,
+                              activeColor: Colors.indigo,
+                              onSelected: (cat) {
+                                setState(() => selectedDoorCategory = cat);
+                                _filterErrors();
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                const Icon(Icons.window,
+                                    size: 14, color: Colors.teal),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Kategorien Fenster:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.teal.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            _buildCategoryChipList(
+                              categories: windowCategories,
+                              selectedCategory: selectedWindowCategory,
+                              activeColor: Colors.teal,
+                              onSelected: (cat) {
+                                setState(() => selectedWindowCategory = cat);
+                                _filterErrors();
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                const Icon(Icons.fire_extinguisher,
+                                    size: 14, color: Colors.deepOrange),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Kategorien RWA-Anlagen:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.deepOrange.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            _buildCategoryChipList(
+                              categories: rwaCategories,
+                              selectedCategory: selectedRwaCategory,
+                              activeColor: Colors.deepOrange,
+                              onSelected: (cat) {
+                                setState(() => selectedRwaCategory = cat);
+                                _filterErrors();
+                              },
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ),
 
-                // Statistics
+                // Separated Statistics Section
                 Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Card(
-                    child: Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _buildStatItem(
-                              'Gesamt', filteredErrors.length, Colors.blue),
-                          _buildStatItem('Offen', pendingCount, Colors.orange),
-                          _buildStatItem(
-                              'Kritisch',
-                              filteredErrors
-                                  .where((e) => e.severity == 'critical')
-                                  .length,
-                              Colors.purple),
-                          _buildStatItem(
-                              'Hoch',
-                              filteredErrors
-                                  .where((e) => e.severity == 'high')
-                                  .length,
-                              Colors.red),
-                          _buildStatItem(
-                              'Mittel',
-                              filteredErrors
-                                  .where((e) => e.severity == 'medium')
-                                  .length,
-                              Colors.orange),
-                        ],
-                      ),
-                    ),
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _buildStatisticsSection(),
                 ),
 
-                SizedBox(height: 16),
+                const SizedBox(height: 12),
 
                 // Error list
                 Expanded(
-                  child: filteredErrors.isEmpty
+                  child: displayedErrors.isEmpty
                       ? Center(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.search_off,
+                              const Icon(Icons.search_off,
                                   size: 64, color: Colors.grey),
-                              SizedBox(height: 16),
-                              Text('Keine Fehler gefunden',
-                                  style: TextStyle(fontSize: 18)),
-                              Text('Passen Sie Ihre Filter an'),
+                              const SizedBox(height: 16),
+                              const Text('Keine Fehler gefunden',
+                                  style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold)),
+                              const SizedBox(height: 4),
+                              Text(
+                                  'Passen Sie Ihre Such- oder Filterkriterien an',
+                                  style:
+                                      TextStyle(color: Colors.grey.shade600)),
                             ],
                           ),
                         )
                       : ListView.builder(
-                          itemCount: filteredErrors.length,
+                          itemCount: displayedErrors.length,
                           itemBuilder: (context, index) {
-                            final error = filteredErrors[index];
-                            return Card(
-                              margin: EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 8),
-                              child: ListTile(
-                                leading: CircleAvatar(
-                                  backgroundColor:
-                                      _getSeverityColor(error.severity),
-                                  child: Text(
-                                    error.code.split('.').first,
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                                title: Text(
-                                  error.code,
-                                  style: TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                                subtitle: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(error.description),
-                                    SizedBox(height: 4),
-                                    Row(
-                                      children: [
-                                        Container(
-                                          padding: EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.grey[200],
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                          ),
-                                          child: Text(
-                                            error.category,
-                                            style: TextStyle(fontSize: 12),
-                                          ),
-                                        ),
-                                        SizedBox(width: 8),
-                                        Container(
-                                          padding: EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: _getSeverityColor(
-                                                    error.severity)
-                                                .withValues(alpha: 0.2),
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                          ),
-                                          child: Text(
-                                            _getSeverityDisplay(error.severity),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: _getSeverityColor(
-                                                  error.severity),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                                trailing: PopupMenuButton<String>(
-                                  onSelected: (value) {
-                                    if (value == 'edit') {
-                                      _showEditErrorDialog(error: error);
-                                    } else if (value == 'delete') {
-                                      _deleteError(error);
-                                    }
-                                  },
-                                  itemBuilder: (context) => [
-                                    PopupMenuItem(
-                                      value: 'edit',
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.edit),
-                                          SizedBox(width: 8),
-                                          Text('Bearbeiten'),
-                                        ],
-                                      ),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'delete',
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.delete, color: Colors.red),
-                                          SizedBox(width: 8),
-                                          Text('Löschen'),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                onTap: () => _showEditErrorDialog(error: error),
-                              ),
-                            );
+                            return _buildErrorCard(displayedErrors[index]);
                           },
                         ),
                 ),
@@ -658,33 +1090,483 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       floatingActionButton: FloatingActionButton.extended(
         heroTag: "add_error",
         onPressed: () => _showEditErrorDialog(),
-        tooltip: 'Neuen Fehler im Katalog erstellen',
+        tooltip: selectedAssetType == 'window'
+            ? 'Neuen Fenster-Fehler im Katalog erstellen'
+            : selectedAssetType == 'rwa'
+                ? 'Neuen RWA-Fehler im Katalog erstellen'
+                : selectedAssetType == 'door'
+                    ? 'Neuen Tür-Fehler im Katalog erstellen'
+                    : 'Neuen Fehler im Katalog erstellen',
+        backgroundColor: selectedAssetType == 'window'
+            ? Colors.teal
+            : selectedAssetType == 'rwa'
+                ? Colors.deepOrange
+                : selectedAssetType == 'door'
+                    ? Colors.indigo
+                    : null,
+        foregroundColor: (selectedAssetType == 'window' ||
+                selectedAssetType == 'rwa' ||
+                selectedAssetType == 'door')
+            ? Colors.white
+            : null,
         icon: const Icon(Icons.add),
-        label: const Text('Neuer Fehler'),
+        label: Text(
+          selectedAssetType == 'window'
+              ? 'Neuer Fenster-Fehler'
+              : selectedAssetType == 'rwa'
+                  ? 'Neuer RWA-Fehler'
+                  : selectedAssetType == 'door'
+                      ? 'Neuer Tür-Fehler'
+                      : 'Neuer Fehler',
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryChipList({
+    required List<String> categories,
+    required String selectedCategory,
+    required Color activeColor,
+    required ValueChanged<String> onSelected,
+  }) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: categories.map((category) {
+          final isSelected = selectedCategory == category;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilterChip(
+              label: Text(category),
+              selected: isSelected,
+              selectedColor: activeColor.withValues(alpha: 0.18),
+              checkmarkColor: activeColor,
+              labelStyle: TextStyle(
+                color: isSelected ? activeColor : null,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              ),
+              side: BorderSide(
+                color: isSelected ? activeColor : Colors.grey.shade300,
+              ),
+              onSelected: (_) => onSelected(category),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildStatisticsSection() {
+    Widget buildDoorCard() => _buildStatCard(
+          title: 'Katalog-Statistik Türen',
+          icon: Icons.door_front_door,
+          themeColor: Colors.indigo,
+          total: filteredDoorErrors.length,
+          pending: pendingDoorCount,
+          critical: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'critical')
+              .length,
+          high: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'high')
+              .length,
+          medium: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'medium')
+              .length,
+          low: filteredDoorErrors
+              .where((e) => e.severity.toLowerCase() == 'low')
+              .length,
+        );
+
+    Widget buildWindowCard() => _buildStatCard(
+          title: 'Katalog-Statistik Fenster',
+          icon: Icons.window,
+          themeColor: Colors.teal,
+          total: filteredWindowErrors.length,
+          pending: pendingWindowCount,
+          critical: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'critical')
+              .length,
+          high: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'high')
+              .length,
+          medium: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'medium')
+              .length,
+          low: filteredWindowErrors
+              .where((e) => e.severity.toLowerCase() == 'low')
+              .length,
+        );
+
+    Widget buildRwaCard() => _buildStatCard(
+          title: 'Katalog-Statistik RWA-Anlagen',
+          icon: Icons.fire_extinguisher,
+          themeColor: Colors.deepOrange,
+          total: filteredRwaErrors.length,
+          pending: pendingRwaCount,
+          critical: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'critical')
+              .length,
+          high: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'high')
+              .length,
+          medium: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'medium')
+              .length,
+          low: filteredRwaErrors
+              .where((e) => e.severity.toLowerCase() == 'low')
+              .length,
+        );
+
+    if (selectedAssetType == 'door') {
+      return buildDoorCard();
+    } else if (selectedAssetType == 'window') {
+      return buildWindowCard();
+    } else if (selectedAssetType == 'rwa') {
+      return buildRwaCard();
+    } else {
+      // 'all' mode: Show all three side-by-side on wide screens or stacked
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 960;
+          final doorCard = buildDoorCard();
+          final windowCard = buildWindowCard();
+          final rwaCard = buildRwaCard();
+
+          if (isWide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: doorCard),
+                const SizedBox(width: 12),
+                Expanded(child: windowCard),
+                const SizedBox(width: 12),
+                Expanded(child: rwaCard),
+              ],
+            );
+          } else {
+            return Column(
+              children: [
+                doorCard,
+                const SizedBox(height: 8),
+                windowCard,
+                const SizedBox(height: 8),
+                rwaCard,
+              ],
+            );
+          }
+        },
+      );
+    }
+  }
+
+  Widget _buildStatCard({
+    required String title,
+    required IconData icon,
+    required Color themeColor,
+    required int total,
+    required int pending,
+    required int critical,
+    required int high,
+    required int medium,
+    required int low,
+  }) {
+    return Card(
+      elevation: 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side:
+            BorderSide(color: themeColor.withValues(alpha: 0.35), width: 1.5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: themeColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(icon, size: 18, color: themeColor),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: themeColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(child: _buildStatItem('Gesamt', total, themeColor)),
+                Expanded(child: _buildStatItem('Offen', pending, Colors.orange)),
+                Expanded(
+                    child: _buildStatItem('Kritisch', critical, Colors.purple)),
+                Expanded(child: _buildStatItem('Hoch', high, Colors.red)),
+                Expanded(
+                    child: _buildStatItem(
+                        'Mittel', medium, Colors.orange.shade700)),
+                Expanded(child: _buildStatItem('Niedrig', low, Colors.green)),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildStatItem(String label, int count, Color color) {
-    return Column(
-      children: [
-        Text(
-          count.toString(),
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-            color: color,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          children: [
+            Text(
+              count.toString(),
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.grey[600],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorCard(ErrorCatalog error) {
+    final type = error.assetType.toLowerCase();
+    final isWindow = type == 'window';
+    final isRwa = type == 'rwa';
+    final accentColor = isWindow
+        ? Colors.teal
+        : isRwa
+            ? Colors.deepOrange
+            : Colors.indigo;
+    final badgeBg = isWindow
+        ? Colors.teal.shade50
+        : isRwa
+            ? Colors.deepOrange.shade50
+            : Colors.indigo.shade50;
+    final badgeBorder = isWindow
+        ? Colors.teal.shade200
+        : isRwa
+            ? Colors.deepOrange.shade200
+            : Colors.indigo.shade200;
+    final assetLabel = isWindow
+        ? 'Fenster'
+        : isRwa
+            ? 'RWA-Anlage'
+            : 'Tür';
+    final assetIcon = isWindow
+        ? Icons.window
+        : isRwa
+            ? Icons.fire_extinguisher
+            : Icons.door_front_door;
+    final severityColor = _getSeverityColor(error.severity);
+
+    String avatarLabel;
+    if (error.code.contains('.')) {
+      avatarLabel = error.code.split('.').first;
+    } else if (isRwa && error.code.contains('-')) {
+      final parts = error.code.split('-');
+      avatarLabel = parts.length >= 2 && parts[1].isNotEmpty ? parts[1] : 'RWA';
+    } else {
+      avatarLabel = error.code;
+    }
+
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      elevation: 1.5,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side:
+            BorderSide(color: accentColor.withValues(alpha: 0.35), width: 1.2),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(color: accentColor, width: 5),
+            ),
+          ),
+          child: ListTile(
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            leading: CircleAvatar(
+              backgroundColor: severityColor,
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    avatarLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    error.code,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // Visual badge for Tür vs Fenster vs RWA-Anlage
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: badgeBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(assetIcon, size: 12, color: accentColor),
+                      const SizedBox(width: 4),
+                      Text(
+                        assetLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: accentColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 4),
+                Text(
+                  error.description,
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade800),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.grey[200],
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        error.category,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: severityColor.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        _getSeverityDisplay(error.severity),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: severityColor,
+                        ),
+                      ),
+                    ),
+                    if (error.normReference.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.blueGrey.shade50,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.blueGrey.shade200),
+                        ),
+                        child: Text(
+                          error.normReference,
+                          style: TextStyle(
+                              fontSize: 10, color: Colors.blueGrey.shade700),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            trailing: PopupMenuButton<String>(
+              onSelected: (value) {
+                if (value == 'edit') {
+                  _showEditErrorDialog(error: error);
+                } else if (value == 'delete') {
+                  _deleteError(error);
+                }
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit, size: 18),
+                      SizedBox(width: 8),
+                      Text('Bearbeiten'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete, color: Colors.red, size: 18),
+                      SizedBox(width: 8),
+                      Text('Löschen'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            onTap: () => _showEditErrorDialog(error: error),
           ),
         ),
-        SizedBox(height: 4),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: Colors.grey[600],
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
