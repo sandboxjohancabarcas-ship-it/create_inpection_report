@@ -359,5 +359,101 @@ void main() {
       expect(matches.first.name, '202121 Industrie GmbH Unit 2 - Unbekannt');
       expect(requestCount, 2);
     });
+
+    test('getProjectFiles paginates past 100 files and collects all pages', () async {
+      final requestedOffsets = <String>[];
+      final mockClient = MockClient((request) async {
+        expect(request.url.path, '/api/v1/projects/PROJ-BIG/files');
+        expect(request.url.queryParameters['limit'], '100');
+        final offsetStr = request.url.queryParameters['offset'] ?? '0';
+        requestedOffsets.add(offsetStr);
+        final offset = int.parse(offsetStr);
+
+        if (offset == 0) {
+          final page0 = List.generate(
+            100,
+            (i) => {
+              'id': 'FILE-$i',
+              'name': 'Foto_$i.jpg',
+              'type': 'IMAGE',
+              'size': 1000 + i,
+              'creationTimestamp': 1700000000 + i,
+            },
+          );
+          return http.Response(
+            jsonEncode({'files': page0}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        } else if (offset == 100) {
+          final page1 = List.generate(
+            25,
+            (i) => {
+              'id': 'FILE-${100 + i}',
+              'name': 'Foto_${100 + i}.jpg',
+              'type': 'IMAGE',
+              'size': 2000 + i,
+              'creationTimestamp': 1700001000 + i,
+            },
+          );
+          return http.Response(
+            jsonEncode({'files': page1}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+
+        return http.Response(
+          jsonEncode({'files': []}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final service = CraftnoteApiService(
+        client: mockClient,
+        apiKey: 'key',
+        baseUrl: 'https://test.craftnote.de/api/v1',
+      );
+
+      final files = await service.getProjectFiles('PROJ-BIG');
+      expect(requestedOffsets, ['0', '100']);
+      expect(files.length, 125);
+      expect(files.first.id, 'FILE-0');
+      expect(files.last.id, 'FILE-124');
+    });
+
+    test('getProjectFiles stops cleanly when server ignores offset and repeats identical page', () async {
+      int calls = 0;
+      final repeatedPage = List.generate(
+        100,
+        (i) => {
+          'id': 'DUP-$i',
+          'name': 'Doc_$i.db',
+          'type': 'DOCUMENT',
+          'size': 500,
+          'creationTimestamp': 1700000000,
+        },
+      );
+
+      final mockClient = MockClient((request) async {
+        calls++;
+        return http.Response(
+          jsonEncode({'files': repeatedPage}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final service = CraftnoteApiService(
+        client: mockClient,
+        apiKey: 'key',
+        baseUrl: 'https://test.craftnote.de/api/v1',
+      );
+
+      final files = await service.getProjectFiles('PROJ-REPEAT');
+      expect(calls, 2); // Page 0 (100 new) -> Page 1 (0 new) -> stops!
+      expect(files.length, 100);
+    });
   });
 }

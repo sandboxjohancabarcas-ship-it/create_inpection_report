@@ -505,6 +505,7 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
       final exportedFile = await ExcelExportService.exportSingleWindowInspection(
         widget.inspectionId,
         outputPath,
+        isManagerMode: widget.isManagerMode,
       );
 
       final savedPath = await FileExportHelper.saveFileSafely(

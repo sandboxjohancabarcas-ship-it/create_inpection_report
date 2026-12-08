@@ -1820,17 +1820,37 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                             : 'Fenster allgemein')
                         : (selectedProvisionalCategory ?? 'Fenster allgemein');
 
-                    final code = codeController.text.trim().isNotEmpty
+                    final requestedCode = codeController.text.trim().isNotEmpty
                         ? codeController.text.trim()
-                        : proposeNextCode(finalCat);
+                        : (widget.isManagerMode
+                            ? proposeNextCode(finalCat)
+                            : 'REQ-${DateTime.now().millisecondsSinceEpoch}');
 
                     if (_inspectionWindowId == null) return;
                     Navigator.pop(context);
 
+                    int? linkedErrorId;
+                    if (!widget.isManagerMode) {
+                      final pendingProposal = ErrorCatalog(
+                        code: requestedCode,
+                        description: desc,
+                        category: finalCat,
+                        severity: selectedSeverity,
+                        status: 'Pending',
+                        assetType: 'window',
+                        requestedBy: 'Inspector',
+                        requestDate: DateTime.now(),
+                        sourceInspectionWindowId: _inspectionWindowId,
+                      );
+                      linkedErrorId =
+                          await LocalDatabaseService.insertErrorCatalog(
+                              pendingProposal);
+                    }
+
                     final newError = InspectionWindowError(
                       inspectionWindowId: _inspectionWindowId!,
-                      errorId: null,
-                      errorCode: code,
+                      errorId: linkedErrorId,
+                      errorCode: requestedCode,
                       quantity: selectedQuantity,
                       severity: selectedSeverity,
                       notes: [
@@ -1896,18 +1916,21 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                       description: desc,
                       category: finalCat,
                       severity: selectedSeverity,
+                      status: widget.isManagerMode ? 'Approved' : 'Pending',
                       assetType: 'window',
+                      requestedBy: widget.isManagerMode ? 'Manager' : 'Inspector',
+                      requestDate: DateTime.now(),
+                      sourceInspectionWindowId: _inspectionWindowId,
                     );
 
-                    if (widget.isManagerMode) {
-                      await DatabaseService.insertErrorCatalog(newCatItem);
-                    } else {
-                      await LocalDatabaseService.insertErrorCatalog(newCatItem);
-                    }
+                    final int insertedCatalogId = widget.isManagerMode
+                        ? await DatabaseService.insertErrorCatalog(newCatItem)
+                        : await LocalDatabaseService.insertErrorCatalog(
+                            newCatItem);
 
                     final newError = InspectionWindowError(
                       inspectionWindowId: _inspectionWindowId!,
-                      errorId: null,
+                      errorId: insertedCatalogId,
                       errorCode: code,
                       quantity: selectedQuantity,
                       severity: selectedSeverity,
@@ -1927,7 +1950,9 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
 
                     await _loadData();
                   },
-                  child: const Text('In Katalog & hinzufügen'),
+                  child: Text(widget.isManagerMode
+                      ? 'In Katalog & hinzufügen'
+                      : 'Als Vorschlag hinzufügen'),
                 ),
               ],
             ],

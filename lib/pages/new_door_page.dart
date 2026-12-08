@@ -547,7 +547,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
 
   void _openNotesDialog() {
     final dialogController = TextEditingController(text: notesController.text);
-    final bool readOnly = widget.isReadOnly ?? false;
+    final bool readOnly = _isFormReadOnly;
 
     showDialog(
       context: context,
@@ -752,7 +752,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
   bool _isLocked = false;
 
   bool get _isFormReadOnly {
-    if (widget.isReadOnly == true) return true;
+    if (_isFormReadOnly) return true;
     if (widget.isManagerMode) return false;
     return _isLocked;
   }
@@ -1271,6 +1271,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                     builder: (_) => DoorHistoryPage(
                       doorId: widget.door?.id,
                       doorAlias: widget.door?.doorAlias,
+                      isManagerMode: widget.isManagerMode,
                     ),
                   ),
                 );
@@ -1628,8 +1629,8 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             // Alias (Generated/Provisional Alias)
             TextField(
               controller: provisionalAliasController,
-              enabled: widget
-                  .isManagerMode, // Read-only for Inspector, editable for Manager
+              enabled: widget.isManagerMode &&
+                  !_isFormReadOnly, // Read-only for Inspector or locked jobs
               decoration: InputDecoration(
                 labelText: "Alias",
                 helperText: widget.isManagerMode
@@ -1643,39 +1644,45 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             // Barcode (Physical Barcode / QR)
             TextField(
               controller: doorAliasController,
-              enabled: true, // Editable at all times for inspector and manager
+              enabled: !_isFormReadOnly,
+              readOnly: _isFormReadOnly,
               maxLength: 32,
-              onChanged: (val) {
-                if (val.trim().isEmpty) {
-                  isAliasManuallyEdited = false;
-                  _updateGeneratedAlias();
-                } else {
-                  isAliasManuallyEdited = true;
-                }
-              },
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) {
+                      if (val.trim().isEmpty) {
+                        isAliasManuallyEdited = false;
+                        _updateGeneratedAlias();
+                      } else {
+                        isAliasManuallyEdited = true;
+                      }
+                    },
               decoration: InputDecoration(
                 labelText: "Barcode",
-                helperText:
-                    "Physischer Barcode / QR-Code der Tür (jederzeit bearbeitbar)",
+                helperText: _isFormReadOnly
+                    ? "Schreibgeschützt (Auftrag gesperrt)"
+                    : "Physischer Barcode / QR-Code der Tür",
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.qr_code_scanner,
                       color: Colors.deepPurple),
                   tooltip: "Barcode / QR-Code scannen",
-                  onPressed: () async {
-                    final scanned = await BarcodeScannerDialog.show(
-                      context,
-                      title: 'Tür-Barcode scannen',
-                    );
-                    if (scanned != null && scanned.trim().isNotEmpty) {
-                      final isUnique =
-                          await _validateBarcodeUniqueness(scanned.trim());
-                      if (!isUnique) return;
-                      setState(() {
-                        doorAliasController.text = scanned.trim();
-                        isAliasManuallyEdited = true;
-                      });
-                    }
-                  },
+                  onPressed: _isFormReadOnly
+                      ? null
+                      : () async {
+                          final scanned = await BarcodeScannerDialog.show(
+                            context,
+                            title: 'Tür-Barcode scannen',
+                          );
+                          if (scanned != null && scanned.trim().isNotEmpty) {
+                            final isUnique = await _validateBarcodeUniqueness(
+                                scanned.trim());
+                            if (!isUnique) return;
+                            setState(() {
+                              doorAliasController.text = scanned.trim();
+                              isAliasManuallyEdited = true;
+                            });
+                          }
+                        },
                 ),
               ),
             ),
@@ -1720,6 +1727,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               label: "Zulassungsnummer",
               currentValue: approvalNumber,
               options: DoorOptionsService.getStringOptions('approvalNumber'),
+              enabled: !_isFormReadOnly,
               onChanged: (val) => setState(() => approvalNumber = val),
             ),
 
@@ -1728,6 +1736,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               label: "Hersteller",
               currentValue: manufacturer,
               options: DoorOptionsService.getStringOptions('manufacturer'),
+              enabled: !_isFormReadOnly,
               onChanged: (val) => setState(() => manufacturer = val),
             ),
 
@@ -1737,6 +1746,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               currentValue: manufacturerNumber,
               options:
                   DoorOptionsService.getStringOptions('manufacturerNumber'),
+              enabled: !_isFormReadOnly,
               onChanged: (val) => setState(() => manufacturerNumber = val),
             ),
 
@@ -1836,6 +1846,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                   ? lockDimensionsController.text
                   : '?',
               options: DoorOptionsService.getStringOptions('lockDimensions'),
+              enabled: !_isFormReadOnly,
               onChanged: (val) =>
                   setState(() => lockDimensionsController.text = val),
             ),
@@ -1873,7 +1884,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                       ElevatedButton.icon(
                         onPressed: _openNotesDialog,
                         icon: const Icon(Icons.open_in_new, size: 16),
-                        label: Text(widget.isReadOnly == true
+                        label: Text(_isFormReadOnly
                             ? "Notizen ansehen"
                             : "In Pop-Up Fenster bearbeiten"),
                         style: ElevatedButton.styleFrom(
@@ -2068,6 +2079,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               label: "Zutrittskontrolle",
               currentValue: accessControl ?? 'Nein',
               options: DoorOptionsService.getStringOptions('accessControl'),
+              enabled: !_isFormReadOnly,
               onChanged: (val) => setState(() => accessControl = val),
             ),
 
@@ -2076,6 +2088,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               label: "Fluchttürsteuerung / Türwächter",
               currentValue: escapeDoorControl ?? 'Nein',
               options: DoorOptionsService.getStringOptions('escapeDoorControl'),
+              enabled: !_isFormReadOnly,
               onChanged: (val) => setState(() => escapeDoorControl = val),
             ),
 

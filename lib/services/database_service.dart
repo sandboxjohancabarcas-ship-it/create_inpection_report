@@ -4446,14 +4446,24 @@ class DatabaseService {
     });
   }
 
-  /// Return all entries for a specific category.
+  /// Return all entries for a specific category (optionally scoped by [assetType]).
   static Future<List<ErrorCatalog>> getErrorCatalogByCategory(
-      String category) async {
+    String category, {
+    String? assetType,
+  }) async {
     final db = await getDb();
+    String where = 'category = ?';
+    final List<dynamic> whereArgs = [category];
+    if (assetType != null &&
+        assetType.trim().isNotEmpty &&
+        assetType.trim().toLowerCase() != 'all') {
+      where += " AND LOWER(COALESCE(assetType, 'door')) = ?";
+      whereArgs.add(assetType.trim().toLowerCase());
+    }
     final maps = await db.query(
       'error_catalog',
-      where: 'category = ?',
-      whereArgs: [category],
+      where: where,
+      whereArgs: whereArgs,
       orderBy: 'code',
     );
     return maps.map((m) => ErrorCatalog.fromMap(m)).toList();
@@ -4723,17 +4733,29 @@ class DatabaseService {
     );
   }
 
-  /// Search error catalog by code or description
-  static Future<List<ErrorCatalog>> searchErrorCatalog(String query,
-      {int? limit}) async {
+  /// Search error catalog by code or description (optionally scoped by [assetType]).
+  static Future<List<ErrorCatalog>> searchErrorCatalog(
+    String query, {
+    int? limit,
+    String? assetType,
+  }) async {
     final db = await getDb();
     if (query.trim().isEmpty) {
-      return getAllErrorCatalog();
+      return getAllErrorCatalog(assetType: assetType);
+    }
+    String where =
+        '(LOWER(code) LIKE LOWER(?) OR LOWER(description) LIKE LOWER(?))';
+    final List<dynamic> whereArgs = ['%$query%', '%$query%'];
+    if (assetType != null &&
+        assetType.trim().isNotEmpty &&
+        assetType.trim().toLowerCase() != 'all') {
+      where += " AND LOWER(COALESCE(assetType, 'door')) = ?";
+      whereArgs.add(assetType.trim().toLowerCase());
     }
     final maps = await db.query(
       'error_catalog',
-      where: 'LOWER(code) LIKE LOWER(?) OR LOWER(description) LIKE LOWER(?)',
-      whereArgs: ['%$query%', '%$query%'],
+      where: where,
+      whereArgs: whereArgs,
       orderBy: 'category, code',
       limit: limit,
     );
