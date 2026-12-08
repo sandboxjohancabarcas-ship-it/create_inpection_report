@@ -147,8 +147,10 @@ class RwaSystem {
         rwaFlapSpec: map['rwaFlapSpec'] ?? '',
         ventilationFlapSpec: map['ventilationFlapSpec'] ?? '',
         damperSpec: map['damperSpec'] ?? '',
-        systemFunctionOK:
-            map['systemFunctionOK'] == 1 || map['systemFunctionOK'] == true,
+        systemFunctionOK: map['systemFunctionOK'] == null
+            ? true
+            : (map['systemFunctionOK'] == 1 ||
+                map['systemFunctionOK'] == true),
         notes: map['notes'] ?? '',
       );
 

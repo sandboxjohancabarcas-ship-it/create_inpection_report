@@ -436,10 +436,13 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
                                         icon: const Icon(Icons.clear, size: 18),
                                         onPressed: _isSearching || _isImporting
                                             ? null
-                                            : () => _orderNumberController.clear(),
+                                            : () => setState(() {
+                                                  _orderNumberController.clear();
+                                                }),
                                       )
                                     : null,
                               ),
+                              onChanged: (_) => setState(() {}),
                               onSubmitted: (_) => _searchAndImportProject(),
                             ),
                           ),

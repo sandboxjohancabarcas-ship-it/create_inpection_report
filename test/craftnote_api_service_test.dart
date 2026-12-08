@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:wartungstool/models/craftnote_models.dart';
 import 'package:wartungstool/services/craftnote_api_service.dart';
 import 'package:wartungstool/services/craftnote_credentials_service.dart';
 
@@ -454,6 +455,15 @@ void main() {
       final files = await service.getProjectFiles('PROJ-REPEAT');
       expect(calls, 2); // Page 0 (100 new) -> Page 1 (0 new) -> stops!
       expect(files.length, 100);
+    });
+
+    test('CraftnoteSyncStatusExt.fromDbString maps synced and queued DB values cleanly', () {
+      expect(CraftnoteSyncStatusExt.fromDbString('synced'), CraftnoteSyncStatus.uploaded);
+      expect(CraftnoteSyncStatusExt.fromDbString('uploaded'), CraftnoteSyncStatus.uploaded);
+      expect(CraftnoteSyncStatusExt.fromDbString('queued'), CraftnoteSyncStatus.pendingUpload);
+      expect(CraftnoteSyncStatusExt.fromDbString('pendingUpload'), CraftnoteSyncStatus.pendingUpload);
+      expect(CraftnoteSyncStatusExt.fromDbString('downloaded'), CraftnoteSyncStatus.downloaded);
+      expect(CraftnoteSyncStatusExt.fromDbString(null), CraftnoteSyncStatus.none);
     });
   });
 }
