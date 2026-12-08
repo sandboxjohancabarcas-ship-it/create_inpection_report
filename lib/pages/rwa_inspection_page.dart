@@ -72,7 +72,9 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   // Controllers for Category 3: Einrichtung (Annotations for 12 items)
   final Map<String, TextEditingController> _annotationControllers = {};
 
-  bool get _canSave => !widget.isReadOnly;
+  bool _isDbLocked = false;
+  bool get _isFormReadOnly => widget.isReadOnly || _isDbLocked;
+  bool get _canSave => !_isFormReadOnly;
 
   @override
   void initState() {
@@ -129,7 +131,9 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         insp = await LocalDatabaseService.getInspectionById(widget.inspectionId);
       }
 
+      bool isLockedInDb = false;
       if (insp != null) {
+        isLockedInDb = (insp['isLocked'] == 1);
         _customerNameCtrl.text = (insp['clientName'] ?? '').toString();
         _customerAddressCtrl.text = (insp['objectAddress'] ?? '').toString();
         _contactPersonCtrl.text = (insp['contactPerson'] ?? '').toString();
@@ -199,12 +203,16 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         _damperSpec = system.damperSpec.isNotEmpty ? system.damperSpec : RwaOptionsService.getDefault('dampers');
       }
 
-      // 3. Find or create junction
-      final j = junctions.where((m) => m['rwaSystemId'] == widget.rwaSystemId).firstOrNull;
-      int junctionId;
+      final bool effectiveReadOnly = widget.isReadOnly || isLockedInDb;
+
+      // 3. Find or create junction (NEVER mutate DB when read-only / locked)
+      final j = junctions
+          .where((m) => m['rwaSystemId'] == widget.rwaSystemId)
+          .firstOrNull;
+      int? junctionId;
       if (j != null) {
         junctionId = j['id'] as int;
-      } else {
+      } else if (!effectiveReadOnly) {
         final newJ = InspectionRwa(
           inspectionId: widget.inspectionId,
           rwaSystemId: widget.rwaSystemId,
@@ -214,43 +222,55 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         if (widget.isManagerMode) {
           junctionId = await DatabaseService.insertInspectionRwa(newJ.toMap());
         } else {
-          junctionId = await LocalDatabaseService.insertInspectionRwa(newJ.toMap());
+          junctionId =
+              await LocalDatabaseService.insertInspectionRwa(newJ.toMap());
         }
       }
 
       // 4. Load settings
       List<RwaInspectionSetting> loadedSettings = [];
-      if (widget.isManagerMode) {
-        loadedSettings = await DatabaseService.getRwaInspectionSettings(junctionId);
-      } else {
-        loadedSettings = await LocalDatabaseService.getRwaInspectionSettings(junctionId);
+      if (junctionId != null) {
+        if (widget.isManagerMode) {
+          loadedSettings =
+              await DatabaseService.getRwaInspectionSettings(junctionId);
+        } else {
+          loadedSettings =
+              await LocalDatabaseService.getRwaInspectionSettings(junctionId);
+        }
       }
 
-      // If settings are empty, initialize with default 12 items
+      // If settings are empty, initialize with default 12 items (in-memory only when read-only)
       if (loadedSettings.isEmpty) {
         final defaultNames = RwaOptionsService.einrichtungSettings;
         loadedSettings = defaultNames.map((name) {
           return RwaInspectionSetting(
-            inspectionRwaId: junctionId,
+            inspectionRwaId: junctionId ?? 0,
             settingName: name,
             result: 'OK',
             rawResult: 'I.O',
             annotation: '',
           );
         }).toList();
-        if (widget.isManagerMode) {
-          await DatabaseService.saveRwaInspectionSettings(junctionId, loadedSettings);
-        } else {
-          await LocalDatabaseService.saveRwaInspectionSettings(junctionId, loadedSettings);
+        if (!effectiveReadOnly && junctionId != null) {
+          if (widget.isManagerMode) {
+            await DatabaseService.saveRwaInspectionSettings(
+                junctionId, loadedSettings);
+          } else {
+            await LocalDatabaseService.saveRwaInspectionSettings(
+                junctionId, loadedSettings);
+          }
         }
       }
 
       // 5. Load defects count
       List<InspectionRwaError> errors = [];
-      if (widget.isManagerMode) {
-        errors = await DatabaseService.getInspectionRwaErrors(junctionId);
-      } else {
-        errors = await LocalDatabaseService.getInspectionRwaErrors(junctionId);
+      if (junctionId != null) {
+        if (widget.isManagerMode) {
+          errors = await DatabaseService.getInspectionRwaErrors(junctionId);
+        } else {
+          errors =
+              await LocalDatabaseService.getInspectionRwaErrors(junctionId);
+        }
       }
 
       final counts = <String, int>{};
@@ -266,6 +286,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
       if (mounted) {
         setState(() {
+          _isDbLocked = isLockedInDb;
           _rwaSystem = system;
           _inspectionRwaId = junctionId;
           _settings = loadedSettings;
@@ -310,7 +331,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   }
 
   Future<void> _updateSettingResult(int index, String newResult) async {
-    if (widget.isReadOnly) return;
+    if (_isFormReadOnly) return;
     final current = _settings[index];
     final updated = current.copyWith(
       result: newResult,
@@ -419,7 +440,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
   Future<void> _saveAll() async {
     final junctionId = _inspectionRwaId;
-    if (widget.isReadOnly || junctionId == null) return;
+    if (_isFormReadOnly || junctionId == null) return;
 
     if (!await _validateBarcodeUniqueness()) {
       return;
@@ -567,7 +588,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
           inspectionRwaId: junctionId,
           initialSettingName: settingName,
           isManagerMode: widget.isManagerMode,
-          isReadOnly: widget.isReadOnly,
+          isReadOnly: _isFormReadOnly,
         ),
       ),
     );
@@ -576,7 +597,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   }
 
   Future<void> _scanBarcode() async {
-    if (widget.isReadOnly) return;
+    if (_isFormReadOnly) return;
     final scanned = await BarcodeScannerDialog.show(
       context,
       title: 'RWA-Barcode scannen',
@@ -630,7 +651,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
-                      child: Text(widget.isReadOnly ? 'Schreibgeschützt' : 'Speichern'),
+                      child: Text(_isFormReadOnly ? 'Schreibgeschützt' : 'Speichern'),
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -691,7 +712,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
               TextField(
                 controller: _customerNameCtrl,
-                enabled: widget.isManagerMode && !widget.isReadOnly,
+                enabled: widget.isManagerMode && !_isFormReadOnly,
                 decoration: InputDecoration(
                   labelText: 'Kundenname',
                   helperText: !widget.isManagerMode ? 'Schreibgeschützt für Inspektor' : null,
@@ -700,7 +721,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
               TextField(
                 controller: _customerAddressCtrl,
-                enabled: widget.isManagerMode && !widget.isReadOnly,
+                enabled: widget.isManagerMode && !_isFormReadOnly,
                 maxLines: 2,
                 decoration: InputDecoration(
                   labelText: 'Kundenadresse / Objektadresse',
@@ -710,7 +731,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
               TextField(
                 controller: _contactPersonCtrl,
-                enabled: widget.isManagerMode && !widget.isReadOnly,
+                enabled: widget.isManagerMode && !_isFormReadOnly,
                 decoration: InputDecoration(
                   labelText: 'Ansprechpartner',
                   helperText: !widget.isManagerMode ? 'Schreibgeschützt für Inspektor' : null,
@@ -719,7 +740,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
               TextField(
                 controller: _jobNumberCtrl,
-                enabled: widget.isManagerMode && !widget.isReadOnly,
+                enabled: widget.isManagerMode && !_isFormReadOnly,
                 decoration: InputDecoration(
                   labelText: 'Auftragsnummer',
                   helperText: !widget.isManagerMode ? 'Schreibgeschützt für Inspektor' : null,
@@ -728,7 +749,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
               TextField(
                 controller: _projectNumberCtrl,
-                enabled: widget.isManagerMode && !widget.isReadOnly,
+                enabled: widget.isManagerMode && !_isFormReadOnly,
                 decoration: InputDecoration(
                   labelText: 'Projektnummer',
                   helperText: !widget.isManagerMode ? 'Schreibgeschützt für Inspektor' : null,
@@ -737,7 +758,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
               TextField(
                 controller: _inspectorNameCtrl,
-                enabled: widget.isManagerMode && !widget.isReadOnly,
+                enabled: widget.isManagerMode && !_isFormReadOnly,
                 decoration: InputDecoration(
                   labelText: 'Inspektor',
                   helperText: !widget.isManagerMode ? 'Schreibgeschützt für Inspektor' : null,
@@ -753,7 +774,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                     : null,
                 trailing: IconButton(
                   icon: const Icon(Icons.calendar_today),
-                  onPressed: (widget.isManagerMode && !widget.isReadOnly)
+                  onPressed: (widget.isManagerMode && !_isFormReadOnly)
                       ? () async {
                           final picked = await showDatePicker(
                             context: context,
@@ -781,7 +802,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
               // Alias (Generated/Permanent Alias — Manager editable, Inspector read-only)
               TextField(
                 controller: _provisionalAliasCtrl,
-                enabled: widget.isManagerMode && !widget.isReadOnly,
+                enabled: widget.isManagerMode && !_isFormReadOnly,
                 decoration: InputDecoration(
                   labelText: 'Alias',
                   helperText: widget.isManagerMode
@@ -795,7 +816,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
               // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
               TextField(
                 controller: _barcodeCtrl,
-                enabled: !widget.isReadOnly,
+                enabled: !_isFormReadOnly,
                 maxLength: 32,
                 onChanged: (val) {
                   if (val.trim().isEmpty) {
@@ -813,26 +834,26 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                     icon: const Icon(Icons.qr_code_scanner,
                         color: Colors.deepPurple),
                     tooltip: 'Barcode / QR-Code scannen',
-                    onPressed: widget.isReadOnly ? null : _scanBarcode,
+                    onPressed: _isFormReadOnly ? null : _scanBarcode,
                   ),
                 ),
               ),
 
               TextField(
                 controller: _buildingCtrl,
-                enabled: !widget.isReadOnly,
+                enabled: !_isFormReadOnly,
                 decoration: const InputDecoration(labelText: 'Gebäude'),
               ),
 
               TextField(
                 controller: _floorCtrl,
-                enabled: !widget.isReadOnly,
+                enabled: !_isFormReadOnly,
                 decoration: const InputDecoration(labelText: 'Geschoss'),
               ),
 
               TextField(
                 controller: _roomCtrl,
-                enabled: !widget.isReadOnly,
+                enabled: !_isFormReadOnly,
                 decoration: const InputDecoration(labelText: 'Raum / Bereich'),
               ),
 
@@ -843,7 +864,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'RWA-Systemtyp',
                 currentValue: _systemType,
                 options: RwaOptionsService.getOptions('systemType'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _systemType = val);
                         RwaOptionsService.addCustomOption('systemType', val);
@@ -855,7 +877,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Zentrale Fabrikat / Typ',
                 currentValue: _centralType,
                 options: RwaOptionsService.getOptions('centralType'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _centralType = val);
                         RwaOptionsService.addCustomOption('centralType', val);
@@ -867,7 +890,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Feuertaster / Handauslöser',
                 currentValue: _fireButtonSpec,
                 options: RwaOptionsService.getOptions('fireButton'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _fireButtonSpec = val);
                         RwaOptionsService.addCustomOption('fireButton', val);
@@ -879,7 +903,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Rauch- und Wärmemelder',
                 currentValue: _smokeDetectorSpec,
                 options: RwaOptionsService.getOptions('smokeDetector'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _smokeDetectorSpec = val);
                         RwaOptionsService.addCustomOption('smokeDetector', val);
@@ -891,7 +916,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Antriebe / Öffneraggregate',
                 currentValue: _actuatorSpec,
                 options: RwaOptionsService.getOptions('actuator'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _actuatorSpec = val);
                         RwaOptionsService.addCustomOption('actuator', val);
@@ -903,7 +929,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Lüftungstaster',
                 currentValue: _ventilationButtonSpec,
                 options: RwaOptionsService.getOptions('ventilationButton'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _ventilationButtonSpec = val);
                         RwaOptionsService.addCustomOption('ventilationButton', val);
@@ -915,7 +942,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Notstromversorgung / Akkus',
                 currentValue: _emergencyPowerSpec,
                 options: RwaOptionsService.getOptions('emergencyPower'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _emergencyPowerSpec = val);
                         RwaOptionsService.addCustomOption('emergencyPower', val);
@@ -927,7 +955,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'CO2-Flaschen',
                 currentValue: _co2BottleSpec,
                 options: RwaOptionsService.getOptions('co2Bottles'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _co2BottleSpec = val);
                         RwaOptionsService.addCustomOption('co2Bottles', val);
@@ -939,7 +968,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Thermische Auslöser',
                 currentValue: _thermalBottleSpec,
                 options: RwaOptionsService.getOptions('thermalBottle'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _thermalBottleSpec = val);
                         RwaOptionsService.addCustomOption('thermalBottle', val);
@@ -951,7 +981,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'RWA-Klappen / Lamellen',
                 currentValue: _rwaFlapSpec,
                 options: RwaOptionsService.getOptions('rwaFlaps'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _rwaFlapSpec = val);
                         RwaOptionsService.addCustomOption('rwaFlaps', val);
@@ -963,7 +994,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Zuluft / Zuluftflügel',
                 currentValue: _ventilationFlapSpec,
                 options: RwaOptionsService.getOptions('ventilationFlaps'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _ventilationFlapSpec = val);
                         RwaOptionsService.addCustomOption('ventilationFlaps', val);
@@ -975,7 +1007,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 label: 'Zuluftklappen / Nachströmung',
                 currentValue: _damperSpec,
                 options: RwaOptionsService.getOptions('dampers'),
-                onChanged: !widget.isReadOnly
+                enabled: !_isFormReadOnly,
+                onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _damperSpec = val);
                         RwaOptionsService.addCustomOption('dampers', val);
@@ -987,7 +1020,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
               TextField(
                 controller: _systemNotesCtrl,
-                enabled: !widget.isReadOnly,
+                enabled: !_isFormReadOnly,
                 maxLines: 3,
                 decoration: const InputDecoration(
                   labelText: 'Allgemeine Bemerkungen zur RWA-Anlage',
@@ -1014,7 +1047,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
               const SizedBox(height: 16),
 
               // Bottom Save button for easy access after scrolling
-              if (!widget.isReadOnly) ...[
+              if (!_isFormReadOnly) ...[
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
@@ -1093,7 +1126,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
               Expanded(
                 child: TextField(
                   controller: controller,
-                  enabled: !widget.isReadOnly,
+                  enabled: !_isFormReadOnly,
                   decoration: InputDecoration(
                     labelText: 'Anmerkungen / Spezifikation (z.B. Akku-Baujahr, Details)',
                     labelStyle: const TextStyle(fontSize: 11),
@@ -1132,7 +1165,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     VoidCallback onTap,
   ) {
     return InkWell(
-      onTap: widget.isReadOnly ? null : onTap,
+      onTap: _isFormReadOnly ? null : onTap,
       borderRadius: BorderRadius.circular(6),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

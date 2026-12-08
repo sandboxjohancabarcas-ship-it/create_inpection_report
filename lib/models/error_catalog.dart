@@ -14,6 +14,7 @@ class ErrorCatalog {
   final DateTime? requestDate;
   final int? sourceInspectionDoorId;
   final int? sourceInspectionWindowId;
+  final int? sourceInspectionRwaId;
 
   ErrorCatalog({
     this.errorId,
@@ -29,6 +30,7 @@ class ErrorCatalog {
     this.requestDate,
     this.sourceInspectionDoorId,
     this.sourceInspectionWindowId,
+    this.sourceInspectionRwaId,
   });
 
   // CopyWith method
@@ -46,6 +48,7 @@ class ErrorCatalog {
     DateTime? requestDate,
     int? sourceInspectionDoorId,
     int? sourceInspectionWindowId,
+    int? sourceInspectionRwaId,
   }) {
     return ErrorCatalog(
       errorId: errorId ?? this.errorId,
@@ -61,6 +64,7 @@ class ErrorCatalog {
       requestDate: requestDate ?? this.requestDate, 
       sourceInspectionDoorId: sourceInspectionDoorId ?? this.sourceInspectionDoorId,
       sourceInspectionWindowId: sourceInspectionWindowId ?? this.sourceInspectionWindowId,
+      sourceInspectionRwaId: sourceInspectionRwaId ?? this.sourceInspectionRwaId,
     );
   }
 
@@ -78,6 +82,7 @@ class ErrorCatalog {
         'requestDate': requestDate?.toIso8601String(),
         'sourceInspectionDoorId': sourceInspectionDoorId,
         'sourceInspectionWindowId': sourceInspectionWindowId,
+        'sourceInspectionRwaId': sourceInspectionRwaId,
       };
 
   static String normalizeSeverity(dynamic raw) {
@@ -119,6 +124,7 @@ class ErrorCatalog {
             : null,
         sourceInspectionDoorId: map['sourceInspectionDoorId'],
         sourceInspectionWindowId: map['sourceInspectionWindowId'],
+        sourceInspectionRwaId: map['sourceInspectionRwaId'],
       );
 
   @override

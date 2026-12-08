@@ -117,12 +117,13 @@ class DoorErrorSummary {
   DoorErrorState get state {
     if (totalErrors == 0) {
       return DoorErrorState.noErrors;
+    } else if (isNoticesOnly) {
+      return DoorErrorState.noticesOnly;
     } else if (openDefects > 0 || (defectCount == 0 && openErrors > 0)) {
       return DoorErrorState.hasOpenErrors;
-    } else if ((defectCount > 0 && openDefects == 0) || (defectCount == 0 && openErrors == 0 && resolvedErrors > 0)) {
+    } else if ((defectCount > 0 && openDefects == 0) ||
+        (defectCount == 0 && openErrors == 0 && resolvedErrors > 0)) {
       return DoorErrorState.allErrorsResolved;
-    } else if (noticeCount > 0) {
-      return DoorErrorState.noticesOnly;
     } else {
       return DoorErrorState.noErrors;
     }

@@ -90,8 +90,10 @@ class PhotoExportService {
             : 'Auftrag_$inspectionId';
     final safeJob = PhotoNameHelper.sanitizeForFilename(jobStr);
 
-    final isWindow =
-        (inspection?['assetType']?.toString().toLowerCase() == 'window');
+    final assetType =
+        (inspection?['assetType']?.toString() ?? 'door').toLowerCase();
+    final isWindow = assetType == 'window';
+    final isRwa = assetType == 'rwa';
 
     // 2. Prepare target directory
     final String targetDir;
@@ -154,6 +156,87 @@ class PhotoExportService {
       } catch (e) {
         print('[PhotoExportService] Error saving photo "$uniqueFileName": $e');
       }
+    }
+
+    if (isRwa) {
+      final List<RwaSystem> rwaSystems = isManagerMode
+          ? await DatabaseService.getRwaSystemsByInspectionId(inspectionId)
+          : await LocalDatabaseService.getRwaSystemsByInspectionId(
+              inspectionId);
+      final Map<int, RwaSystem> rwaMap = {
+        for (final r in rwaSystems)
+          if (r.id != null) r.id!: r,
+      };
+
+      final junctions = isManagerMode
+          ? await DatabaseService.getInspectionRwasByInspectionId(inspectionId)
+          : await LocalDatabaseService.getInspectionRwasByInspectionId(
+              inspectionId);
+
+      for (final j in junctions) {
+        final jId = j['id'] as int?;
+        final rwaId = j['rwaSystemId'] as int?;
+        final rwa = rwaId != null ? rwaMap[rwaId] : null;
+        final resolvedAlias = (rwa?.systemAlias?.trim().isNotEmpty == true)
+            ? rwa!.systemAlias!.trim()
+            : (rwa?.provisionalAlias?.trim().isNotEmpty == true
+                ? rwa!.provisionalAlias!.trim()
+                : 'RWA_${rwaId ?? jId ?? 0}');
+
+        // General RWA junction photos (if present)
+        final rawRwaAttachments = (j['attachments'] ?? '').toString();
+        if (rawRwaAttachments.trim().isNotEmpty) {
+          final rwaPhotos = splitAttachmentEntries(rawRwaAttachments);
+          for (int i = 0; i < rwaPhotos.length; i++) {
+            final photoEntry = rwaPhotos[i];
+            String? entryTimestamp;
+            String rawData = photoEntry;
+            if (photoEntry.contains('#')) {
+              final parts = photoEntry.split('#');
+              entryTimestamp = parts[0];
+              rawData = parts.sublist(1).join('#');
+            }
+            final fileName = PhotoNameHelper.formatGeneralDoorPhotoName(
+              doorAlias: resolvedAlias,
+              jobNumber: safeJob,
+              timestampStr: entryTimestamp,
+              photoIndex: (rwaPhotos.length > 1) ? (i + 1) : null,
+              extension: 'jpg',
+            );
+            await savePhotoBytes(rawData: rawData, baseFileName: fileName);
+          }
+        }
+
+        if (jId == null) continue;
+        final List<InspectionRwaError> rwaErrors = isManagerMode
+            ? await DatabaseService.getInspectionRwaErrors(jId)
+            : await LocalDatabaseService.getInspectionRwaErrors(jId);
+
+        for (final err in rwaErrors) {
+          if (err.attachments.trim().isEmpty) continue;
+          final errorCode = err.errorCode.trim().isNotEmpty
+              ? err.errorCode.trim()
+              : (err.settingName.trim().isNotEmpty
+                  ? err.settingName.trim()
+                  : 'RWA_Fehler');
+          final photos = splitAttachmentEntries(err.attachments);
+          for (int i = 0; i < photos.length; i++) {
+            final fileName = PhotoNameHelper.formatPhotoName(
+              doorAlias: resolvedAlias,
+              errorCode: errorCode,
+              photoIndex: i + 1,
+              extension: 'jpg',
+            );
+            await savePhotoBytes(rawData: photos[i], baseFileName: fileName);
+          }
+        }
+      }
+
+      return PhotoExportResult(
+        totalPhotos: photoCounter,
+        outputDirectory: targetDir,
+        exportedFileNames: exportedFiles,
+      );
     }
 
     if (isWindow) {
