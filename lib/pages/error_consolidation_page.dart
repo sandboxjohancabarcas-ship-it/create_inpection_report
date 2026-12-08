@@ -56,6 +56,28 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
     }
   }
 
+  String _normAsset(String? raw) {
+    final t = (raw ?? '').trim().toLowerCase();
+    return t.isEmpty ? 'door' : t;
+  }
+
+  List<ErrorCatalog> _officialCatalogForAsset(String assetType) {
+    final target = _normAsset(assetType);
+    return _officialCatalog
+        .where((e) => _normAsset(e.assetType) == target)
+        .toList();
+  }
+
+  List<String> _categoriesForAsset(String assetType) {
+    final cats = _officialCatalogForAsset(assetType)
+        .map((e) => e.category.trim())
+        .where((c) => c.isNotEmpty && c != 'Altdaten')
+        .toSet()
+        .toList()
+      ..sort();
+    return cats.isNotEmpty ? cats : _categories;
+  }
+
   Future<void> _processApproval(ErrorCatalog error, bool approved,
       {String? oldCode, int? oldErrorId}) async {
     if (!approved) {
@@ -79,15 +101,16 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
       return;
     }
 
-    // Check for collisions before direct approval
+    // Check for collisions strictly within the same assetType catalog (door/window/rwa)
+    final scopedOfficial = _officialCatalogForAsset(error.assetType);
     final collision = CatalogIntegrityService.findCodeCollision(
       error.code,
-      _officialCatalog,
+      scopedOfficial,
       ignoreErrorId: error.errorId,
     );
     final similar = CatalogIntegrityService.findSimilarDescription(
       error.description,
-      _officialCatalog,
+      scopedOfficial,
       threshold: 0.85,
       ignoreErrorId: error.errorId,
     );
@@ -209,12 +232,13 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
 
   void _showMergeDialog(ErrorCatalog pendingError) {
     String searchQuery = '';
+    final scopedOfficial = _officialCatalogForAsset(pendingError.assetType);
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final query = searchQuery.trim().toLowerCase();
-          final filtered = _officialCatalog.where((e) {
+          final filtered = scopedOfficial.where((e) {
             if (query.isEmpty) return true;
             return e.code.toLowerCase().contains(query) ||
                 e.description.toLowerCase().contains(query) ||
@@ -346,14 +370,15 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
             itemCount: pending.length,
             itemBuilder: (context, index) {
               final item = pending[index];
+              final scopedOfficial = _officialCatalogForAsset(item.assetType);
               final collision = CatalogIntegrityService.findCodeCollision(
                 item.code,
-                _officialCatalog,
+                scopedOfficial,
                 ignoreErrorId: item.errorId,
               );
               final similar = CatalogIntegrityService.findSimilarDescription(
                 item.description,
-                _officialCatalog,
+                scopedOfficial,
                 threshold: 0.65,
                 ignoreErrorId: item.errorId,
               );
@@ -696,13 +721,15 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
     final normReferenceController =
         TextEditingController(text: error.normReference);
 
+    final scopedOfficial = _officialCatalogForAsset(error.assetType);
+    final scopedCategories = _categoriesForAsset(error.assetType);
     bool isCustomCategory =
-        !_categories.contains(error.category) && error.category.isNotEmpty;
+        !scopedCategories.contains(error.category) && error.category.isNotEmpty;
     final customCatController =
         TextEditingController(text: isCustomCategory ? error.category : '');
-    String selectedCategory = _categories.contains(error.category)
+    String selectedCategory = scopedCategories.contains(error.category)
         ? error.category
-        : (_categories.isNotEmpty ? _categories.first : 'Sonstiges');
+        : (scopedCategories.isNotEmpty ? scopedCategories.first : 'Sonstiges');
 
     showDialog(
       context: context,
@@ -712,12 +739,12 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
           final currentDesc = descController.text.trim();
           final collision = CatalogIntegrityService.findCodeCollision(
             currentCode,
-            _officialCatalog,
+            scopedOfficial,
             ignoreErrorId: error.errorId,
           );
           final similar = CatalogIntegrityService.findSimilarDescription(
             currentDesc,
-            _officialCatalog,
+            scopedOfficial,
             threshold: 0.65,
             ignoreErrorId: error.errorId,
           );
@@ -768,14 +795,16 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                                       fontSize: 13),
                                 ),
                                 if (isCustomCategory &&
-                                    _categories.isNotEmpty) ...[
+                                    scopedCategories.isNotEmpty) ...[
                                   const Spacer(),
                                   TextButton.icon(
                                     onPressed: () {
                                       dialogSetState(() {
                                         isCustomCategory = false;
-                                        selectedCategory = _categories.first;
-                                        catController.text = _categories.first;
+                                        selectedCategory =
+                                            scopedCategories.first;
+                                        catController.text =
+                                            scopedCategories.first;
                                       });
                                     },
                                     icon: const Icon(Icons.list, size: 14),
@@ -787,12 +816,12 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                             ),
                             const SizedBox(height: 8),
                             if (!isCustomCategory &&
-                                _categories.isNotEmpty) ...[
+                                scopedCategories.isNotEmpty) ...[
                               DropdownButtonFormField<String>(
                                 initialValue:
-                                    _categories.contains(selectedCategory)
+                                    scopedCategories.contains(selectedCategory)
                                         ? selectedCategory
-                                        : _categories.first,
+                                        : scopedCategories.first,
                                 decoration: const InputDecoration(
                                   contentPadding: EdgeInsets.symmetric(
                                       horizontal: 12, vertical: 10),
@@ -801,8 +830,9 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                                   fillColor: Colors.white,
                                 ),
                                 items: [
-                                  ..._categories.map((c) => DropdownMenuItem(
-                                      value: c, child: Text(c))),
+                                  ...scopedCategories.map((c) =>
+                                      DropdownMenuItem(
+                                          value: c, child: Text(c))),
                                   const DropdownMenuItem(
                                     value: '__NEW_CATEGORY__',
                                     child: Row(

@@ -76,7 +76,27 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
   bool _isLoading = true;
   bool _isExporting = false;
   String? _exportSuccessPath;
+  String? _exportSuccessMessage;
   String? _errorMessage;
+
+  static bool isFormatSupportedForScope(ExportFormat format, ExportScope scope) {
+    if (scope == ExportScope.singleInspection) return true;
+    return format == ExportFormat.excel ||
+        format == ExportFormat.pdf ||
+        format == ExportFormat.dbPackage;
+  }
+
+  static String formatAssetPrefix(dynamic rawAssetType) {
+    final normalized = (rawAssetType ?? 'door').toString().trim().toLowerCase();
+    switch (normalized) {
+      case 'window':
+        return '[Fenster]';
+      case 'rwa':
+        return '[RWA]';
+      default:
+        return '[Tür]';
+    }
+  }
 
   String _getEffectiveAuftragsnummer() {
     if (_selectedInspectionId != null && _inspections.isNotEmpty) {
@@ -142,9 +162,20 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
   Future<void> _loadInitialData() async {
     setState(() => _isLoading = true);
     try {
-      _inspections = await DatabaseService.getAllInspections();
-      _clients = await DatabaseService.getAllClientsForExport();
-      _doorAliases = await DatabaseService.getAllDoorAliases();
+      if (widget.isManagerMode) {
+        _inspections = await DatabaseService.getAllInspections();
+        _clients = await DatabaseService.getAllClientsForExport();
+        _doorAliases = await DatabaseService.getAllDoorAliases();
+      } else {
+        _inspections = await LocalDatabaseService.getAllInspections();
+        _clients = _inspections
+            .map((i) => (i['clientName'] ?? '').toString().trim())
+            .where((c) => c.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+        _doorAliases = await LocalDatabaseService.getAllDoorAliases();
+      }
 
       if (widget.initialInspectionId != null) {
         _selectedScope = ExportScope.singleInspection;
@@ -152,6 +183,9 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
       } else if (widget.initialDoorAlias != null) {
         _selectedScope = ExportScope.doorHistory;
         _selectedDoorAlias = widget.initialDoorAlias;
+        if (!isFormatSupportedForScope(_selectedFormat, _selectedScope)) {
+          _selectedFormat = ExportFormat.excel;
+        }
       } else {
         if (_inspections.isNotEmpty) {
           _selectedInspectionId = _inspections.first['inspectionId'] as int?;
@@ -363,10 +397,16 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
     setState(() {
       _isExporting = true;
       _exportSuccessPath = null;
+      _exportSuccessMessage = null;
       _errorMessage = null;
     });
 
     try {
+      if (!isFormatSupportedForScope(_selectedFormat, _selectedScope)) {
+        throw Exception(
+            'Dieser Export-Typ wird für den gewählten Bereich nicht unterstützt.');
+      }
+
       final exportDir = await _getExportDirectory();
       final now = DateTime.now();
       final dateStr =
@@ -375,6 +415,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
           '${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
       final timestamp = '${dateStr}_$timeStr';
       String targetPath = '';
+      String? customSuccessMessage;
 
       if (_selectedScope == ExportScope.singleInspection) {
         if (_selectedInspectionId == null) {
@@ -439,10 +480,10 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
           );
           targetPath = photoResult.outputDirectory;
           if (photoResult.totalPhotos == 0) {
-            _exportSuccessPath =
+            customSuccessMessage =
                 'Ordner erstellt (Keine Fotos in diesem Auftrag vorhanden):\n$targetPath';
           } else {
-            _exportSuccessPath =
+            customSuccessMessage =
                 '${photoResult.totalPhotos} Foto(s) erfolgreich exportiert in:\n$targetPath';
           }
         } else if (_selectedFormat == ExportFormat.craftnote) {
@@ -478,8 +519,8 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
               '$modeNote\n'
               '• Wartungsliste (.db): Gespeichert in Ordner "Wartungslisten"$photoSummary\n\n'
               '${syncResult.message}';
-          _exportSuccessPath = formattedSummary;
-          targetPath = formattedSummary;
+          customSuccessMessage = formattedSummary;
+          targetPath = '';
 
           if (mounted) {
             await showDialog<void>(
@@ -550,8 +591,14 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
               .where((i) => i['clientName'] == _selectedClient)
               .map((i) => i['inspectionId'] as int)
               .toList();
+          if (clientInsps.isEmpty) {
+            throw Exception('Keine Inspektionen für diesen Kunden vorhanden.');
+          }
           await DatabaseService.exportJobPackage(clientInsps,
               destinationPath: targetPath);
+        } else {
+          throw Exception(
+              'Dieser Export-Typ wird für das Kunden-Audit nicht unterstützt.');
         }
       } else if (_selectedScope == ExportScope.doorHistory) {
         if (_selectedDoorAlias == null || _selectedDoorAlias!.isEmpty) {
@@ -559,8 +606,11 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         }
         final safeAlias =
             _selectedDoorAlias!.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-        final historyData = await DatabaseService.getDoorHistoryData(
-            doorAlias: _selectedDoorAlias!);
+        final historyData = widget.isManagerMode
+            ? await DatabaseService.getDoorHistoryData(
+                doorAlias: _selectedDoorAlias!)
+            : await LocalDatabaseService.getDoorHistoryData(
+                doorAlias: _selectedDoorAlias!);
         if (historyData == null || historyData.isEmpty) {
           throw Exception('Tür-Akte nicht gefunden.');
         }
@@ -575,25 +625,41 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
               p.join(exportDir, 'TuerAkte_${safeAlias}_$timestamp.pdf');
           await PdfExportService.exportDoorHistoryPdf(historyData, targetPath);
         } else if (_selectedFormat == ExportFormat.dbPackage) {
+          if (!widget.isManagerMode) {
+            throw Exception(
+                'DB-Paket-Export einzelner Tür-Akten ist nur im Manager-Modus verfügbar.');
+          }
           targetPath = p.join(exportDir, 'TuerAkte_${safeAlias}_$timestamp.db');
           final doorObj = historyData['door'];
           final doorId = (doorObj is Door)
               ? doorObj.id
               : (doorObj is Map ? doorObj['id'] as int? : null);
-          if (doorId != null) {
-            await DatabaseService.exportDoorsPackage([doorId],
-                destinationPath: targetPath);
+          if (doorId == null) {
+            throw Exception(
+                'Tür-ID konnte für den DB-Paket-Export nicht ermittelt werden.');
           }
+          await DatabaseService.exportDoorsPackage([doorId],
+              destinationPath: targetPath);
+        } else {
+          throw Exception(
+              'Dieser Export-Typ wird für die Tür-Akte nicht unterstützt.');
         }
       }
 
-      if (!widget.isManagerMode && _selectedInspectionId != null) {
+      if (targetPath.isEmpty && customSuccessMessage == null) {
+        throw Exception('Kein Export erzeugt. Bitte Auswahl prüfen.');
+      }
+
+      if (!widget.isManagerMode &&
+          _selectedScope == ExportScope.singleInspection &&
+          _selectedInspectionId != null) {
         await LocalDatabaseService.setInspectionLockStatus(
             _selectedInspectionId!, true);
       }
 
       setState(() {
-        _exportSuccessPath = targetPath;
+        _exportSuccessPath = targetPath.isNotEmpty ? targetPath : null;
+        _exportSuccessMessage = customSuccessMessage ?? targetPath;
       });
     } catch (e) {
       final errorMsg = e.toString().replaceFirst('Exception: ', '');
@@ -729,8 +795,13 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                           onSelectionChanged: (set) {
                             setState(() {
                               _selectedScope = set.first;
+                              if (!isFormatSupportedForScope(
+                                  _selectedFormat, _selectedScope)) {
+                                _selectedFormat = ExportFormat.excel;
+                              }
                               _searchController.clear();
                               _exportSuccessPath = null;
+                              _exportSuccessMessage = null;
                               _errorMessage = null;
                             });
                           },
@@ -786,6 +857,8 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                                 contentPadding: EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 10)),
                             items: _filteredInspections.map((insp) {
+                              final assetPrefix =
+                                  formatAssetPrefix(insp['assetType']);
                               final client = insp['clientName'] ?? 'Unbekannt';
                               final job = (insp['jobNumber'] ?? '').toString();
                               final section =
@@ -797,7 +870,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                               return DropdownMenuItem<int>(
                                 value: insp['inspectionId'] as int,
                                 child: Text(
-                                  '$client | Auftrag: $jobLabel ($date)',
+                                  '$assetPrefix $client | Auftrag: $jobLabel ($date)',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               );
@@ -919,8 +992,11 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                                 ],
                               ),
                               selected: _selectedFormat == ExportFormat.photos,
-                              onSelected: (val) => setState(
-                                  () => _selectedFormat = ExportFormat.photos),
+                              onSelected: isFormatSupportedForScope(
+                                      ExportFormat.photos, _selectedScope)
+                                  ? (val) => setState(() =>
+                                      _selectedFormat = ExportFormat.photos)
+                                  : null,
                             ),
                             ChoiceChip(
                               label: Row(
@@ -934,11 +1010,14 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                               ),
                               selected:
                                   _selectedFormat == ExportFormat.craftnote,
-                              onSelected: (val) {
-                                setState(() =>
-                                    _selectedFormat = ExportFormat.craftnote);
-                                _loadCraftnoteProjects();
-                              },
+                              onSelected: isFormatSupportedForScope(
+                                      ExportFormat.craftnote, _selectedScope)
+                                  ? (val) {
+                                      setState(() => _selectedFormat =
+                                          ExportFormat.craftnote);
+                                      _loadCraftnoteProjects();
+                                    }
+                                  : null,
                             ),
                           ],
                         ),
@@ -1297,7 +1376,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                         const SizedBox(height: 24),
 
                         // Success Banner / Error Banner
-                        if (_exportSuccessPath != null) ...[
+                        if (_exportSuccessMessage != null) ...[
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
@@ -1319,16 +1398,15 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                                           style: TextStyle(
                                               fontWeight: FontWeight.bold,
                                               color: Colors.green)),
-                                      Text(_exportSuccessPath!,
+                                      Text(_exportSuccessMessage!,
                                           style: const TextStyle(fontSize: 11),
+                                          maxLines: 5,
                                           overflow: TextOverflow.ellipsis),
                                     ],
                                   ),
                                 ),
-                                if (!_exportSuccessPath!
-                                        .startsWith('craftnote:') &&
-                                    !_exportSuccessPath!
-                                        .contains('Craftnote übertragen'))
+                                if (_exportSuccessPath != null &&
+                                    _exportSuccessPath!.isNotEmpty)
                                   ElevatedButton.icon(
                                     icon:
                                         const Icon(Icons.folder_open, size: 16),

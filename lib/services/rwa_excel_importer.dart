@@ -254,6 +254,7 @@ class RwaExcelImporter {
       }
     }
 
+    try {
     final bytes = await fileToRead.readAsBytes();
     final decoder = SpreadsheetDecoder.decodeBytes(bytes);
 
@@ -625,38 +626,118 @@ class RwaExcelImporter {
         }
       }
 
-      // 3. Create Inspection Header record
+      // 3. Idempotently find or create Inspection Header record
+      // Never put the technician name in `clientName` — technician belongs in `inspectorName`!
+      String resolvedClientName = _getJoinedProp(propMap, 'Kunde:');
+      if (resolvedClientName.isEmpty) {
+        resolvedClientName = _getJoinedProp(propMap, 'Kunde');
+      }
+      if (resolvedClientName.isEmpty) {
+        resolvedClientName = _getJoinedProp(propMap, 'Auftraggeber:');
+      }
+      if (resolvedClientName.isEmpty) {
+        resolvedClientName = _getJoinedProp(propMap, 'Auftraggeber');
+      }
+      if (resolvedClientName.isEmpty) {
+        resolvedClientName = _getJoinedProp(propMap, 'Eigentümer:');
+      }
+      if (resolvedClientName.isEmpty) {
+        resolvedClientName = _getJoinedProp(propMap, 'Eigentümer');
+      }
+      if (resolvedClientName.isEmpty) {
+        resolvedClientName =
+            objectAddress.isNotEmpty ? objectAddress : 'Sprinkenhof';
+      }
+
       final dateStr =
           '${inspectionDate.year.toString().padLeft(4, '0')}-${inspectionDate.month.toString().padLeft(2, '0')}-${inspectionDate.day.toString().padLeft(2, '0')}';
+      final normalizedSection =
+          BuildingSectionHelper.normalize(sheetBuildingSection);
       final inspectionData = {
         'projectNumber': projectNumber,
         'jobNumber': resolvedJobNumber,
-        'clientName': technician,
+        'clientName': resolvedClientName,
+        'inspectorName': technician,
         'objectAddress': objectAddress,
-        'buildingSection': sheetBuildingSection,
+        'buildingSection': normalizedSection,
         'date': dateStr,
         'orderType': 'Wartung',
         'assetType': 'rwa',
       };
-      final inspectionId =
-          await DatabaseService.insertInspection(inspectionData);
-      inspectionsCreated++;
-      if (technician.isNotEmpty) latestClientName = technician;
+
+      final db = await DatabaseService.getDb();
+      List<Map<String, dynamic>> existingInspRows = [];
+      if (resolvedJobNumber.trim().isNotEmpty) {
+        existingInspRows = await db.query(
+          'inspections',
+          columns: ['inspectionId'],
+          where:
+              "LOWER(TRIM(jobNumber)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND date = ? AND LOWER(COALESCE(assetType, 'door')) = 'rwa'",
+          whereArgs: [resolvedJobNumber.trim(), normalizedSection, dateStr],
+          limit: 1,
+        );
+      } else if (objectAddress.trim().isNotEmpty) {
+        existingInspRows = await db.query(
+          'inspections',
+          columns: ['inspectionId'],
+          where:
+              "LOWER(TRIM(objectAddress)) = LOWER(?) AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?) AND date = ? AND LOWER(COALESCE(assetType, 'door')) = 'rwa'",
+          whereArgs: [objectAddress.trim(), normalizedSection, dateStr],
+          limit: 1,
+        );
+      }
+
+      int inspectionId;
+      if (existingInspRows.isNotEmpty) {
+        inspectionId = existingInspRows.first['inspectionId'] as int;
+        await db.update(
+          'inspections',
+          inspectionData,
+          where: 'inspectionId = ?',
+          whereArgs: [inspectionId],
+        );
+      } else {
+        inspectionId = await DatabaseService.insertInspection(inspectionData);
+        inspectionsCreated++;
+      }
+      if (resolvedClientName.isNotEmpty) latestClientName = resolvedClientName;
       if (objectAddress.isNotEmpty) latestObjectAddress = objectAddress;
       latestInspectionDate = dateStr;
 
-      // 4. Create InspectionRwa junction record
-      final inspectionRwa = InspectionRwa(
-        inspectionId: inspectionId,
-        rwaSystemId: rwaSystemId,
-        status: 'Completed',
-        notes: 'Importiert aus Arbeitsblatt "$sheetName"',
+      // 4. Idempotently find or create InspectionRwa junction record
+      final existingJuncRows = await db.query(
+        'inspection_rwa',
+        columns: ['id'],
+        where: 'inspectionId = ? AND rwaSystemId = ?',
+        whereArgs: [inspectionId, rwaSystemId],
+        limit: 1,
       );
-      final inspectionRwaId =
-          await DatabaseService.insertInspectionRwa(inspectionRwa.toMap());
+      int inspectionRwaId;
+      if (existingJuncRows.isNotEmpty) {
+        inspectionRwaId = existingJuncRows.first['id'] as int;
+        await db.update(
+          'inspection_rwa',
+          {
+            'status': 'Completed',
+            'notes': 'Importiert aus Arbeitsblatt "$sheetName"',
+          },
+          where: 'id = ?',
+          whereArgs: [inspectionRwaId],
+        );
+      } else {
+        final inspectionRwa = InspectionRwa(
+          inspectionId: inspectionId,
+          rwaSystemId: rwaSystemId,
+          status: 'Completed',
+          notes: 'Importiert aus Arbeitsblatt "$sheetName"',
+        );
+        inspectionRwaId =
+            await DatabaseService.insertInspectionRwa(inspectionRwa.toMap());
+      }
 
-      // 5. Parse 12 Einrichtung settings & Anmerkungen
+      // 5. Parse 12 Einrichtung settings & Anmerkungen (idempotent upsert)
       bool anyDefectFound = false;
+      final List<RwaInspectionSetting> sheetSettings = [];
 
       for (int r = einrichtungHeaderRow + 1; r < table.maxRows; r++) {
         final rCells = table.rows[r];
@@ -674,14 +755,13 @@ class RwaExcelImporter {
         final normalized = normalizeResult(rawResult);
         final annotation = (col2 == '---' || col2 == '-') ? '' : col2;
 
-        final setting = RwaInspectionSetting(
+        sheetSettings.add(RwaInspectionSetting(
           inspectionRwaId: inspectionRwaId,
           settingName: col0,
           result: normalized,
           rawResult: rawResult,
           annotation: annotation,
-        );
-        await DatabaseService.insertRwaInspectionSetting(setting);
+        ));
         settingsEvaluated++;
 
         // Check if this is a defect either via result == 'DEFECT' or defect keywords in annotation
@@ -695,34 +775,55 @@ class RwaExcelImporter {
               : 'Mangel bei Überprüfung von "$col0" festgestellt.';
           final errorCode = matchCatalogCode(col0, defectText);
 
-          final rwaError = InspectionRwaError(
-            inspectionRwaId: inspectionRwaId,
-            settingName: col0,
-            errorCode: errorCode,
-            quantity: 1,
-            severity: 'Major',
-            notes: defectText,
-            resolutionStatus: 'Open',
+          final existingRwaErr = await db.query(
+            'inspection_rwa_errors',
+            columns: ['id'],
+            where: 'inspectionRwaId = ? AND settingName = ? AND errorCode = ?',
+            whereArgs: [inspectionRwaId, col0, errorCode],
+            limit: 1,
           );
-          await DatabaseService.insertInspectionRwaError(rwaError);
+          if (existingRwaErr.isNotEmpty) {
+            await db.update(
+              'inspection_rwa_errors',
+              {
+                'quantity': 1,
+                'severity': 'Major',
+                'notes': defectText,
+                'resolutionStatus': 'Open',
+              },
+              where: 'id = ?',
+              whereArgs: [existingRwaErr.first['id']],
+            );
+          } else {
+            final rwaError = InspectionRwaError(
+              inspectionRwaId: inspectionRwaId,
+              settingName: col0,
+              errorCode: errorCode,
+              quantity: 1,
+              severity: 'Major',
+              notes: defectText,
+              resolutionStatus: 'Open',
+            );
+            await DatabaseService.insertInspectionRwaError(rwaError);
+          }
           errorsLinked++;
         }
       }
 
-      if (anyDefectFound && currentRwa != null) {
-        currentRwa = currentRwa.copyWith(systemFunctionOK: false);
+      if (sheetSettings.isNotEmpty) {
+        await DatabaseService.saveRwaInspectionSettings(
+            inspectionRwaId, sheetSettings);
+      }
+
+      // Compute systemFunctionOK from the chronologically latest sheet (oldest -> newest)
+      if (currentRwa != null) {
+        currentRwa = currentRwa.copyWith(systemFunctionOK: !anyDefectFound);
         await DatabaseService.updateRwaSystem(currentRwa);
       }
 
       sheetsProcessed++;
       logs.add(
           'Blatt "$sheetName" verarbeitet: Auftrag "$resolvedJobNumber", Datum $dateStr, Monteur "$technician".');
-    }
-
-    if (tempXlsx != null && await tempXlsx.exists()) {
-      try {
-        await tempXlsx.delete();
-      } catch (_) {}
     }
 
     final List<DoorChangeItem> doorChanges = [];
@@ -765,6 +866,13 @@ class RwaExcelImporter {
       logs: logs,
       doorChanges: doorChanges,
     );
+    } finally {
+      if (tempXlsx != null && await tempXlsx.exists()) {
+        try {
+          await tempXlsx.delete();
+        } catch (_) {}
+      }
+    }
   }
 
   /// Batch import all RWA excel files in a directory

@@ -1,7 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../services/craftnote_sync_service.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
+import '../utils/file_export_helper.dart';
 import '../widgets/barcode_scanner_dialog.dart';
 import 'new_rwa_page.dart';
 import 'rwa_inspection_page.dart';
@@ -198,6 +201,116 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
     }
   }
 
+  Future<void> _exportRwaJobPackage() async {
+    String? tempPath;
+    try {
+      if (_rwaSystems.isEmpty) {
+        throw Exception('Keine RWA-Anlagen in diesem Auftrag vorhanden.');
+      }
+      final inspData =
+          await LocalDatabaseService.getInspectionById(widget.inspectionId);
+      final defaultFileName = FileExportHelper.buildPackageFileName(
+        jobNumber: inspData?['jobNumber']?.toString() ??
+            inspData?['auftragsnummer']?.toString(),
+        projectNumber: inspData?['projectNumber']?.toString(),
+        objectAddress: inspData?['objectAddress']?.toString() ??
+            inspData?['clientName']?.toString(),
+        buildingSection: inspData?['buildingSection']?.toString(),
+        packageType: 'paket_ergebnis',
+      );
+      tempPath = await FileExportHelper.getTempFilePath(defaultFileName);
+      await LocalDatabaseService.exportSelectiveInspectionsPackage(
+        [widget.inspectionId],
+        tempPath,
+      );
+      final savedPath = await FileExportHelper.saveFileSafely(
+        defaultFileName: defaultFileName,
+        dialogTitle: 'RWA-Ergebnis-Paket speichern unter',
+        sourceFile: File(tempPath),
+        allowedExtensions: ['db'],
+      );
+      if (savedPath != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ergebnis-Paket gespeichert: $savedPath'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Export-Fehler: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (tempPath != null) {
+        try {
+          final tf = File(tempPath);
+          if (await tf.exists()) await tf.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> _uploadRwaToCraftnote() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      messenger.showSnackBar(
+        const SnackBar(
+            content: Text('RWA-Auftrag wird an Craftnote übertragen...')),
+      );
+      final res = await CraftnoteSyncService().completeAndUploadFromLocalDb(
+        inspectionId: widget.inspectionId,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                res.isQueuedOffline
+                    ? Icons.cloud_queue
+                    : (res.success ? Icons.cloud_done : Icons.error_outline),
+                color: res.isQueuedOffline
+                    ? Colors.orange
+                    : (res.success ? Colors.green : Colors.red),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                res.isQueuedOffline
+                    ? 'Offline eingereiht'
+                    : (res.success
+                        ? 'Export erfolgreich'
+                        : 'Export fehlgeschlagen'),
+              ),
+            ],
+          ),
+          content: SelectableText(res.message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Craftnote-Export fehlgeschlagen: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final displayList = _filteredSystems;
@@ -217,6 +330,18 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
             tooltip: 'Barcode scannen',
             onPressed: _scanBarcode,
           ),
+          if (!widget.isManagerMode) ...[
+            IconButton(
+              icon: const Icon(Icons.save_alt),
+              tooltip: 'Ergebnis-Paket (.db) exportieren',
+              onPressed: _exportRwaJobPackage,
+            ),
+            IconButton(
+              icon: const Icon(Icons.cloud_upload, color: Colors.blue),
+              tooltip: 'Ergebnis an Craftnote senden',
+              onPressed: _uploadRwaToCraftnote,
+            ),
+          ],
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Neu laden',

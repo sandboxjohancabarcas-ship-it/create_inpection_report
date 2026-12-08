@@ -110,7 +110,8 @@ void main() {
       await tester
           .runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
-      if (find.byType(CircularProgressIndicator).evaluate().isEmpty &&
+      if (find.byType(AlertDialog).evaluate().isEmpty &&
+          find.byType(CircularProgressIndicator).evaluate().isEmpty &&
           find.textContaining('Feuertaster Glas gebrochen').evaluate().isNotEmpty) {
         break;
       }

@@ -1908,6 +1908,166 @@ class LocalDatabaseService {
         notes: notes,
       );
 
+  static Future<List<String>> getAllDoorAliases() async {
+    final db = await getDb();
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT TRIM(COALESCE(NULLIF(doorAlias, ''), NULLIF(provisionalAlias, ''))) AS alias
+      FROM doors
+      WHERE TRIM(COALESCE(NULLIF(doorAlias, ''), NULLIF(provisionalAlias, ''))) != ''
+      ORDER BY alias ASC
+    ''');
+    return rows
+        .map((r) => (r['alias'] ?? '').toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  static Future<Map<String, dynamic>?> getDoorHistoryData({
+    int? doorId,
+    String? doorAlias,
+  }) async {
+    final db = await getDb();
+
+    // 1. Fetch Door from local DB
+    List<Map<String, dynamic>> doorRows = [];
+    if (doorId != null) {
+      doorRows = await db.query(
+        'doors',
+        where: 'id = ?',
+        whereArgs: [doorId],
+        limit: 1,
+      );
+    } else if (doorAlias != null && doorAlias.isNotEmpty) {
+      doorRows = await db.query(
+        'doors',
+        where: 'doorAlias = ?',
+        whereArgs: [doorAlias],
+        limit: 1,
+      );
+      if (doorRows.isEmpty) {
+        doorRows = await db.query(
+          'doors',
+          where: 'provisionalAlias = ?',
+          whereArgs: [doorAlias],
+          limit: 1,
+        );
+      }
+    }
+
+    if (doorRows.isEmpty) return null;
+    final doorMap = doorRows.first;
+    final targetDoorId = doorMap['id'] as int;
+    final door = Door.fromMap(doorMap);
+
+    // 2. Fetch all inspection_doors entries linked to this door, joined with inspections
+    final List<Map<String, dynamic>> inspectionRows = await db.rawQuery('''
+      SELECT 
+        id.id AS junctionId,
+        id.status AS junctionStatus,
+        id.notes AS junctionNotes,
+        id.attachments AS junctionAttachments,
+        i.inspectionId,
+        i.clientName,
+        i.objectAddress,
+        i.date,
+        i.contactPerson,
+        i.inspectorName,
+        i.jobNumber,
+        i.projectNumber,
+        i.orderType,
+        i.repairDate
+      FROM inspection_doors id
+      INNER JOIN inspections i ON id.inspectionId = i.inspectionId
+      WHERE id.doorId = ?
+      ORDER BY i.date DESC, i.inspectionId DESC
+    ''', [targetDoorId]);
+
+    // 3. For each inspection, fetch associated defects (strictly scoped to 'door' catalog)
+    final List<Map<String, dynamic>> historyItems = [];
+    int totalLifetimeErrors = 0;
+    int currentOpenErrors = 0;
+    int resolvedErrors = 0;
+
+    for (final row in inspectionRows) {
+      final junctionId = row['junctionId'] as int;
+      final errors = await db.rawQuery('''
+        SELECT 
+          ide.id AS errorInstanceId,
+          ide.errorCode,
+          ide.quantity,
+          ide.severity,
+          ide.notes,
+          ide.resolutionStatus,
+          ide.attachments,
+          ec.description AS catalogDescription,
+          ec.category AS catalogCategory,
+          ec.recommendation AS catalogRecommendation,
+          ec.normReference AS catalogNormReference
+        FROM inspection_door_errors ide
+        LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
+          (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+          (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+        )
+        WHERE ide.inspectionDoorId = ?
+      ''', [junctionId]);
+
+      final int rowErrorCount = errors.length;
+      totalLifetimeErrors += rowErrorCount;
+
+      for (final e in errors) {
+        final status =
+            (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
+        if (status == 'resolved' ||
+            status == 'behoben' ||
+            status == 'beholfen' ||
+            status == 'gelöst') {
+          resolvedErrors++;
+        } else {
+          currentOpenErrors++;
+        }
+      }
+
+      historyItems.add({
+        'inspection': row,
+        'errors': errors,
+        'errorCount': rowErrorCount,
+      });
+    }
+
+    // 4. Compute Health Status
+    String healthStatus = 'green';
+    if (currentOpenErrors > 0) {
+      final bool hasHighSeverity = historyItems.any((item) {
+        final errors = item['errors'] as List<Map<String, dynamic>>;
+        return errors.any((e) {
+          final sev = (e['severity']?.toString() ?? 'medium').toLowerCase();
+          final status =
+              (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
+          final isResolved = (status == 'resolved' ||
+              status == 'behoben' ||
+              status == 'beholfen' ||
+              status == 'gelöst');
+          return (sev == 'high' ||
+                  sev == 'critical' ||
+                  sev == 'hoch' ||
+                  sev == 'kritisch') &&
+              !isResolved;
+        });
+      });
+      healthStatus = hasHighSeverity ? 'red' : 'yellow';
+    }
+
+    return {
+      'door': door,
+      'historyItems': historyItems,
+      'totalInspections': historyItems.length,
+      'totalLifetimeErrors': totalLifetimeErrors,
+      'currentOpenErrors': currentOpenErrors,
+      'resolvedErrors': resolvedErrors,
+      'healthStatus': healthStatus,
+    };
+  }
+
   static Future<Map<String, dynamic>?> getWindowHistoryData(
       {int? windowId, String? windowAlias}) async {
     final db = await getDb();
@@ -3669,12 +3829,73 @@ class LocalDatabaseService {
 
     final newInspectionId = await insertInspection(inspectionData);
 
-    // 5. Clone doors / windows and propagate open errors
+    // 5. Clone doors / windows / RWA systems and propagate open errors
     if (cloneDoors && baseInspection != null) {
       final prevInspId = baseInspection['inspectionId'] as int;
       final bool isWindow = cleanAssetType == 'window';
+      final bool isRwa = cleanAssetType == 'rwa';
 
-      if (isWindow) {
+      if (isRwa) {
+        final prevJunctions =
+            await getInspectionRwasByInspectionId(prevInspId);
+
+        bool isResolved(InspectionRwaError e) {
+          final res = e.resolutionStatus.trim().toLowerCase();
+          return res == 'resolved' ||
+              res == 'gelöst' ||
+              res == 'geloest' ||
+              res == 'beholfen' ||
+              res == 'erledigt';
+        }
+
+        for (final j in prevJunctions) {
+          final rwaSystemId = j['rwaSystemId'] as int;
+          final prevJunctionId = j['id'] as int;
+          final rwaErrors = await getInspectionRwaErrors(prevJunctionId);
+          final openErrors = rwaErrors.where((e) => !isResolved(e)).toList();
+          final prevSettings = await getRwaInspectionSettings(prevJunctionId);
+
+          final String rwaNote =
+              openErrors.isNotEmpty ? (j['notes']?.toString() ?? '') : '';
+
+          final newJunctionId = await insertInspectionRwa({
+            'inspectionId': newInspectionId,
+            'rwaSystemId': rwaSystemId,
+            'status': 'Pending',
+            'notes': rwaNote,
+            'attachments': null,
+          });
+
+          if (prevSettings.isNotEmpty) {
+            final clonedSettings = prevSettings
+                .map((s) => RwaInspectionSetting(
+                      inspectionRwaId: newJunctionId,
+                      settingName: s.settingName,
+                      result: orderType == 'Reparatur' ? s.result : '',
+                      rawResult: orderType == 'Reparatur' ? s.rawResult : '',
+                      annotation:
+                          orderType == 'Reparatur' ? s.annotation : '',
+                    ))
+                .toList();
+            await saveRwaInspectionSettings(newJunctionId, clonedSettings);
+          }
+
+          for (final err in openErrors) {
+            await insertInspectionRwaError(InspectionRwaError(
+              id: null,
+              inspectionRwaId: newJunctionId,
+              settingName: err.settingName,
+              errorId: err.errorId,
+              errorCode: err.errorCode,
+              quantity: err.quantity,
+              severity: err.severity,
+              notes: err.notes,
+              resolutionStatus: 'Open',
+              attachments: err.attachments,
+            ));
+          }
+        }
+      } else if (isWindow) {
         final prevJunctions =
             await getInspectionWindowsByInspectionId(prevInspId);
 
@@ -3970,12 +4191,22 @@ class LocalDatabaseService {
   }
 
   static Future<List<ErrorCatalog>> getErrorCatalogByCategory(
-      String category) async {
+    String category, {
+    String? assetType,
+  }) async {
     final db = await getDb();
+    String where = 'category = ?';
+    final List<dynamic> args = [category];
+    if (assetType != null &&
+        assetType.isNotEmpty &&
+        assetType.toLowerCase() != 'all') {
+      where += " AND LOWER(COALESCE(assetType, 'door')) = ?";
+      args.add(assetType.toLowerCase());
+    }
     final maps = await db.query(
       'error_catalog',
-      where: 'category = ?',
-      whereArgs: [category],
+      where: where,
+      whereArgs: args,
       orderBy: 'code',
     );
     return maps.map((m) => ErrorCatalog.fromMap(m)).toList();
@@ -4312,10 +4543,15 @@ class LocalDatabaseService {
 
     int newDoorsCount = 0;
     int updatedDoorsCount = 0;
+    int newWindowsCount = 0;
+    int updatedWindowsCount = 0;
+    int newRwaCount = 0;
+    int updatedRwaCount = 0;
     int newInspectionsCount = 0;
     int updatedInspectionsCount = 0;
     int totalErrorsImported = 0;
     int totalAttachmentsImported = 0;
+    String packageAssetType = 'door';
     final List<DoorChangeItem> doorChanges = [];
     final List<String> newCatalogProposals = [];
     final List<DoorConflict> packageDoorConflicts = [];
@@ -4799,13 +5035,409 @@ class LocalDatabaseService {
             await txn.insert('inspection_door_errors', errData);
           }
         }
+
+        // 6. Merge Windows, Junctions & Errors if present in package (P1-2)
+        if (tableNames.contains('windows')) {
+          final pWindows = await packageDb.query('windows');
+          final pWindowJunctions = tableNames.contains('inspection_windows')
+              ? await packageDb.query('inspection_windows')
+              : <Map<String, dynamic>>[];
+          final pWindowErrors = tableNames.contains('inspection_window_errors')
+              ? await packageDb.query('inspection_window_errors')
+              : <Map<String, dynamic>>[];
+
+          final localWinCols = await _getTableColumns(txn, 'windows');
+          final Map<int, int> windowIdMap = {};
+          for (final wRow in pWindows) {
+            final packageWinId = wRow['id'] as int?;
+            final alias = (wRow['windowAlias'] as String? ?? '').trim();
+            final provAlias = (wRow['provisionalAlias'] as String? ?? '').trim();
+            final winNumber = (wRow['windowNumber'] as String? ?? '').trim();
+
+            List<Map<String, dynamic>> existingWin = [];
+            if (alias.isNotEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowAlias = ? OR provisionalAlias = ?',
+                whereArgs: [alias, alias],
+                limit: 1,
+              );
+            }
+            if (existingWin.isEmpty && provAlias.isNotEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowAlias = ? OR provisionalAlias = ?',
+                whereArgs: [provAlias, provAlias],
+                limit: 1,
+              );
+            }
+            if (existingWin.isEmpty && winNumber.isNotEmpty && alias.isEmpty) {
+              existingWin = await txn.query(
+                'windows',
+                columns: ['id'],
+                where: 'windowNumber = ?',
+                whereArgs: [winNumber],
+                limit: 1,
+              );
+            }
+
+            final data = Map<String, dynamic>.from(wRow)..remove('id');
+            data.removeWhere((k, _) => !localWinCols.contains(k));
+
+            int localWinId;
+            if (existingWin.isNotEmpty) {
+              localWinId = existingWin.first['id'] as int;
+              await txn.update('windows', data,
+                  where: 'id = ?', whereArgs: [localWinId]);
+              updatedWindowsCount++;
+            } else {
+              localWinId = await txn.insert('windows', data);
+              newWindowsCount++;
+            }
+            if (packageWinId != null) {
+              windowIdMap[packageWinId] = localWinId;
+            }
+          }
+
+          final localWinJuncCols =
+              await _getTableColumns(txn, 'inspection_windows');
+          final Map<int, int> windowJunctionIdMap = {};
+          for (final wjRow in pWindowJunctions) {
+            final packageJId = wjRow['id'] as int?;
+            final packageWinId = wjRow['windowId'] as int?;
+            final localWinId =
+                packageWinId != null ? windowIdMap[packageWinId] : null;
+            final localInspId = inspectionIdMap[wjRow['inspectionId']];
+            if (localWinId == null || localInspId == null) continue;
+
+            final existingJ = await txn.query(
+              'inspection_windows',
+              columns: ['id'],
+              where: 'inspectionId = ? AND windowId = ?',
+              whereArgs: [localInspId, localWinId],
+              limit: 1,
+            );
+            final jData = Map<String, dynamic>.from(wjRow)
+              ..remove('id')
+              ..['inspectionId'] = localInspId
+              ..['windowId'] = localWinId;
+            jData.removeWhere((k, _) => !localWinJuncCols.contains(k));
+
+            int localJId;
+            final bool isNewJ = existingJ.isEmpty;
+            if (!isNewJ) {
+              localJId = existingJ.first['id'] as int;
+              await txn.update('inspection_windows', jData,
+                  where: 'id = ?', whereArgs: [localJId]);
+            } else {
+              localJId = await txn.insert('inspection_windows', jData);
+            }
+            if (packageJId != null) {
+              windowJunctionIdMap[packageJId] = localJId;
+            }
+
+            final winRow = pWindows.firstWhere((w) => w['id'] == packageWinId,
+                orElse: () => {});
+            final jErrCount = pWindowErrors
+                .where((e) => e['inspectionWindowId'] == packageJId)
+                .length;
+            doorChanges.add(DoorChangeItem(
+              doorAlias: (winRow['windowAlias'] as String? ??
+                      winRow['provisionalAlias'] as String? ??
+                      'WIN-$packageWinId')
+                  .trim(),
+              doorNumber: (winRow['windowNumber'] as String? ?? '').trim(),
+              roomDesignation:
+                  (winRow['roomDesignation'] as String? ?? '').trim(),
+              floor: (winRow['floor'] as String? ?? '').trim(),
+              changeType: isNewJ ? 'new' : 'updated',
+              status: wjRow['status'] as String? ?? 'Inspected',
+              errorCount: jErrCount,
+              assetType: 'window',
+            ));
+          }
+
+          final localWinErrCols =
+              await _getTableColumns(txn, 'inspection_window_errors');
+          totalErrorsImported += pWindowErrors.length;
+          for (final weRow in pWindowErrors) {
+            final localJId = windowJunctionIdMap[weRow['inspectionWindowId']];
+            if (localJId == null) continue;
+            final att = weRow['attachments'] as String? ?? '';
+            if (att.isNotEmpty) totalAttachmentsImported++;
+
+            final pkgErrId = weRow['errorId'] as int?;
+            int? mappedErrId =
+                pkgErrId != null ? catalogIdMap[pkgErrId] : null;
+            final rawCode = weRow['errorCode'] as String? ?? '';
+            if (mappedErrId == null && rawCode.isNotEmpty) {
+              final fb = await txn.query(
+                'error_catalog',
+                columns: ['errorId'],
+                where:
+                    "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'window'",
+                whereArgs: [rawCode],
+                limit: 1,
+              );
+              if (fb.isNotEmpty) mappedErrId = fb.first['errorId'] as int;
+            }
+            final resolvedCode = (mappedErrId != null
+                    ? localCatalogIdToCode[mappedErrId]
+                    : null) ??
+                rawCode;
+
+            final errData = Map<String, dynamic>.from(weRow)
+              ..remove('id')
+              ..['inspectionWindowId'] = localJId
+              ..['errorId'] = mappedErrId
+              ..['errorCode'] = resolvedCode;
+            errData.removeWhere((k, _) => !localWinErrCols.contains(k));
+
+            List<Map<String, dynamic>> existingErr = [];
+            if (resolvedCode.isNotEmpty) {
+              existingErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorCode = ?',
+                whereArgs: [localJId, resolvedCode],
+                limit: 1,
+              );
+            }
+            if (existingErr.isEmpty && mappedErrId != null) {
+              existingErr = await txn.query(
+                'inspection_window_errors',
+                columns: ['id'],
+                where: 'inspectionWindowId = ? AND errorId = ?',
+                whereArgs: [localJId, mappedErrId],
+                limit: 1,
+              );
+            }
+            if (existingErr.isNotEmpty) {
+              await txn.update('inspection_window_errors', errData,
+                  where: 'id = ?', whereArgs: [existingErr.first['id']]);
+            } else {
+              await txn.insert('inspection_window_errors', errData);
+            }
+          }
+        }
+
+        // 7. Merge RWA Systems, Junctions, Settings & Errors if present in package (P1-2)
+        if (tableNames.contains('rwa_systems')) {
+          final pRwaSystems = await packageDb.query('rwa_systems');
+          final pRwaJunctions = tableNames.contains('inspection_rwa')
+              ? await packageDb.query('inspection_rwa')
+              : <Map<String, dynamic>>[];
+          final pRwaSettings = tableNames.contains('inspection_rwa_settings')
+              ? await packageDb.query('inspection_rwa_settings')
+              : <Map<String, dynamic>>[];
+          final pRwaErrors = tableNames.contains('inspection_rwa_errors')
+              ? await packageDb.query('inspection_rwa_errors')
+              : <Map<String, dynamic>>[];
+
+          final localRwaCols = await _getTableColumns(txn, 'rwa_systems');
+          final Map<int, int> rwaIdMap = {};
+          for (final rRow in pRwaSystems) {
+            final packageRwaId = rRow['id'] as int?;
+            final alias = (rRow['systemAlias'] as String? ?? '').trim();
+            final provAlias = (rRow['provisionalAlias'] as String? ?? '').trim();
+
+            List<Map<String, dynamic>> existingRwa = [];
+            if (alias.isNotEmpty) {
+              existingRwa = await txn.query(
+                'rwa_systems',
+                columns: ['id'],
+                where: 'systemAlias = ? OR provisionalAlias = ?',
+                whereArgs: [alias, alias],
+                limit: 1,
+              );
+            }
+            if (existingRwa.isEmpty && provAlias.isNotEmpty) {
+              existingRwa = await txn.query(
+                'rwa_systems',
+                columns: ['id'],
+                where: 'systemAlias = ? OR provisionalAlias = ?',
+                whereArgs: [provAlias, provAlias],
+                limit: 1,
+              );
+            }
+
+            final data = Map<String, dynamic>.from(rRow)..remove('id');
+            data.removeWhere((k, _) => !localRwaCols.contains(k));
+
+            int localRwaId;
+            final bool isNewRwa = existingRwa.isEmpty;
+            if (!isNewRwa) {
+              localRwaId = existingRwa.first['id'] as int;
+              await txn.update('rwa_systems', data,
+                  where: 'id = ?', whereArgs: [localRwaId]);
+              updatedRwaCount++;
+            } else {
+              localRwaId = await txn.insert('rwa_systems', data);
+              newRwaCount++;
+            }
+            if (packageRwaId != null) {
+              rwaIdMap[packageRwaId] = localRwaId;
+            }
+
+            final linkedPkgJIds = pRwaJunctions
+                .where((j) => j['rwaSystemId'] == packageRwaId)
+                .map((j) => j['id'])
+                .toSet();
+            final errCount = pRwaErrors
+                .where((e) => linkedPkgJIds.contains(e['inspectionRwaId']))
+                .length;
+            doorChanges.add(DoorChangeItem(
+              doorAlias: alias.isNotEmpty
+                  ? alias
+                  : (provAlias.isNotEmpty ? provAlias : 'RWA-$packageRwaId'),
+              doorNumber: alias.isNotEmpty ? alias : 'RWA-$packageRwaId',
+              roomDesignation: (rRow['room'] as String? ?? 'RWA-Anlage').trim(),
+              floor: (rRow['floor'] as String? ?? '').trim(),
+              changeType: isNewRwa ? 'new' : 'updated',
+              status: 'Geprüft',
+              errorCount: errCount,
+              assetType: 'rwa',
+            ));
+          }
+
+          final localRwaJuncCols =
+              await _getTableColumns(txn, 'inspection_rwa');
+          final Map<int, int> rwaJunctionIdMap = {};
+          for (final rjRow in pRwaJunctions) {
+            final packageJId = rjRow['id'] as int?;
+            final localRwaId = rwaIdMap[rjRow['rwaSystemId']];
+            final localInspId = inspectionIdMap[rjRow['inspectionId']];
+            if (localRwaId == null || localInspId == null) continue;
+
+            final existingJ = await txn.query(
+              'inspection_rwa',
+              columns: ['id'],
+              where: 'inspectionId = ? AND rwaSystemId = ?',
+              whereArgs: [localInspId, localRwaId],
+              limit: 1,
+            );
+            final jData = Map<String, dynamic>.from(rjRow)
+              ..remove('id')
+              ..['inspectionId'] = localInspId
+              ..['rwaSystemId'] = localRwaId;
+            jData.removeWhere((k, _) => !localRwaJuncCols.contains(k));
+
+            int localJId;
+            if (existingJ.isNotEmpty) {
+              localJId = existingJ.first['id'] as int;
+              await txn.update('inspection_rwa', jData,
+                  where: 'id = ?', whereArgs: [localJId]);
+            } else {
+              localJId = await txn.insert('inspection_rwa', jData);
+            }
+            if (packageJId != null) {
+              rwaJunctionIdMap[packageJId] = localJId;
+            }
+          }
+
+          final localRwaSettingCols =
+              await _getTableColumns(txn, 'inspection_rwa_settings');
+          for (final rsRow in pRwaSettings) {
+            final localJId = rwaJunctionIdMap[rsRow['inspectionRwaId']];
+            if (localJId == null) continue;
+
+            final sName = rsRow['settingName'] as String? ?? '';
+            final existingS = await txn.query(
+              'inspection_rwa_settings',
+              columns: ['id'],
+              where: 'inspectionRwaId = ? AND settingName = ?',
+              whereArgs: [localJId, sName],
+              limit: 1,
+            );
+            final sData = Map<String, dynamic>.from(rsRow)
+              ..remove('id')
+              ..['inspectionRwaId'] = localJId;
+            sData.removeWhere((k, _) => !localRwaSettingCols.contains(k));
+            if (existingS.isNotEmpty) {
+              await txn.update('inspection_rwa_settings', sData,
+                  where: 'id = ?', whereArgs: [existingS.first['id']]);
+            } else {
+              await txn.insert('inspection_rwa_settings', sData);
+            }
+          }
+
+          final localRwaErrCols =
+              await _getTableColumns(txn, 'inspection_rwa_errors');
+          totalErrorsImported += pRwaErrors.length;
+          for (final reRow in pRwaErrors) {
+            final localJId = rwaJunctionIdMap[reRow['inspectionRwaId']];
+            if (localJId == null) continue;
+            final att = reRow['attachments'] as String? ?? '';
+            if (att.isNotEmpty) totalAttachmentsImported++;
+
+            final pkgErrId = reRow['errorId'] as int?;
+            int? mappedErrId =
+                pkgErrId != null ? catalogIdMap[pkgErrId] : null;
+            final rawCode = reRow['errorCode'] as String? ?? '';
+            if (mappedErrId == null && rawCode.isNotEmpty) {
+              final fb = await txn.query(
+                'error_catalog',
+                columns: ['errorId'],
+                where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'rwa'",
+                whereArgs: [rawCode],
+                limit: 1,
+              );
+              if (fb.isNotEmpty) mappedErrId = fb.first['errorId'] as int;
+            }
+            final resolvedCode = (mappedErrId != null
+                    ? localCatalogIdToCode[mappedErrId]
+                    : null) ??
+                rawCode;
+
+            final errData = Map<String, dynamic>.from(reRow)
+              ..remove('id')
+              ..['inspectionRwaId'] = localJId
+              ..['errorId'] = mappedErrId
+              ..['errorCode'] = resolvedCode;
+            errData.removeWhere((k, _) => !localRwaErrCols.contains(k));
+
+            final sName = reRow['settingName'] as String? ?? '';
+            final existingErr = await txn.query(
+              'inspection_rwa_errors',
+              columns: ['id'],
+              where: 'inspectionRwaId = ? AND settingName = ? AND errorCode = ?',
+              whereArgs: [localJId, sName, resolvedCode],
+              limit: 1,
+            );
+            if (existingErr.isNotEmpty) {
+              await txn.update('inspection_rwa_errors', errData,
+                  where: 'id = ?', whereArgs: [existingErr.first['id']]);
+            } else {
+              await txn.insert('inspection_rwa_errors', errData);
+            }
+          }
+        }
+
+        if (pInspections.isNotEmpty && pInspections.first['assetType'] != null) {
+          packageAssetType =
+              pInspections.first['assetType'].toString().toLowerCase();
+        } else if (newRwaCount + updatedRwaCount > 0 &&
+            newDoorsCount + updatedDoorsCount == 0 &&
+            newWindowsCount + updatedWindowsCount == 0) {
+          packageAssetType = 'rwa';
+        } else if (newWindowsCount + updatedWindowsCount > 0 &&
+            newDoorsCount + updatedDoorsCount == 0) {
+          packageAssetType = 'window';
+        }
       });
 
       return ImportReport(
         packageName: basename(packagePath),
         importedAt: DateTime.now(),
+        assetType: packageAssetType,
         newDoorsCount: newDoorsCount,
         updatedDoorsCount: updatedDoorsCount,
+        newWindowsCount: newWindowsCount,
+        updatedWindowsCount: updatedWindowsCount,
+        newRwaCount: newRwaCount,
+        updatedRwaCount: updatedRwaCount,
         newInspectionsCount: newInspectionsCount,
         updatedInspectionsCount: updatedInspectionsCount,
         totalErrorsImported: totalErrorsImported,
