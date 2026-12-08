@@ -338,8 +338,11 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     final isInspectorInherited =
         widget.isInspectorMode && _hasExistingInspection;
     final bool isWindow = _assetType == 'window';
-    final String assetLabel = isWindow ? 'Fenster' : 'Türen';
-    final String singularAsset = isWindow ? 'Fenster' : 'Tür';
+    final bool isRwa = _assetType == 'rwa';
+    final String assetLabel =
+        isWindow ? 'Fenster' : (isRwa ? 'RWA-Anlagen' : 'Türen');
+    final String singularAsset =
+        isWindow ? 'Fenster' : (isRwa ? 'RWA-Anlage' : 'Tür');
 
     return AlertDialog(
       title: Row(
@@ -347,12 +350,16 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
           Icon(
             isWindow
                 ? Icons.window
-                : (_orderType == 'Reparatur'
-                    ? Icons.handyman_outlined
-                    : Icons.domain_add),
+                : (isRwa
+                    ? Icons.air
+                    : (_orderType == 'Reparatur'
+                        ? Icons.handyman_outlined
+                        : Icons.domain_add)),
             color: _orderType == 'Reparatur'
                 ? Colors.orange.shade700
-                : (isWindow ? Colors.teal : Colors.blueAccent),
+                : (isWindow
+                    ? Colors.teal
+                    : (isRwa ? Colors.deepOrange : Colors.blueAccent)),
             size: 28,
           ),
           const SizedBox(width: 10),

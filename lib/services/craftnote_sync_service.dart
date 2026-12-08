@@ -846,19 +846,51 @@ class CraftnoteSyncService {
         );
       }
 
-      // Retrieve doors associated with this inspection
-      final doors =
-          await LocalDatabaseService.getDoorsByInspectionId(inspectionId);
-      final doorIds = doors.map((d) => d.id!).whereType<int>().toList();
-      if (doorIds.isEmpty) {
-        return const CraftnoteSyncResult(
-          success: false,
-          message:
-              'Keine Türen in diesem Auftrag vorhanden. Export abgebrochen.',
-        );
+      // Retrieve assets associated with this inspection based on its assetType
+      final assetType =
+          (insp['assetType']?.toString() ?? 'door').trim().toLowerCase();
+      late final int assetCount;
+      late final String assetLabel;
+      if (assetType == 'window') {
+        final windows =
+            await LocalDatabaseService.getWindowsByInspectionId(inspectionId);
+        if (windows.isEmpty) {
+          return const CraftnoteSyncResult(
+            success: false,
+            message:
+                'Keine Fenster in diesem Auftrag vorhanden. Export abgebrochen.',
+          );
+        }
+        assetCount = windows.length;
+        assetLabel = 'Fenster';
+      } else if (assetType == 'rwa') {
+        final rwas =
+            await LocalDatabaseService.getRwaSystemsByInspectionId(inspectionId);
+        if (rwas.isEmpty) {
+          return const CraftnoteSyncResult(
+            success: false,
+            message:
+                'Keine RWA-Anlagen in diesem Auftrag vorhanden. Export abgebrochen.',
+          );
+        }
+        assetCount = rwas.length;
+        assetLabel = 'RWA-Anlage(n)';
+      } else {
+        final doors =
+            await LocalDatabaseService.getDoorsByInspectionId(inspectionId);
+        final doorIds = doors.map((d) => d.id!).whereType<int>().toList();
+        if (doorIds.isEmpty) {
+          return const CraftnoteSyncResult(
+            success: false,
+            message:
+                'Keine Türen in diesem Auftrag vorhanden. Export abgebrochen.',
+          );
+        }
+        assetCount = doorIds.length;
+        assetLabel = 'Tür(en)';
       }
 
-      // Generate selective job package to documents directory
+      // Generate selective job package (supports Doors, Windows, and RWA)
       final docDir = await getApplicationDocumentsDirectory();
       final fileName = FileExportHelper.buildPackageFileName(
         jobNumber:
@@ -870,8 +902,10 @@ class CraftnoteSyncService {
         packageType: 'paket_ergebnis',
       );
       final exportPackagePath = p.join(docDir.path, fileName);
-      await LocalDatabaseService.exportSelectiveJobPackage(
-          doorIds, exportPackagePath);
+      await LocalDatabaseService.exportSelectiveInspectionsPackage(
+        [inspectionId],
+        exportPackagePath,
+      );
 
       final isOnline = await hasInternetConnection();
 
@@ -1042,7 +1076,7 @@ class CraftnoteSyncService {
               '✅ [WartungsTool] Wartungsergebnis hochgeladen von $inspector:\n');
           buffer.writeln(
               '• Auftrag: #${matchedProject.orderNumber.isNotEmpty ? matchedProject.orderNumber : jobNumber}');
-          buffer.writeln('• ${doorIds.length} Tür(en) geprüft');
+          buffer.writeln('• $assetCount $assetLabel geprüft');
           buffer.writeln(
               '• Ergebnis-Paket: ${p.basename(exportPackagePath)} (${standardFolders.wartungslistenPath ?? "Wartungslisten"})');
           if (pdfUpload != null) buffer.writeln('• PDF-Prüfbericht angehängt');
