@@ -296,6 +296,7 @@ class ImportReport {
   final List<InspectionFileReportItem> fileReports;
   final List<DoorConflict> doorConflicts;
   final List<LegacyMigrationAudit> legacyAudits;
+  final List<int> importedInspectionIds;
   final String assetType;
 
   ImportReport({
@@ -316,6 +317,7 @@ class ImportReport {
     this.fileReports = const [],
     this.doorConflicts = const [],
     this.legacyAudits = const [],
+    this.importedInspectionIds = const [],
     this.assetType = 'door',
   });
 

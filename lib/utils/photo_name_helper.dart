@@ -129,4 +129,30 @@ class PhotoNameHelper {
   static String sanitizeForFilename(String input) {
     return input.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-').trim();
   }
+
+  /// Splits a comma-separated attachment string into individual entries
+  /// WITHOUT splitting `data:image/...;base64,<payload>` at its internal comma.
+  /// Also handles optional `timestamp#data:image/...;base64,<payload>` prefixes.
+  static List<String> splitAttachmentEntries(String rawAttachments) {
+    if (rawAttachments.trim().isEmpty) return const [];
+    final rawParts = rawAttachments.split(',');
+    final List<String> entries = [];
+    for (int i = 0; i < rawParts.length; i++) {
+      final token = rawParts[i].trim();
+      if (token.isEmpty) continue;
+      final lower = token.toLowerCase();
+      final isDataUriHeader =
+          (lower.startsWith('data:') || lower.contains('#data:')) &&
+              lower.endsWith(';base64');
+      if (isDataUriHeader && i + 1 < rawParts.length) {
+        final payload = rawParts[++i].trim();
+        if (payload.isNotEmpty) {
+          entries.add('$token,$payload');
+        }
+      } else {
+        entries.add(token);
+      }
+    }
+    return entries;
+  }
 }
