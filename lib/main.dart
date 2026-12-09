@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'dart:io';
+import 'dart:ui';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/services/database_service.dart';
@@ -22,6 +23,16 @@ void main() async {
       details.stack?.toString(),
     );
     FlutterError.presentError(details);
+  };
+
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    AppLogger.error(
+      'PlatformDispatcher',
+      'Uncaught async error: $error',
+      error,
+      stack,
+    );
+    return false;
   };
 
   // Load persisted Craftnote sync settings & protected build-time credentials

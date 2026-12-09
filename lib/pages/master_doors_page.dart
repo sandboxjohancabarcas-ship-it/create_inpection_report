@@ -655,9 +655,21 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
         false;
     if (confirm) {
       setState(() => _isProcessing = true);
-      await DatabaseService.purgeAllInspections();
-      await _loadData();
-      if (mounted) setState(() => _isProcessing = false);
+      try {
+        await DatabaseService.purgeAllInspections();
+        await _loadData();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Fehler beim Löschen: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
+      }
     }
   }
 
@@ -1857,31 +1869,73 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                 const Icon(Icons.task_alt, color: Colors.green),
                             tooltip:
                                 'Als "Erledigt" abschließen & konsolidieren',
-                            onPressed: () async {
-                              final jobNum = job['jobNumber']?.toString() ?? '';
-                              final projNum = job['projectNumber']?.toString();
-                              final assetTypeStr =
-                                  job['assetType']?.toString();
-                              await DatabaseService.consolidateJobToErledigt(
-                                jobNumber: jobNum,
-                                projectNumber: projNum,
-                                buildingSection: buildingSectionStr,
-                                assetType: assetTypeStr,
-                              );
-                              if (mounted) {
-                                final displayJob =
-                                    BuildingSectionHelper.formatJobDisplay(
-                                        jobNum, buildingSectionStr);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                        'Auftrag $displayJob erfolgreich als "Erledigt" abgeschlossen.'),
-                                    backgroundColor: Colors.green,
-                                  ),
-                                );
-                                _loadData();
-                              }
-                            },
+                            onPressed: _isProcessing
+                                ? null
+                                : () async {
+                                    final jobNum =
+                                        job['jobNumber']?.toString() ?? '';
+                                    final projNum =
+                                        job['projectNumber']?.toString();
+                                    final assetTypeStr =
+                                        job['assetType']?.toString();
+                                    final displayJob =
+                                        BuildingSectionHelper.formatJobDisplay(
+                                            jobNum, buildingSectionStr);
+                                    final confirmed = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: const Text(
+                                                'Auftrag als "Erledigt" abschließen?'),
+                                            content: Text(
+                                              'Möchten Sie den Auftrag $displayJob wirklich als "Erledigt" konsolidieren und abschließen?',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, false),
+                                                child: const Text('Abbrechen'),
+                                              ),
+                                              ElevatedButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, true),
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor:
+                                                      Colors.green.shade700,
+                                                  foregroundColor: Colors.white,
+                                                ),
+                                                child: const Text('Abschließen'),
+                                              ),
+                                            ],
+                                          ),
+                                        ) ??
+                                        false;
+                                    if (!confirmed || !mounted) return;
+                                    setState(() => _isProcessing = true);
+                                    try {
+                                      await DatabaseService
+                                          .consolidateJobToErledigt(
+                                        jobNumber: jobNum,
+                                        projectNumber: projNum,
+                                        buildingSection: buildingSectionStr,
+                                        assetType: assetTypeStr,
+                                      );
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                                'Auftrag $displayJob erfolgreich als "Erledigt" abgeschlossen.'),
+                                            backgroundColor: Colors.green,
+                                          ),
+                                        );
+                                        await _loadData();
+                                      }
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() => _isProcessing = false);
+                                      }
+                                    }
+                                  },
                           ),
                         IconButton(
                           icon: Icon(

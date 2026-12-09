@@ -646,7 +646,7 @@ class RwaExcelImporter {
       }
       if (resolvedClientName.isEmpty) {
         resolvedClientName =
-            objectAddress.isNotEmpty ? objectAddress : 'Sprinkenhof';
+            objectAddress.isNotEmpty ? objectAddress : 'Unbekannt';
       }
 
       final dateStr =

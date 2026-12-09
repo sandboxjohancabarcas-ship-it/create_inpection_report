@@ -109,11 +109,6 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
         if (widget.sourceInspectionId != null) {
           baseInsp = await LocalDatabaseService.getInspectionById(
               widget.sourceInspectionId!);
-        } else {
-          final allInspections = await LocalDatabaseService.getAllInspections();
-          if (allInspections.isNotEmpty) {
-            baseInsp = allInspections.first;
-          }
         }
 
         if (mounted) {
