@@ -2067,6 +2067,25 @@ class DatabaseService {
     data.remove('id');
     data['errorId'] = resolvedErrorId;
 
+    if (error.id != null) {
+      final existing = await db.query(
+        'inspection_rwa_errors',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [error.id],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        await db.update(
+          'inspection_rwa_errors',
+          data,
+          where: 'id = ?',
+          whereArgs: [error.id],
+        );
+        return error.id!;
+      }
+    }
+
     return await db.insert(
       'inspection_rwa_errors',
       data,
