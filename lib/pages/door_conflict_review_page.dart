@@ -59,7 +59,10 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
       final doorConflicts = _groupedConflicts[key]!;
       final firstDoor = doorConflicts.first.incomingDoor;
 
-      _doorLevelActions[key] = null;
+      final hasIdentity = doorConflicts
+          .any((c) => c.type == DoorConflictType.identityCollision);
+      _doorLevelActions[key] =
+          hasIdentity ? DoorResolutionAction.keepBoth : null;
       final defaultNewAlias = '${firstDoor.doorAlias ?? firstDoor.doorNumber}_NEU';
       _newAliasControllers[key] = TextEditingController(text: defaultNewAlias);
 
@@ -615,22 +618,35 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
       }
     }
 
+    // Build representative map per door so deduplicated UI choices propagate
+    // to every duplicate conflict sharing the same (fieldName, ruleCode).
+    final Map<String, Map<String, DoorConflict>> repByDoorAndField = {};
+    for (final key in _doorKeys) {
+      final repMap = <String, DoorConflict>{};
+      for (final conflict in _groupedConflicts[key]!) {
+        final conflictKey = '${conflict.fieldName}_${conflict.ruleCode}';
+        repMap.putIfAbsent(conflictKey, () => conflict);
+      }
+      repByDoorAndField[key] = repMap;
+    }
+
     // Check if there are safety-relevant changes accepted
     bool hasAcceptedSafetyChanges = false;
-    for (final conflict in widget.conflicts) {
-      final doorKey = conflict.incomingDoor.doorAlias?.isNotEmpty == true
-          ? conflict.incomingDoor.doorAlias!
-          : 'NO-ALIAS-${conflict.incomingDoor.doorNumber}-${conflict.incomingDoor.floor}';
-
-      if (_doorLevelActions[doorKey] == DoorResolutionAction.skip) continue;
-
-      final action = _fieldActions[conflict] ?? DoorResolutionAction.keepExisting;
-      if (action == DoorResolutionAction.acceptIncoming || action == DoorResolutionAction.customInput) {
-        if (conflict.type == DoorConflictType.safetyFlagChange) {
-          hasAcceptedSafetyChanges = true;
-          break;
+    for (final key in _doorKeys) {
+      if (_doorLevelActions[key] == DoorResolutionAction.skip) continue;
+      final repMap = repByDoorAndField[key]!;
+      for (final conflict in _groupedConflicts[key]!) {
+        final conflictKey = '${conflict.fieldName}_${conflict.ruleCode}';
+        final rep = repMap[conflictKey] ?? conflict;
+        final action = _fieldActions[rep] ?? DoorResolutionAction.keepExisting;
+        if (action == DoorResolutionAction.acceptIncoming || action == DoorResolutionAction.customInput) {
+          if (conflict.type == DoorConflictType.safetyFlagChange) {
+            hasAcceptedSafetyChanges = true;
+            break;
+          }
         }
       }
+      if (hasAcceptedSafetyChanges) break;
     }
 
     if (hasAcceptedSafetyChanges) {
@@ -647,6 +663,7 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
 
       for (final key in _doorKeys) {
         final doorConflicts = _groupedConflicts[key]!;
+        final repMap = repByDoorAndField[key]!;
         final doorLevelAction = _doorLevelActions[key];
         final newAlias = _newAliasControllers[key]?.text.trim();
 
@@ -657,10 +674,12 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
             conflict.resolution = DoorResolutionAction.keepBoth;
             conflict.newAlias = newAlias;
           } else {
-            final fieldAction = _fieldActions[conflict] ?? DoorResolutionAction.keepExisting;
+            final conflictKey = '${conflict.fieldName}_${conflict.ruleCode}';
+            final rep = repMap[conflictKey] ?? conflict;
+            final fieldAction = _fieldActions[rep] ?? DoorResolutionAction.keepExisting;
             conflict.resolution = fieldAction;
             if (fieldAction == DoorResolutionAction.customInput) {
-              conflict.customValue = _fieldCustomControllers[conflict]?.text.trim();
+              conflict.customValue = _fieldCustomControllers[rep]?.text.trim();
             }
             if (fieldAction == DoorResolutionAction.keepBoth) {
               conflict.newAlias = newAlias;

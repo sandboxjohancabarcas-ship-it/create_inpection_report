@@ -1845,7 +1845,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
           ),
         ),
         actions: [
-          if (error.resolutionStatus != 'resolved') ...[
+          if (!widget.isReadOnly && error.resolutionStatus != 'resolved') ...[
             TextButton(
               onPressed: () async {
                 final updatedError =
@@ -2138,7 +2138,9 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                                     _buildPhotoGallery(error),
                                   ],
                                 ),
-                                trailing: PopupMenuButton<String>(
+                                trailing: widget.isReadOnly
+                                    ? null
+                                    : PopupMenuButton<String>(
                                   onSelected: (value) {
                                     if (value == 'edit') {
                                       _showEditDialog(error);
@@ -2177,12 +2179,14 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                 ),
               ],
             ),
-      floatingActionButton: FloatingActionButton(
-        heroTag: 'fab_error_management',
-        onPressed: _showAddErrorDialog,
-        tooltip: 'Fehler hinzufügen',
-        child: Icon(Icons.add),
-      ),
+      floatingActionButton: widget.isReadOnly
+          ? null
+          : FloatingActionButton(
+              heroTag: 'fab_error_management',
+              onPressed: _showAddErrorDialog,
+              tooltip: 'Fehler hinzufügen',
+              child: Icon(Icons.add),
+            ),
     );
   }
 
@@ -2506,6 +2510,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
     final photos =
         error.attachments.split(',').where((s) => s.isNotEmpty).toList();
 
+    if (widget.isReadOnly && photos.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
     return Padding(
       padding: const EdgeInsets.only(top: 8.0),
       child: Column(
@@ -2523,9 +2531,9 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
             height: 70,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
-              itemCount: photos.length + 1,
+              itemCount: widget.isReadOnly ? photos.length : photos.length + 1,
               itemBuilder: (context, index) {
-                if (index == photos.length) {
+                if (!widget.isReadOnly && index == photos.length) {
                   // Add photo button
                   return GestureDetector(
                     onTap: () => _showAddPhotoSourceSheet(error),
@@ -2587,25 +2595,26 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                         ),
                       ),
                     ),
-                    Positioned(
-                      top: 0,
-                      right: 4,
-                      child: GestureDetector(
-                        onTap: () => _deletePhotoFromError(error, index),
-                        child: Container(
-                          padding: const EdgeInsets.all(2),
-                          decoration: const BoxDecoration(
-                            color: Colors.red,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.close,
-                            color: Colors.white,
-                            size: 12,
+                    if (!widget.isReadOnly)
+                      Positioned(
+                        top: 0,
+                        right: 4,
+                        child: GestureDetector(
+                          onTap: () => _deletePhotoFromError(error, index),
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: const BoxDecoration(
+                              color: Colors.red,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.close,
+                              color: Colors.white,
+                              size: 12,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 );
               },
