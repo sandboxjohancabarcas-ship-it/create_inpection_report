@@ -308,7 +308,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
         _windowPhotos.removeAt(index);
       });
       if (_activeWindowId != null) {
-        final atts = _windowPhotos.isNotEmpty ? _windowPhotos.join(',') : null;
+        final atts = _windowPhotos.join(',');
         if (widget.isManagerMode) {
           await DatabaseService.updateInspectionWindowStatus(
             inspectionId: widget.inspectionId,
@@ -461,8 +461,11 @@ class _NewWindowPageState extends State<NewWindowPage> {
         if (junction != null) {
           final errs = await DatabaseService.getInspectionWindowErrors(
               junction['id'] as int);
+          final catalog =
+              await DatabaseService.getAllErrorCatalog(assetType: 'window');
+          final catalogByCode = {for (final c in catalog) c.code: c};
           openCount = errs
-              .where((e) => e.resolutionStatus.toLowerCase() != 'resolved')
+              .where((e) => !e.isResolved && !e.isNotice(catalogByCode[e.errorCode]))
               .length;
         }
       } else {
@@ -475,8 +478,11 @@ class _NewWindowPageState extends State<NewWindowPage> {
         if (junction != null) {
           final errs = await LocalDatabaseService.getInspectionWindowErrors(
               junction['id'] as int);
+          final catalog =
+              await LocalDatabaseService.getAllErrorCatalog(assetType: 'window');
+          final catalogByCode = {for (final c in catalog) c.code: c};
           openCount = errs
-              .where((e) => e.resolutionStatus.toLowerCase() != 'resolved')
+              .where((e) => !e.isResolved && !e.isNotice(catalogByCode[e.errorCode]))
               .length;
         }
       }
@@ -1057,7 +1063,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                           ],
                         ),
                         OutlinedButton.icon(
-                          onPressed: widget.isReadOnly
+                          onPressed: (widget.isReadOnly && _windowPhotos.isEmpty)
                               ? null
                               : () => _windowPhotos.isEmpty
                                   ? _takeWindowPhoto()
