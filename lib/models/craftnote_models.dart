@@ -1,11 +1,11 @@
 /// Status of an inspection job relative to the Craftnote cloud integration.
 enum CraftnoteSyncStatus {
-  none,              // Not linked to Craftnote
-  readyForDownload,  // Available in Craftnote cloud
-  downloaded,        // Downloaded and imported into local SQLite DB
-  inProgress,        // Inspection currently underway
-  pendingUpload,     // Inspection complete, enqueued for upload (e.g. offline)
-  uploaded,          // Successfully synced back to Craftnote
+  none, // Not linked to Craftnote
+  readyForDownload, // Available in Craftnote cloud
+  downloaded, // Downloaded and imported into local SQLite DB
+  inProgress, // Inspection currently underway
+  pendingUpload, // Inspection complete, enqueued for upload (e.g. offline)
+  uploaded, // Successfully synced back to Craftnote
 }
 
 extension CraftnoteSyncStatusExt on CraftnoteSyncStatus {
@@ -20,7 +20,9 @@ extension CraftnoteSyncStatusExt on CraftnoteSyncStatus {
     if (lower == 'synced' || lower == 'uploaded') {
       return CraftnoteSyncStatus.uploaded;
     }
-    if (lower == 'queued' || lower == 'pendingupload' || lower == 'pending_upload') {
+    if (lower == 'queued' ||
+        lower == 'pendingupload' ||
+        lower == 'pending_upload') {
       return CraftnoteSyncStatus.pendingUpload;
     }
     for (final s in CraftnoteSyncStatus.values) {
@@ -72,6 +74,58 @@ class CraftnoteProject {
   }
 
   factory CraftnoteProject.fromJson(Map<String, dynamic> json) {
+    String? nonEmptyStr(dynamic val) {
+      if (val == null) return null;
+      final s = val.toString().trim();
+      return s.isEmpty ? null : s;
+    }
+
+    String? firstFromList(dynamic listVal) {
+      if (listVal is! List) return null;
+      for (final item in listVal) {
+        if (item is Map) {
+          final s = nonEmptyStr(item['value'] ??
+              item['email'] ??
+              item['phone'] ??
+              item['number']);
+          if (s != null) return s;
+        } else {
+          final s = nonEmptyStr(item);
+          if (s != null) return s;
+        }
+      }
+      return null;
+    }
+
+    String? contactName;
+    String? contactEmail;
+    String? contactPhone;
+    final contacts = json['contacts'];
+    if (contacts is List) {
+      for (final c in contacts) {
+        if (c is! Map) continue;
+        contactName ??= nonEmptyStr(c['name']);
+        contactEmail ??= firstFromList(c['emails']) ?? nonEmptyStr(c['email']);
+        contactPhone ??= firstFromList(c['phones']) ?? nonEmptyStr(c['phone']);
+        if (contactName != null &&
+            contactEmail != null &&
+            contactPhone != null) {
+          break;
+        }
+      }
+    }
+
+    final resolvedClientName = nonEmptyStr(json['clientName']) ??
+        nonEmptyStr(json['billingName']) ??
+        contactName ??
+        '';
+    final resolvedClientEmail = nonEmptyStr(json['clientEmail']) ??
+        nonEmptyStr(json['billingEmail']) ??
+        contactEmail;
+    final resolvedClientPhone = nonEmptyStr(json['clientPhone']) ??
+        nonEmptyStr(json['billingPhone']) ??
+        contactPhone;
+
     return CraftnoteProject(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
@@ -80,9 +134,9 @@ class CraftnoteProject {
       zipcode: json['zipcode']?.toString() ?? '',
       city: json['city']?.toString() ?? '',
       country: json['country']?.toString() ?? '',
-      clientName: json['clientName']?.toString() ?? '',
-      clientEmail: json['clientEmail']?.toString(),
-      clientPhone: json['clientPhone']?.toString(),
+      clientName: resolvedClientName,
+      clientEmail: resolvedClientEmail,
+      clientPhone: resolvedClientPhone,
       statusId: json['statusId']?.toString(),
       archived: json['archived'] == true,
       noteContent: json['noteContent']?.toString(),
@@ -291,4 +345,3 @@ class CraftnoteProjectSearchResult {
   bool get hasActiveProject => activeProject != null && !isArchived;
   bool get notFound => activeProject == null && archivedProject == null;
 }
-
