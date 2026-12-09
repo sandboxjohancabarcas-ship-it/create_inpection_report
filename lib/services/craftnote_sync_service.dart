@@ -592,15 +592,9 @@ class CraftnoteSyncService {
         // Merge into Master database
         final report = await DatabaseService.importAndMergePackage(tempPath);
 
-        // Update Craftnote linkage on Master DB inspections matching this project or filename
-        final masterInspections = await DatabaseService.getAllInspections();
-        for (final insp in masterInspections) {
-          final jobNum = (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '')
-              .toString()
-              .trim();
-          if (jobNum.isNotEmpty &&
-              (jobNum == project.orderNumber || file.name.contains(jobNum))) {
-            final inspId = insp['inspectionId'] as int;
+        // Update Craftnote linkage ONLY on the newly imported Master DB inspection(s)
+        if (report.importedInspectionIds.isNotEmpty) {
+          for (final inspId in report.importedInspectionIds) {
             await DatabaseService.updateInspectionCraftnoteStatus(
               inspId,
               projectId: project.id,
@@ -608,6 +602,24 @@ class CraftnoteSyncService {
               syncStatus: 'synced',
               lastSyncTime: DateTime.now().toIso8601String(),
             );
+          }
+        } else {
+          final masterInspections = await DatabaseService.getAllInspections();
+          for (final insp in masterInspections) {
+            final jobNum = (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '')
+                .toString()
+                .trim();
+            if (jobNum.isNotEmpty &&
+                (jobNum == project.orderNumber || file.name.contains(jobNum))) {
+              final inspId = insp['inspectionId'] as int;
+              await DatabaseService.updateInspectionCraftnoteStatus(
+                inspId,
+                projectId: project.id,
+                fileId: file.id,
+                syncStatus: 'synced',
+                lastSyncTime: DateTime.now().toIso8601String(),
+              );
+            }
           }
         }
 
@@ -629,10 +641,9 @@ class CraftnoteSyncService {
         final report =
             await LocalDatabaseService.importAndMergePackage(tempPath);
 
-        // Link newly imported inspection(s) to this Craftnote project
-        final localInspections = await LocalDatabaseService.getAllInspections();
-        for (final insp in localInspections) {
-          final inspId = insp['inspectionId'] as int;
+        // Link ONLY the newly imported inspection(s) to this Craftnote project
+        // so pre-existing local jobs retain their own Craftnote project bindings & statuses.
+        for (final inspId in report.importedInspectionIds) {
           await LocalDatabaseService.updateInspectionCraftnoteStatus(
             inspId,
             projectId: project.id,
