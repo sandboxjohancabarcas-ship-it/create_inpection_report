@@ -1859,8 +1859,8 @@ class LocalDatabaseService {
       SELECT 
         iw.windowId,
         COUNT(iwe.id) AS total_errors,
-        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
-        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
+        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
+        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
         SUM(CASE WHEN iwe.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1880,7 +1880,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
         SUM(CASE WHEN iwe.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1890,7 +1890,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
         SUM(CASE WHEN iwe.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1910,7 +1910,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
         SUM(CASE WHEN iwe.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1920,7 +1920,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_windows iw
       LEFT JOIN inspection_window_errors iwe ON iw.id = iwe.inspectionWindowId
       LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
@@ -3233,8 +3233,8 @@ class LocalDatabaseService {
       SELECT 
         id.doorId,
         COUNT(ide.id) AS total_errors,
-        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
-        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
+        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
+        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
         SUM(CASE WHEN ide.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3250,7 +3250,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
         SUM(CASE WHEN ide.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3258,7 +3258,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
         SUM(CASE WHEN ide.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3274,7 +3274,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
         SUM(CASE WHEN ide.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3282,7 +3282,7 @@ class LocalDatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_doors id
       LEFT JOIN inspection_door_errors ide ON id.id = ide.inspectionDoorId
       LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(

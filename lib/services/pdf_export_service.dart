@@ -126,6 +126,25 @@ class PdfExportService {
     }
 
     final insp = data['inspection'] as Map<String, dynamic>;
+    final assetType =
+        (insp['assetType']?.toString() ?? 'door').trim().toLowerCase();
+    if (assetType == 'window') {
+      return _exportWindowInspectionPdf(
+        inspectionId: inspectionId,
+        insp: insp,
+        outputPath: outputPath,
+        isManagerMode: isManagerMode,
+      );
+    }
+    if (assetType == 'rwa') {
+      return _exportRwaInspectionPdf(
+        inspectionId: inspectionId,
+        insp: insp,
+        outputPath: outputPath,
+        isManagerMode: isManagerMode,
+      );
+    }
+
     final doors = List<Map<String, dynamic>>.from(
         data['doors'] as List<Map<String, dynamic>>);
 
@@ -768,6 +787,249 @@ class PdfExportService {
       page: page,
       bounds: Rect.fromLTWH(0, 185, page.getClientSize().width,
           page.getClientSize().height - 195),
+    );
+
+    final file = File(outputPath);
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
+    final List<int> bytes = await document.save();
+    document.dispose();
+    await file.writeAsBytes(bytes);
+    return file;
+  }
+
+  static Future<File> _exportWindowInspectionPdf({
+    required int inspectionId,
+    required Map<String, dynamic> insp,
+    required String outputPath,
+    required bool isManagerMode,
+  }) async {
+    final windows = isManagerMode
+        ? await DatabaseService.getWindowsByInspectionIds([inspectionId])
+        : await LocalDatabaseService.getWindowsByInspectionIds([inspectionId]);
+    final statuses = isManagerMode
+        ? await DatabaseService.getWindowInspectionStatuses(inspectionId)
+        : await LocalDatabaseService.getWindowInspectionStatuses(inspectionId);
+    final junctions = isManagerMode
+        ? await DatabaseService.getInspectionWindowsByInspectionId(inspectionId)
+        : await LocalDatabaseService.getInspectionWindowsByInspectionId(
+            inspectionId);
+
+    final Map<int, List<InspectionWindowError>> errorsByWindowId = {};
+    for (final j in junctions) {
+      final wId = j['windowId'] as int?;
+      final jId = j['id'] as int?;
+      if (wId != null && jId != null) {
+        errorsByWindowId[wId] = isManagerMode
+            ? await DatabaseService.getInspectionWindowErrors(jId)
+            : await LocalDatabaseService.getInspectionWindowErrors(jId);
+      }
+    }
+
+    final PdfDocument document = PdfDocument();
+    document.pageSettings.size = PdfPageSize.a4;
+    document.pageSettings.orientation = PdfPageOrientation.landscape;
+    document.pageSettings.margins.all = 24;
+
+    final PdfPage page = document.pages.add();
+    final titleFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 14, style: PdfFontStyle.bold);
+    final subFont = PdfStandardFont(PdfFontFamily.helvetica, 9);
+    final headerFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 8, style: PdfFontStyle.bold);
+    final bodyFont = PdfStandardFont(PdfFontFamily.helvetica, 8);
+
+    final jobNum = (insp['jobNumber'] ?? '').toString();
+    final client = (insp['clientName'] ?? '').toString();
+    final address = (insp['objectAddress'] ?? '').toString();
+    final dateStr = DateFormatHelper.formatDate(insp['date']);
+
+    page.graphics.drawString(
+      'Prüfprotokoll Fenster — Auftrag $jobNum',
+      titleFont,
+      bounds: Rect.fromLTWH(0, 0, page.getClientSize().width, 20),
+    );
+    page.graphics.drawString(
+      'Kunde: $client  |  Objekt: $address  |  Datum: $dateStr  |  Fenster gesamt: ${windows.length}',
+      subFont,
+      bounds: Rect.fromLTWH(0, 22, page.getClientSize().width, 16),
+    );
+
+    final PdfGrid grid = PdfGrid();
+    grid.columns.add(count: 10);
+    final headers = [
+      'Pos.',
+      'Fenster-Nr.',
+      'Alias',
+      'Etage',
+      'Raum',
+      'Bezeichnung',
+      'Typ',
+      'Material',
+      'Funktion OK',
+      'Status / Mängel',
+    ];
+    final headerRow = grid.headers.add(1)[0];
+    for (int i = 0; i < headers.length; i++) {
+      headerRow.cells[i].value = headers[i];
+      headerRow.cells[i].style.font = headerFont;
+      headerRow.cells[i].style.backgroundBrush =
+          PdfSolidBrush(PdfColor(230, 240, 240));
+    }
+
+    int pos = 1;
+    for (final w in windows) {
+      final row = grid.rows.add();
+      final errs = w.id != null ? (errorsByWindowId[w.id] ?? []) : [];
+      final errSummary = errs
+          .map((e) => '${e.errorCode}${e.notes.isNotEmpty ? ': ${e.notes}' : ''}')
+          .join('; ');
+      final status = (w.id != null ? statuses[w.id] : null) ?? '';
+
+      row.cells[0].value = '$pos';
+      row.cells[1].value = w.windowNumber;
+      row.cells[2].value = w.windowAlias ?? '';
+      row.cells[3].value = w.floor;
+      row.cells[4].value = w.roomNumber;
+      row.cells[5].value = w.roomDesignation;
+      row.cells[6].value = w.windowType;
+      row.cells[7].value = w.material;
+      row.cells[8].value = w.windowFunctionOK ? 'Ja' : 'Nein';
+      row.cells[9].value = errSummary.isNotEmpty
+          ? '$status — $errSummary'
+          : (status.isNotEmpty ? status : (w.windowFunctionOK ? 'In Ordnung' : 'Mängel'));
+      for (int i = 0; i < row.cells.count; i++) {
+        row.cells[i].style.font = bodyFont;
+      }
+      pos++;
+    }
+
+    grid.draw(
+      page: page,
+      bounds: Rect.fromLTWH(
+          0, 44, page.getClientSize().width, page.getClientSize().height - 48),
+    );
+
+    final file = File(outputPath);
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
+    final List<int> bytes = await document.save();
+    document.dispose();
+    await file.writeAsBytes(bytes);
+    return file;
+  }
+
+  static Future<File> _exportRwaInspectionPdf({
+    required int inspectionId,
+    required Map<String, dynamic> insp,
+    required String outputPath,
+    required bool isManagerMode,
+  }) async {
+    final systems = isManagerMode
+        ? await DatabaseService.getRwaSystemsByInspectionId(inspectionId)
+        : await LocalDatabaseService.getRwaSystemsByInspectionId(inspectionId);
+    final junctions = isManagerMode
+        ? await DatabaseService.getInspectionRwasByInspectionId(inspectionId)
+        : await LocalDatabaseService.getInspectionRwasByInspectionId(
+            inspectionId);
+
+    final Map<int, List<InspectionRwaError>> errorsByRwaId = {};
+    final Map<int, String> statusByRwaId = {};
+    for (final j in junctions) {
+      final rId = j['rwaSystemId'] as int?;
+      final jId = j['id'] as int?;
+      if (rId != null) {
+        statusByRwaId[rId] = (j['status'] ?? '').toString();
+      }
+      if (rId != null && jId != null) {
+        errorsByRwaId[rId] = isManagerMode
+            ? await DatabaseService.getInspectionRwaErrors(jId)
+            : await LocalDatabaseService.getInspectionRwaErrors(jId);
+      }
+    }
+
+    final PdfDocument document = PdfDocument();
+    document.pageSettings.size = PdfPageSize.a4;
+    document.pageSettings.orientation = PdfPageOrientation.landscape;
+    document.pageSettings.margins.all = 24;
+
+    final PdfPage page = document.pages.add();
+    final titleFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 14, style: PdfFontStyle.bold);
+    final subFont = PdfStandardFont(PdfFontFamily.helvetica, 9);
+    final headerFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 8, style: PdfFontStyle.bold);
+    final bodyFont = PdfStandardFont(PdfFontFamily.helvetica, 8);
+
+    final jobNum = (insp['jobNumber'] ?? '').toString();
+    final client = (insp['clientName'] ?? '').toString();
+    final address = (insp['objectAddress'] ?? '').toString();
+    final dateStr = DateFormatHelper.formatDate(insp['date']);
+
+    page.graphics.drawString(
+      'Prüfprotokoll RWA-Anlagen — Auftrag $jobNum',
+      titleFont,
+      bounds: Rect.fromLTWH(0, 0, page.getClientSize().width, 20),
+    );
+    page.graphics.drawString(
+      'Kunde: $client  |  Objekt: $address  |  Datum: $dateStr  |  RWA-Anlagen gesamt: ${systems.length}',
+      subFont,
+      bounds: Rect.fromLTWH(0, 22, page.getClientSize().width, 16),
+    );
+
+    final PdfGrid grid = PdfGrid();
+    grid.columns.add(count: 9);
+    final headers = [
+      'Pos.',
+      'Alias',
+      'Systemtyp',
+      'Zentrale',
+      'Gebäude',
+      'Etage',
+      'Raum',
+      'Funktion OK',
+      'Status / Mängel',
+    ];
+    final headerRow = grid.headers.add(1)[0];
+    for (int i = 0; i < headers.length; i++) {
+      headerRow.cells[i].value = headers[i];
+      headerRow.cells[i].style.font = headerFont;
+      headerRow.cells[i].style.backgroundBrush =
+          PdfSolidBrush(PdfColor(252, 236, 224));
+    }
+
+    int pos = 1;
+    for (final r in systems) {
+      final row = grid.rows.add();
+      final errs = r.id != null ? (errorsByRwaId[r.id] ?? []) : [];
+      final errSummary = errs
+          .map((e) => '${e.errorCode} (${e.settingName}): ${e.notes}')
+          .join('; ');
+      final status = (r.id != null ? statusByRwaId[r.id] : null) ?? '';
+
+      row.cells[0].value = '$pos';
+      row.cells[1].value = r.displayAlias;
+      row.cells[2].value = r.systemType;
+      row.cells[3].value = r.centralType;
+      row.cells[4].value = r.building;
+      row.cells[5].value = r.floor;
+      row.cells[6].value = r.room;
+      row.cells[7].value = r.systemFunctionOK ? 'Ja' : 'Nein';
+      row.cells[8].value = errSummary.isNotEmpty
+          ? '$status — $errSummary'
+          : (status.isNotEmpty ? status : (r.systemFunctionOK ? 'In Ordnung' : 'Mängel'));
+      for (int i = 0; i < row.cells.count; i++) {
+        row.cells[i].style.font = bodyFont;
+      }
+      pos++;
+    }
+
+    grid.draw(
+      page: page,
+      bounds: Rect.fromLTWH(
+          0, 44, page.getClientSize().width, page.getClientSize().height - 48),
     );
 
     final file = File(outputPath);

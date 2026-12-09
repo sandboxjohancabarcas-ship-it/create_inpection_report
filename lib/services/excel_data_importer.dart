@@ -1920,11 +1920,11 @@ class ExcelDataImporter {
     final cleanClient = CustomerNormalizer.getCanonicalName(client);
 
     return {
-      'clientName': cleanClient.isNotEmpty ? cleanClient : 'Stadt Geesthacht',
-      'objectAddress': object.isNotEmpty ? object : 'Fam. Zentrum Regenbogen',
+      'clientName': cleanClient.isNotEmpty ? cleanClient : 'Unbekannt',
+      'objectAddress': object,
       'date': formattedDate,
-      'contactPerson': contact.isNotEmpty ? contact : 'Herr Basau',
-      'inspectorName': inspector.isNotEmpty ? inspector : 'Gert',
+      'contactPerson': contact,
+      'inspectorName': inspector,
       'jobNumber': normalizeJobNumber(jobNum),
     };
   }
@@ -2739,7 +2739,7 @@ class ExcelDataImporter {
       final normalizedClient = CustomerNormalizer.getCanonicalName(clientName);
       final effectiveClient = normalizedClient.isNotEmpty
           ? normalizedClient
-          : (clientName.isNotEmpty ? clientName : 'Sprinkenhof');
+          : (clientName.isNotEmpty ? clientName : 'Unbekannt');
 
       if (sheetIndex == 0) {
         fallbackClient = effectiveClient;

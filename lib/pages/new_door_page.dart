@@ -13,6 +13,7 @@ import '../widgets/full_screen_photo_viewer.dart';
 import 'error_management_page.dart';
 import 'door_history_page.dart';
 import '../utils/inspection_year_utils.dart';
+import '../utils/error_status_helper.dart';
 import '../utils/property_photo_helper.dart';
 
 class DoorInspectionForm extends StatefulWidget {
@@ -37,23 +38,23 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
   Door? _activeDoor;
 
   // Controllers for inspection metadata
-  late TextEditingController customerNameController;
-  late TextEditingController customerAddressController;
-  late TextEditingController contactPersonController;
-  late TextEditingController jobNumberController;
-  late TextEditingController projectNumberController;
-  late TextEditingController inspectorNameController;
+  final TextEditingController customerNameController = TextEditingController();
+  final TextEditingController customerAddressController = TextEditingController();
+  final TextEditingController contactPersonController = TextEditingController();
+  final TextEditingController jobNumberController = TextEditingController();
+  final TextEditingController projectNumberController = TextEditingController();
+  final TextEditingController inspectorNameController = TextEditingController();
 
   // Controllers for door technical fields
-  late TextEditingController doorNumberController;
-  late TextEditingController roomDesignationController;
-  late TextEditingController floorController;
-  late TextEditingController roomNumberController;
-  late TextEditingController lockDimensionsController;
-  late TextEditingController doorAliasController;
-  late TextEditingController provisionalAliasController;
-  late TextEditingController dopNumberController;
-  late TextEditingController notesController;
+  final TextEditingController doorNumberController = TextEditingController();
+  final TextEditingController roomDesignationController = TextEditingController();
+  final TextEditingController floorController = TextEditingController();
+  final TextEditingController roomNumberController = TextEditingController();
+  final TextEditingController lockDimensionsController = TextEditingController();
+  final TextEditingController doorAliasController = TextEditingController();
+  final TextEditingController provisionalAliasController = TextEditingController();
+  final TextEditingController dopNumberController = TextEditingController();
+  final TextEditingController notesController = TextEditingController();
   bool isAliasManuallyEdited = false;
 
   // Additional free-text dropdown property states
@@ -134,30 +135,20 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
 
   Future<void> _loadOptionsAndData() async {
     await DoorOptionsService.ensureLoaded();
+    if (!mounted) return;
 
     final d = _activeDoor;
 
-    // Note: These will now be handled separately from the Door object
-    customerNameController = TextEditingController();
-    customerAddressController = TextEditingController();
-    contactPersonController = TextEditingController();
-    jobNumberController = TextEditingController();
-    projectNumberController = TextEditingController();
-    inspectorNameController = TextEditingController();
-
-    // Initialize door technical controllers
-    doorNumberController = TextEditingController(text: d?.doorNumber ?? '');
-    roomDesignationController =
-        TextEditingController(text: d?.roomDesignation ?? '');
-    floorController = TextEditingController(text: d?.floor ?? '');
-    roomNumberController = TextEditingController(text: d?.roomNumber ?? '');
-    lockDimensionsController =
-        TextEditingController(text: d?.lockDimensions ?? '');
-    doorAliasController = TextEditingController(text: d?.doorAlias ?? '');
-    provisionalAliasController =
-        TextEditingController(text: d?.provisionalAlias ?? d?.doorAlias ?? '');
-    dopNumberController = TextEditingController(text: d?.dopNumber ?? '');
-    notesController = TextEditingController(text: d?.notes ?? '');
+    // Populate door technical controllers
+    doorNumberController.text = d?.doorNumber ?? '';
+    roomDesignationController.text = d?.roomDesignation ?? '';
+    floorController.text = d?.floor ?? '';
+    roomNumberController.text = d?.roomNumber ?? '';
+    lockDimensionsController.text = d?.lockDimensions ?? '';
+    doorAliasController.text = d?.doorAlias ?? '';
+    provisionalAliasController.text = d?.provisionalAlias ?? d?.doorAlias ?? '';
+    dopNumberController.text = d?.dopNumber ?? '';
+    notesController.text = d?.notes ?? '';
 
     if (d?.doorAlias != null && d!.doorAlias!.isNotEmpty) {
       isAliasManuallyEdited = true;
@@ -228,9 +219,19 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
 
   @override
   void dispose() {
+    customerNameController.dispose();
+    customerAddressController.dispose();
+    contactPersonController.dispose();
+    jobNumberController.dispose();
+    projectNumberController.dispose();
+    inspectorNameController.dispose();
+    doorNumberController.dispose();
+    roomDesignationController.dispose();
+    floorController.dispose();
+    roomNumberController.dispose();
+    lockDimensionsController.dispose();
     doorAliasController.dispose();
     provisionalAliasController.dispose();
-    projectNumberController.dispose();
     dopNumberController.dispose();
     notesController.dispose();
     super.dispose();
@@ -288,6 +289,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       );
     }
 
+    if (!mounted) return;
     if (results.isNotEmpty) {
       final insp = results.first;
       final repDateStr = insp['repairDate']?.toString();
@@ -317,6 +319,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
           INNER JOIN inspection_doors id ON d.id = id.doorId
           WHERE id.inspectionId = ?
         ''', [currentInspectionId!]);
+        if (!mounted) return;
 
         if (existingDoors.isNotEmpty) {
           final maxPos = (existingDoors.first['maxPos'] as num?)?.toInt();
@@ -338,6 +341,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       });
     }
 
+    if (!mounted) return;
     await _syncErrorNotes();
   }
 
@@ -438,11 +442,16 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
 
         int openErrors = 0;
         for (final e in errors) {
-          final status =
-              (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
-          if (status != 'resolved' &&
-              status != 'gelöst' &&
-              status != 'beholfen') {
+          final status = (e['resolutionStatus']?.toString() ?? 'open');
+          final isNotice = ErrorStatusHelper.isNotice(
+            errorCode: e['errorCode']?.toString() ?? e['code']?.toString(),
+            severity: e['severity']?.toString(),
+            category: e['category']?.toString(),
+            description:
+                e['catalogDescription']?.toString() ?? e['description']?.toString(),
+            notes: e['notes']?.toString(),
+          );
+          if (!ErrorStatusHelper.isResolved(status) && !isNotice) {
             openErrors++;
           }
         }
@@ -1628,7 +1637,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                     style:
                         TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 OutlinedButton.icon(
-                  onPressed: _isFormReadOnly
+                  onPressed: (_isFormReadOnly && _doorPhotos.isEmpty)
                       ? null
                       : () => _doorPhotos.isEmpty
                           ? _takeDoorPhoto()

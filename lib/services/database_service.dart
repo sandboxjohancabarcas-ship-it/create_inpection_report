@@ -981,6 +981,10 @@ class DatabaseService {
       await db.delete('inspection_doors');
       await db.delete('inspection_window_errors');
       await db.delete('inspection_windows');
+      await db.delete('inspection_rwa_errors');
+      await db.delete('rwa_inspection_settings');
+      await db.delete('inspection_rwa');
+      await db.delete('rwa_systems');
       await db.delete('inspections');
       await db.delete('doors');
       await db.delete('windows');
@@ -1412,8 +1416,8 @@ class DatabaseService {
       SELECT 
         iw.windowId,
         COUNT(iwe.id) AS total_errors,
-        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
-        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
+        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
+        SUM(CASE WHEN iwe.id IS NOT NULL AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
         SUM(CASE WHEN iwe.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1433,7 +1437,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
         SUM(CASE WHEN iwe.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1443,7 +1447,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
         SUM(CASE WHEN iwe.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1463,7 +1467,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
         SUM(CASE WHEN iwe.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -1473,7 +1477,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, iwe.errorCode, '')) LIKE 'h-%'
           OR LOWER(COALESCE(iwe.notes, '')) LIKE 'hinweis%'
           OR LOWER(COALESCE(iwe.severity, '')) = 'hinweis'
-        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
+        ) AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_windows iw
       LEFT JOIN inspection_window_errors iwe ON iw.id = iwe.inspectionWindowId
       LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
@@ -1667,8 +1671,10 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      whereClause += ' AND i.clientName = ?';
-      whereArgs.add(cleanClient);
+      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final placeholders = List.filled(matchingClients.length, '?').join(', ');
+      whereClause += ' AND i.clientName IN ($placeholders)';
+      whereArgs.addAll(matchingClients);
     }
 
     if (cleanQuery.isNotEmpty) {
@@ -1717,7 +1723,7 @@ class DatabaseService {
           FROM inspection_window_errors iwe
           INNER JOIN inspection_windows iw2 ON iwe.inspectionWindowId = iw2.id
           WHERE iw2.windowId = w.id
-            AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'beholfen', 'gelöst')
+            AND LOWER(COALESCE(iwe.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt')
         ) AS openErrorCount,
         (
           SELECT COUNT(*) 
@@ -2061,6 +2067,25 @@ class DatabaseService {
     data.remove('id');
     data['errorId'] = resolvedErrorId;
 
+    if (error.id != null) {
+      final existing = await db.query(
+        'inspection_rwa_errors',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [error.id],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        await db.update(
+          'inspection_rwa_errors',
+          data,
+          where: 'id = ?',
+          whereArgs: [error.id],
+        );
+        return error.id!;
+      }
+    }
+
     return await db.insert(
       'inspection_rwa_errors',
       data,
@@ -2103,8 +2128,10 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      whereClause += ' AND i.clientName = ?';
-      whereArgs.add(cleanClient);
+      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final placeholders = List.filled(matchingClients.length, '?').join(', ');
+      whereClause += ' AND i.clientName IN ($placeholders)';
+      whereArgs.addAll(matchingClients);
     }
 
     if (cleanQuery.isNotEmpty) {
@@ -2135,7 +2162,7 @@ class DatabaseService {
           FROM inspection_rwa_errors ire
           INNER JOIN inspection_rwa ir2 ON ire.inspectionRwaId = ir2.id
           WHERE ir2.rwaSystemId = r.id
-            AND LOWER(COALESCE(ire.resolutionStatus, 'open')) NOT IN ('resolved', 'beholfen', 'gelöst')
+            AND LOWER(COALESCE(ire.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt')
         ) AS openErrorCount,
         (
           SELECT COUNT(*) 
@@ -2194,7 +2221,7 @@ class DatabaseService {
         final floor = row['floor'] as String? ?? '';
 
         final linkedInfo = await db.rawQuery('''
-          SELECT i.clientName, i.objectAddress, i.projectNumber 
+          SELECT i.clientName, i.objectAddress, i.projectNumber, i.buildingSection
           FROM inspection_doors id
           JOIN inspections i ON id.inspectionId = i.inspectionId
           WHERE id.doorId = ?
@@ -2204,10 +2231,14 @@ class DatabaseService {
         final projectNumber = linkedInfo.isNotEmpty
             ? (linkedInfo.first['projectNumber'] as String? ?? '')
             : '';
+        final buildingSection = linkedInfo.isNotEmpty
+            ? (linkedInfo.first['buildingSection'] as String? ?? '')
+            : '';
         final pos = row['pos'] ?? 0;
 
         String generated = Door.generateAlias(
             projectNumber: projectNumber,
+            buildingSection: buildingSection,
             pos: pos,
             floor: floor,
             doorNumber: doorNumber);
@@ -2243,7 +2274,8 @@ class DatabaseService {
       'inspectionId',
       'clientName',
       'objectAddress',
-      'projectNumber'
+      'projectNumber',
+      'buildingSection'
     ]);
     int mergedDoorsCount = 0;
     int updatedAliasesCount = 0;
@@ -2251,6 +2283,7 @@ class DatabaseService {
     for (final insp in allInspections) {
       final inspId = insp['inspectionId'] as int;
       final projectNumber = insp['projectNumber'] as String? ?? '';
+      final buildingSection = insp['buildingSection'] as String? ?? '';
 
       final linkedDoors = await db.rawQuery('''
         SELECT d.* 
@@ -2264,10 +2297,17 @@ class DatabaseService {
         final doorNumber = doorRow['doorNumber'] as String? ?? '';
         final floor = doorRow['floor'] as String? ?? '';
         final pos = doorRow['pos'] ?? 0;
-        final oldAlias = doorRow['doorAlias'] as String? ?? '';
+        final oldAlias = (doorRow['doorAlias'] as String? ?? '').trim();
+        final provAlias = (doorRow['provisionalAlias'] as String? ?? '').trim();
+
+        // Never overwrite a scanned physical barcode that differs from provisionalAlias
+        if (oldAlias.isNotEmpty && provAlias.isNotEmpty && oldAlias != provAlias) {
+          continue;
+        }
 
         final newAlias = Door.generateAlias(
             projectNumber: projectNumber,
+            buildingSection: buildingSection,
             pos: pos,
             floor: floor,
             doorNumber: doorNumber);
@@ -2288,8 +2328,14 @@ class DatabaseService {
               targetDoorId: targetId, duplicateDoorId: doorId);
           mergedDoorsCount++;
         } else {
-          await db.update('doors', {'doorAlias': newAlias},
-              where: 'id = ?', whereArgs: [doorId]);
+          await db.update(
+              'doors',
+              {
+                'doorAlias': newAlias,
+                'provisionalAlias': newAlias,
+              },
+              where: 'id = ?',
+              whereArgs: [doorId]);
           updatedAliasesCount++;
         }
       }
@@ -3480,8 +3526,10 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      where += ' AND i.clientName = ?';
-      whereArgs.add(cleanClient);
+      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final placeholders = List.filled(matchingClients.length, '?').join(', ');
+      where += ' AND i.clientName IN ($placeholders)';
+      whereArgs.addAll(matchingClients);
     }
 
     if (cleanAssetType.isNotEmpty && cleanAssetType != 'alle') {
@@ -3662,8 +3710,8 @@ class DatabaseService {
       SELECT 
         id.doorId,
         COUNT(ide.id) AS total_errors,
-        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
-        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
+        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_errors,
+        SUM(CASE WHEN ide.id IS NOT NULL AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_errors,
         SUM(CASE WHEN ide.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3679,7 +3727,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_notices,
         SUM(CASE WHEN ide.id IS NOT NULL AND (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3687,7 +3735,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_notices,
         SUM(CASE WHEN ide.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3703,7 +3751,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS open_defects,
         SUM(CASE WHEN ide.id IS NOT NULL AND NOT (
           LOWER(COALESCE(ec.category, '')) LIKE '%hinweis%'
           OR LOWER(COALESCE(ec.category, '')) LIKE '%anmerkung%'
@@ -3711,7 +3759,7 @@ class DatabaseService {
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'hinweis%'
           OR COALESCE(ec.code, ide.errorCode, '') LIKE '0.%'
           OR LOWER(COALESCE(ec.code, ide.errorCode, '')) LIKE 'h-%'
-        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
+        ) AND LOWER(COALESCE(ide.resolutionStatus, 'open')) IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt') THEN 1 ELSE 0 END) AS resolved_defects
       FROM inspection_doors id
       LEFT JOIN inspection_door_errors ide ON id.id = ide.inspectionDoorId
       LEFT JOIN error_catalog ec ON ec.errorId = COALESCE(
@@ -4276,6 +4324,28 @@ class DatabaseService {
     return maps.map((map) => Door.fromMap(map)).toList();
   }
 
+  /// Resolves all distinct raw `inspections.clientName` values in [db] whose
+  /// canonical normalized key matches [clientFilter] so selections from
+  /// `getAllMasterClients()` match stored legal-suffix variants (e.g. "GmbH").
+  static Future<List<String>> _resolveMatchingClientNames(
+      Database db, String clientFilter) async {
+    final targetKey = CustomerNormalizer.getCanonicalKey(clientFilter);
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT clientName
+      FROM inspections
+      WHERE clientName IS NOT NULL AND TRIM(clientName) != ''
+    ''');
+    final matches = <String>{clientFilter};
+    for (final row in rows) {
+      final raw = (row['clientName']?.toString() ?? '').trim();
+      if (raw.isEmpty) continue;
+      if (CustomerNormalizer.getCanonicalKey(raw) == targetKey) {
+        matches.add(raw);
+      }
+    }
+    return matches.toList();
+  }
+
   /// Returns all distinct client names from Master DB for filtering
   static Future<List<String>> getAllMasterClients() async {
     final db = await getDb();
@@ -4322,8 +4392,10 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      whereClause += ' AND i.clientName = ?';
-      whereArgs.add(cleanClient);
+      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final placeholders = List.filled(matchingClients.length, '?').join(', ');
+      whereClause += ' AND i.clientName IN ($placeholders)';
+      whereArgs.addAll(matchingClients);
     }
 
     if (cleanQuery.isNotEmpty) {
@@ -4370,7 +4442,7 @@ class DatabaseService {
           FROM inspection_door_errors ide
           INNER JOIN inspection_doors id2 ON ide.inspectionDoorId = id2.id
           WHERE id2.doorId = d.id
-            AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'beholfen', 'gelöst')
+            AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt')
         ) AS openErrorCount,
         (
           SELECT COUNT(*) 
@@ -6715,6 +6787,16 @@ class DatabaseService {
       await db.transaction((txn) async {
         for (final error in errors) {
           final assetType = _normalizeCatalogAssetType(error.assetType);
+          final trimmedCode = error.code.trim();
+          // Keep Window (9.*, 20.*) and RWA (17.*) entries strictly managed by
+          // window_error_catalog.json and rwa_error_catalog.json so error_catalog.json
+          // never shadows window recommendations or pollutes the Door catalog.
+          if (assetType != 'door' ||
+              trimmedCode.startsWith('9.') ||
+              trimmedCode.startsWith('20.') ||
+              trimmedCode.startsWith('17.')) {
+            continue;
+          }
           final existing = await txn.query(
             'error_catalog',
             columns: ['errorId', 'description', 'severity', 'assetType'],
@@ -6814,7 +6896,7 @@ class DatabaseService {
           final windowError = error.copyWith(assetType: 'window');
           final existing = await txn.query(
             'error_catalog',
-            columns: ['errorId', 'description'],
+            columns: ['errorId', 'description', 'recommendation'],
             where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = 'window'",
             whereArgs: [windowError.code],
             limit: 1,
@@ -6822,9 +6904,13 @@ class DatabaseService {
           if (existing.isNotEmpty) {
             final existingId = existing.first['errorId'] as int;
             final existingDesc = existing.first['description'] as String? ?? '';
+            final existingRec =
+                (existing.first['recommendation'] as String? ?? '').trim();
             if (force ||
                 existingDesc.startsWith('Excel-Fehler') ||
-                existingDesc.isEmpty) {
+                existingDesc.isEmpty ||
+                (existingRec.isEmpty &&
+                    windowError.recommendation.trim().isNotEmpty)) {
               await txn.update(
                 'error_catalog',
                 windowError.toMap()..remove('errorId'),
@@ -6982,6 +7068,13 @@ class DatabaseService {
         }
         await db.transaction((txn) async {
           for (final error in doorDefaults) {
+            final trimmedCode = error.code.trim();
+            if (_normalizeCatalogAssetType(error.assetType) != 'door' ||
+                trimmedCode.startsWith('9.') ||
+                trimmedCode.startsWith('20.') ||
+                trimmedCode.startsWith('17.')) {
+              continue;
+            }
             final doorError = error.copyWith(assetType: 'door');
             final existing = await txn.query(
               'error_catalog',
@@ -7016,20 +7109,12 @@ class DatabaseService {
     return removed;
   }
 
-  /// Resets the Window Error Catalog back to the baseline template (window_error_catalog.json).
-  /// Completely removes any custom/imported window errors from previous test runs.
-  /// Door errors (assetType: 'door') remain untouched.
+  /// Resets the Window Error Catalog back to the baseline template (window_error_catalog.json)
+  /// non-destructively in-place so existing `inspection_window_errors.errorId` foreign keys remain valid.
+  /// Door and RWA catalog rows remain untouched.
   static Future<void> resetWindowCatalog() async {
-    final db = await getDb();
     print('[Catalog] Resetting Window Error Catalog to standard template...');
-    try {
-      await db.delete(
-        'error_catalog',
-        where: "LOWER(COALESCE(assetType, 'door')) = 'window'",
-      );
-    } catch (e) {
-      print('[Catalog] Error deleting window entries: $e');
-    }
+    await pruneNonDefaultCatalogErrors(assetType: 'window');
     await checkAndInitializeWindowCatalog(force: true);
   }
 

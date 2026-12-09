@@ -101,10 +101,12 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
 
       String updatedTitle = _appBarTitle;
       String? inspDate;
+      dynamic rawIsLocked;
       bool locked = false;
       if (inspection != null) {
         inspDate = inspection['date']?.toString();
-        locked = (inspection['isLocked'] == 1);
+        rawIsLocked = inspection['isLocked'];
+        locked = (rawIsLocked == 1);
         final proj = (inspection['projectNumber'] ?? '').toString().trim();
         final client = (inspection['clientName'] ?? '').toString().trim();
         final jobNum = (inspection['jobNumber'] ?? '').toString().trim();
@@ -120,7 +122,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
       final editable = InspectionYearUtils.isEditable(
         isManagerMode: widget.isManagerMode,
         dateValue: inspDate,
-        isLocked: locked ? 1 : 0,
+        isLocked: rawIsLocked,
       );
 
       if (mounted) {

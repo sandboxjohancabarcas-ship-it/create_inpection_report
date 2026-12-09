@@ -19,6 +19,42 @@ class CraftnoteTestModeSwitch extends StatefulWidget {
 }
 
 class _CraftnoteTestModeSwitchState extends State<CraftnoteTestModeSwitch> {
+  Future<void> _handleModeToggle(bool nextTestMode) async {
+    if (!nextTestMode && CraftnoteCredentialsService.isTestMode) {
+      final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('In den Produktiv-Modus wechseln?'),
+              content: const Text(
+                'ACHTUNG: Im Produktiv-Modus werden Wartungslisten (.db) und Fotos direkt in echte Craftnote-Kundenprojekte hochgeladen.\n\n'
+                'Möchten Sie den Test-Modus (Sandbox) wirklich deaktivieren?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Abbrechen'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.red.shade700,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Produktiv-Modus aktivieren'),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+      if (!confirmed || !mounted) return;
+    }
+
+    setState(() {
+      CraftnoteCredentialsService.setTestMode(nextTestMode);
+    });
+    widget.onChanged?.call(nextTestMode);
+  }
+
   @override
   Widget build(BuildContext context) {
     final isTest = CraftnoteCredentialsService.isTestMode;
@@ -37,13 +73,7 @@ class _CraftnoteTestModeSwitchState extends State<CraftnoteTestModeSwitch> {
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
-          onTap: () {
-            final next = !isTest;
-            setState(() {
-              CraftnoteCredentialsService.setTestMode(next);
-            });
-            widget.onChanged?.call(next);
-          },
+          onTap: () => _handleModeToggle(!isTest),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -71,12 +101,7 @@ class _CraftnoteTestModeSwitchState extends State<CraftnoteTestModeSwitch> {
                   activeTrackColor: Colors.blue.shade200,
                   inactiveThumbColor: Colors.red.shade700,
                   inactiveTrackColor: Colors.red.shade200,
-                  onChanged: (val) {
-                    setState(() {
-                      CraftnoteCredentialsService.setTestMode(val);
-                    });
-                    widget.onChanged?.call(val);
-                  },
+                  onChanged: (val) => _handleModeToggle(val),
                 ),
               ),
             ],
@@ -134,12 +159,7 @@ class _CraftnoteTestModeSwitchState extends State<CraftnoteTestModeSwitch> {
             value: isTest,
             activeThumbColor: Colors.blue.shade700,
             inactiveThumbColor: Colors.red.shade700,
-            onChanged: (val) {
-              setState(() {
-                CraftnoteCredentialsService.setTestMode(val);
-              });
-              widget.onChanged?.call(val);
-            },
+            onChanged: (val) => _handleModeToggle(val),
           ),
         ],
       ),

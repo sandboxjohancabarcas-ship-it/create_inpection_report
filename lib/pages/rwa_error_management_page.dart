@@ -9,6 +9,8 @@ import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../services/photo_export_service.dart';
 import '../services/rwa_options_service.dart';
+import '../utils/error_status_helper.dart';
+import '../widgets/full_screen_photo_viewer.dart';
 
 class RwaErrorManagementPage extends StatefulWidget {
   final int rwaSystemId;
@@ -601,11 +603,24 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
             ? notesController.text.trim()
             : proposalDesc;
       } else {
-        code = selectedCatalogItem?.code ?? 'RWA-GEN-001';
-        linkedErrorId = selectedCatalogItem?.errorId;
+        if (selectedCatalogItem != null) {
+          code = selectedCatalogItem!.code;
+          linkedErrorId = selectedCatalogItem!.errorId;
+        } else if (existingError != null) {
+          code = existingError.errorCode.isNotEmpty
+              ? existingError.errorCode
+              : 'RWA-GEN-001';
+          linkedErrorId = existingError.errorId;
+        } else {
+          code = 'RWA-GEN-001';
+          linkedErrorId = null;
+        }
         desc = notesController.text.trim().isNotEmpty
             ? notesController.text.trim()
-            : (selectedCatalogItem?.description ?? 'Mangel festgestellt');
+            : (selectedCatalogItem?.description ??
+                (existingError?.notes.isNotEmpty == true
+                    ? existingError!.notes
+                    : 'Mangel festgestellt'));
       }
 
       final attachmentsStr = dialogPhotos.join(',');
@@ -730,10 +745,9 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
                           .firstOrNull;
                       final resolved = _isResolved(err.resolutionStatus);
                       final normSev = _normalizeSeverity(err.severity);
-                      final photoCount =
-                          PhotoExportService.splitAttachmentEntries(
-                                  err.attachments)
-                              .length;
+                      final photos = PhotoExportService.splitAttachmentEntries(
+                          err.attachments);
+                      final photoCount = photos.length;
 
                       Color severityColor = Colors.orange;
                       if (resolved) {
@@ -809,6 +823,63 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
                                       fontSize: 11,
                                       color: Colors.blueGrey.shade700),
                                 ),
+                              if (photoCount > 0) ...[
+                                const SizedBox(height: 6),
+                                SizedBox(
+                                  height: 56,
+                                  child: ListView.builder(
+                                    scrollDirection: Axis.horizontal,
+                                    itemCount: photos.length,
+                                    itemBuilder: (ctx, pIdx) {
+                                      final decoded = ErrorStatusHelper
+                                          .tryDecodePhotoBase64(photos[pIdx]);
+                                      return GestureDetector(
+                                        onTap: () {
+                                          showDialog(
+                                            context: context,
+                                            builder: (_) =>
+                                                FullScreenPhotoGalleryViewer(
+                                              photos: photos,
+                                              initialIndex: pIdx,
+                                            ),
+                                          );
+                                        },
+                                        child: Container(
+                                          width: 56,
+                                          height: 56,
+                                          margin:
+                                              const EdgeInsets.only(right: 6),
+                                          decoration: BoxDecoration(
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            color: Colors.grey.shade200,
+                                          ),
+                                          child: ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            child: decoded != null
+                                                ? Image.memory(
+                                                    decoded,
+                                                    fit: BoxFit.cover,
+                                                    cacheWidth: 120,
+                                                    errorBuilder:
+                                                        (_, __, ___) =>
+                                                            const Icon(
+                                                      Icons.broken_image,
+                                                      size: 20,
+                                                    ),
+                                                  )
+                                                : const Icon(
+                                                    Icons.broken_image,
+                                                    size: 20,
+                                                  ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                           trailing: widget.isReadOnly

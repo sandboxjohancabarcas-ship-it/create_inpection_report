@@ -53,18 +53,26 @@ class CraftnoteApiService {
         'Accept': 'application/json',
       };
 
-  /// Logs outgoing API request with masked API key for security
+  static String _maskSecret(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.length <= 8) return '***';
+    return '${trimmed.substring(0, 4)}...${trimmed.substring(trimmed.length - 4)}';
+  }
+
+  /// Logs outgoing API request with masked API key and client ID for security
   void _logRequest(String method, Uri uri,
       {Map<String, String>? headers, String? body}) {
     final effectiveHeaders = headers != null
         ? Map<String, String>.from(headers)
         : Map<String, String>.from(_headers);
     if (effectiveHeaders.containsKey('X-CN-API-KEY')) {
-      final key = effectiveHeaders['X-CN-API-KEY']!;
-      if (key.length > 8) {
-        effectiveHeaders['X-CN-API-KEY'] =
-            '${key.substring(0, 4)}...${key.substring(key.length - 4)}';
-      }
+      effectiveHeaders['X-CN-API-KEY'] =
+          _maskSecret(effectiveHeaders['X-CN-API-KEY']!);
+    }
+    if (effectiveHeaders.containsKey('X-CN-CLIENT-ID')) {
+      effectiveHeaders['X-CN-CLIENT-ID'] =
+          _maskSecret(effectiveHeaders['X-CN-CLIENT-ID']!);
     }
     print('[CraftnoteApi] >>> REQUEST: $method ${uri.toString()}');
     print('[CraftnoteApi]     Headers: $effectiveHeaders');

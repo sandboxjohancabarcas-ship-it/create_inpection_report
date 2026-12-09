@@ -1,8 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
+import '../utils/error_status_helper.dart';
 
 class FullScreenPhotoGalleryViewer extends StatefulWidget {
   final List<String> photos;
@@ -31,8 +32,15 @@ class _FullScreenPhotoGalleryViewerState
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, widget.photos.length - 1);
+    _currentIndex = widget.photos.isEmpty
+        ? 0
+        : widget.initialIndex.clamp(0, widget.photos.length - 1);
     _pageController = PageController(initialPage: _currentIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _focusNode.requestFocus();
+      }
+    });
   }
 
   @override
@@ -74,8 +82,13 @@ class _FullScreenPhotoGalleryViewerState
     setState(() => _isSaving = true);
 
     try {
+      if (widget.photos.isEmpty) return;
       final fileName = _currentPhotoName;
-      final bytes = base64Decode(widget.photos[_currentIndex]);
+      final Uint8List? bytes =
+          ErrorStatusHelper.tryDecodePhotoBase64(widget.photos[_currentIndex]);
+      if (bytes == null) {
+        throw const FormatException('Ungültige Bilddaten');
+      }
 
       final savePath = await FilePicker.platform.saveFile(
         dialogTitle: 'Foto speichern unter...',
@@ -124,13 +137,37 @@ class _FullScreenPhotoGalleryViewerState
 
   @override
   Widget build(BuildContext context) {
+    if (widget.photos.isEmpty) {
+      return Dialog(
+        backgroundColor: Colors.black,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.photo_library_outlined,
+                  color: Colors.white54, size: 48),
+              const SizedBox(height: 12),
+              const Text('Keine Fotos vorhanden.',
+                  style: TextStyle(color: Colors.white)),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Schließen'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final hasMultiple = widget.photos.length > 1;
 
     return Dialog(
       backgroundColor: Colors.black,
       insetPadding: EdgeInsets.zero,
       child: KeyboardListener(
-        focusNode: _focusNode..requestFocus(),
+        focusNode: _focusNode,
         onKeyEvent: (event) {
           if (event is KeyDownEvent) {
             if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
@@ -155,6 +192,22 @@ class _FullScreenPhotoGalleryViewerState
                 });
               },
               itemBuilder: (context, index) {
+                final decoded =
+                    ErrorStatusHelper.tryDecodePhotoBase64(widget.photos[index]);
+                if (decoded == null) {
+                  return const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.broken_image,
+                            color: Colors.white54, size: 64),
+                        SizedBox(height: 8),
+                        Text('Bild konnte nicht geladen werden.',
+                            style: TextStyle(color: Colors.white70)),
+                      ],
+                    ),
+                  );
+                }
                 return InteractiveViewer(
                   panEnabled: true,
                   boundaryMargin: const EdgeInsets.all(20),
@@ -162,8 +215,13 @@ class _FullScreenPhotoGalleryViewerState
                   maxScale: 4.0,
                   child: Center(
                     child: Image.memory(
-                      base64Decode(widget.photos[index]),
+                      decoded,
                       fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(
+                        Icons.broken_image,
+                        color: Colors.white54,
+                        size: 64,
+                      ),
                     ),
                   ),
                 );
