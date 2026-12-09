@@ -60,6 +60,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
   }
 
   Future<void> _initFields() async {
+    await RwaOptionsService.ensureLoaded();
     final existing = widget.rwaSystem;
 
     // Load inspection projectNumber & objectAddress if creating new
@@ -493,7 +494,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'Feuertaster',
+                      label: 'Feuertaster / Handauslöser',
                       currentValue: _fireButtonSpec,
                       options: RwaOptionsService.getOptions('fireButton'),
                       enabled: !widget.isReadOnly,
@@ -506,7 +507,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'Rauch-/Wärmemelder',
+                      label: 'Rauch- und Wärmemelder',
                       currentValue: _smokeDetectorSpec,
                       options: RwaOptionsService.getOptions('smokeDetector'),
                       enabled: !widget.isReadOnly,
@@ -519,7 +520,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'Antriebe',
+                      label: 'Antriebe / Öffneraggregate',
                       currentValue: _actuatorSpec,
                       options: RwaOptionsService.getOptions('actuator'),
                       enabled: !widget.isReadOnly,
@@ -545,7 +546,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'Notstrombatterie',
+                      label: 'Notstromversorgung / Akkus',
                       currentValue: _emergencyPowerSpec,
                       options: RwaOptionsService.getOptions('emergencyPower'),
                       enabled: !widget.isReadOnly,
@@ -571,7 +572,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'Thermoflasche',
+                      label: 'Thermische Auslöser',
                       currentValue: _thermalBottleSpec,
                       options: RwaOptionsService.getOptions('thermalBottle'),
                       enabled: !widget.isReadOnly,
@@ -584,7 +585,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'RWA-Klappen',
+                      label: 'RWA-Klappen / Lamellen',
                       currentValue: _rwaFlapSpec,
                       options: RwaOptionsService.getOptions('rwaFlaps'),
                       enabled: !widget.isReadOnly,
@@ -597,7 +598,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'Lüftungsklappen',
+                      label: 'Zuluft / Zuluftflügel',
                       currentValue: _ventilationFlapSpec,
                       options: RwaOptionsService.getOptions('ventilationFlaps'),
                       enabled: !widget.isReadOnly,
@@ -610,7 +611,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     const SizedBox(height: 12),
 
                     EditableDropdownField(
-                      label: 'Dämpfer',
+                      label: 'Zuluftklappen / Nachströmung',
                       currentValue: _damperSpec,
                       options: RwaOptionsService.getOptions('dampers'),
                       enabled: !widget.isReadOnly,

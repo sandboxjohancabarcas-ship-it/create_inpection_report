@@ -79,7 +79,8 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
   String? _exportSuccessMessage;
   String? _errorMessage;
 
-  static bool isFormatSupportedForScope(ExportFormat format, ExportScope scope) {
+  static bool isFormatSupportedForScope(
+      ExportFormat format, ExportScope scope) {
     if (scope == ExportScope.singleInspection) return true;
     return format == ExportFormat.excel ||
         format == ExportFormat.pdf ||
@@ -366,7 +367,8 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             _errorMessage = null;
           } else {
             _craftnoteProjectsError = '$e';
-            _errorMessage = 'Craftnote-Projekte konnten nicht geladen werden: $e';
+            _errorMessage =
+                'Craftnote-Projekte konnten nicht geladen werden: $e';
             _selectedCraftnoteProject = null;
           }
         });
@@ -451,18 +453,21 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             : '';
 
         if (_selectedFormat == ExportFormat.excel) {
-          targetPath = p.join(
-              exportDir, 'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.xlsx');
+          targetPath = p.join(exportDir,
+              'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.xlsx');
           await ExcelExportService.exportSingleInspection(
             _selectedInspectionId!,
             targetPath,
             isManagerMode: widget.isManagerMode,
           );
         } else if (_selectedFormat == ExportFormat.pdf) {
-          targetPath = p.join(
-              exportDir, 'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.pdf');
+          targetPath = p.join(exportDir,
+              'Inspektion_$safeJob${safeSectionSuffix}_$timestamp.pdf');
           await PdfExportService.exportSingleInspectionPdf(
-              _selectedInspectionId!, targetPath);
+            _selectedInspectionId!,
+            targetPath,
+            isManagerMode: widget.isManagerMode,
+          );
         } else if (_selectedFormat == ExportFormat.dbPackage) {
           final fileName = FileExportHelper.buildPackageFileName(
             jobNumber: insp['jobNumber']?.toString() ??
@@ -474,8 +479,15 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             packageType: 'inspektion_paket',
           );
           targetPath = p.join(exportDir, fileName);
-          await DatabaseService.exportJobPackage([_selectedInspectionId!],
-              destinationPath: targetPath);
+          if (widget.isManagerMode) {
+            await DatabaseService.exportJobPackage([_selectedInspectionId!],
+                destinationPath: targetPath);
+          } else {
+            await LocalDatabaseService.exportSelectiveInspectionsPackage(
+              [_selectedInspectionId!],
+              targetPath,
+            );
+          }
         } else if (_selectedFormat == ExportFormat.photos) {
           final photoResult = await PhotoExportService.exportInspectionPhotos(
             inspectionId: _selectedInspectionId!,
@@ -499,12 +511,16 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             throw Exception('Bitte wählen Sie ein Craftnote-Zielprojekt aus.');
           }
           final syncService = CraftnoteSyncService();
-          final syncResult = await syncService.exportInspectionFromMasterDb(
-            inspectionId: _selectedInspectionId!,
-            craftnoteProjectId: _selectedCraftnoteProject!.id,
-            syncPhotos: true,
-            postChatMessage: _postChatMessage,
-          );
+          final syncResult = widget.isManagerMode
+              ? await syncService.exportInspectionFromMasterDb(
+                  inspectionId: _selectedInspectionId!,
+                  craftnoteProjectId: _selectedCraftnoteProject!.id,
+                  syncPhotos: true,
+                  postChatMessage: _postChatMessage,
+                )
+              : await syncService.completeAndUploadFromLocalDb(
+                  inspectionId: _selectedInspectionId!,
+                );
           if (!syncResult.success) {
             throw Exception(syncResult.message);
           }
@@ -583,7 +599,10 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
               .toList();
           if (inspList.isNotEmpty) {
             await PdfExportService.exportSingleInspectionPdf(
-                inspList.first['inspectionId'] as int, targetPath);
+              inspList.first['inspectionId'] as int,
+              targetPath,
+              isManagerMode: widget.isManagerMode,
+            );
           } else {
             throw Exception('Keine Inspektionen für diesen Kunden vorhanden.');
           }
@@ -597,8 +616,15 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
           if (clientInsps.isEmpty) {
             throw Exception('Keine Inspektionen für diesen Kunden vorhanden.');
           }
-          await DatabaseService.exportJobPackage(clientInsps,
-              destinationPath: targetPath);
+          if (widget.isManagerMode) {
+            await DatabaseService.exportJobPackage(clientInsps,
+                destinationPath: targetPath);
+          } else {
+            await LocalDatabaseService.exportSelectiveInspectionsPackage(
+              clientInsps,
+              targetPath,
+            );
+          }
         } else {
           throw Exception(
               'Dieser Export-Typ wird für das Kunden-Audit nicht unterstützt.');
@@ -696,6 +722,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
   }
 
   void _openFileLocation(String filePath) {
+    if (!Platform.isWindows) return;
     try {
       final file = File(filePath);
       if (file.existsSync()) {

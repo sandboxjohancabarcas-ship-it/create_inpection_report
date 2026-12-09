@@ -327,7 +327,12 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
 
       if (!mounted) return;
 
-      Navigator.pop(context); // Close migration dialog
+      // Capture navigator/root context BEFORE popping this dialog so the
+      // ImportReportDialog uses an active context instead of a deactivated one.
+      final navigator = Navigator.of(context);
+      final rootContext = navigator.context;
+
+      navigator.pop(); // Close migration dialog
 
       widget.onMigrationCompleted?.call();
 
@@ -366,19 +371,23 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
         fileReports: allFileReports,
       );
 
-      // Show Import Report Dialog with itemized per-file results
-      if (mounted) {
-        await ImportReportDialog.show(context, aggregatedReport);
+      // Show Import Report Dialog with itemized per-file results on active parent context
+      if (rootContext.mounted) {
+        await ImportReportDialog.show(rootContext, aggregatedReport);
       }
     } catch (e, stackTrace) {
       if (mounted) {
-        Navigator.pop(context); // Close migration dialog
-        await ErrorLogExportHelper.handleExceptionWithDialog(
-          context,
-          error: e,
-          stackTrace: stackTrace,
-          operation: 'Batch-Migration',
-        );
+        final navigator = Navigator.of(context);
+        final rootContext = navigator.context;
+        navigator.pop(); // Close migration dialog
+        if (rootContext.mounted) {
+          await ErrorLogExportHelper.handleExceptionWithDialog(
+            rootContext,
+            error: e,
+            stackTrace: stackTrace,
+            operation: 'Batch-Migration',
+          );
+        }
       }
     } finally {
       if (mounted) {

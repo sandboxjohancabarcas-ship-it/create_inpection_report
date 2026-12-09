@@ -56,6 +56,16 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
     super.dispose();
   }
 
+  bool _isResolvedErrorStatus(String? status) {
+    final normalized = (status ?? '').trim().toLowerCase();
+    return normalized == 'resolved' ||
+        normalized == 'gelöst' ||
+        normalized == 'geloest' ||
+        normalized == 'behoben' ||
+        normalized == 'beholfen' ||
+        normalized == 'erledigt';
+  }
+
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
     try {
@@ -71,7 +81,9 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           final rwaId = j['rwaSystemId'] as int;
           final jId = j['id'] as int;
           final errs = await DatabaseService.getInspectionRwaErrors(jId);
-          defectCounts[rwaId] = errs.length;
+          defectCounts[rwaId] = errs
+              .where((e) => !_isResolvedErrorStatus(e.resolutionStatus))
+              .length;
         }
       } else {
         inspection = await LocalDatabaseService.getInspectionById(widget.inspectionId);
@@ -81,7 +93,9 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           final rwaId = j['rwaSystemId'] as int;
           final jId = j['id'] as int;
           final errs = await LocalDatabaseService.getInspectionRwaErrors(jId);
-          defectCounts[rwaId] = errs.length;
+          defectCounts[rwaId] = errs
+              .where((e) => !_isResolvedErrorStatus(e.resolutionStatus))
+              .length;
         }
       }
 

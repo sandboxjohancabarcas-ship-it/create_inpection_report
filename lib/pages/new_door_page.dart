@@ -458,24 +458,42 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
           });
         }
 
-        // Keep database in sync
-        if (_activeDoor != null && _activeDoor!.id != null) {
+        // Keep database in sync (never mutate DB in read-only mode, and never
+        // downgrade an already-inspected door back to 'Pending')
+        if (!_isFormReadOnly && _activeDoor != null && _activeDoor!.id != null) {
           final updatedDoor = _activeDoor!.copyWith(notes: newNotesText);
           _activeDoor = updatedDoor;
           if (widget.isManagerMode) {
+            final statuses = await DatabaseService.getDoorInspectionStatuses(
+                currentInspectionId!);
+            final existingStatus = statuses[updatedDoor.id!];
+            final preservedStatus = (existingStatus != null &&
+                    existingStatus.trim().isNotEmpty &&
+                    existingStatus.trim().toLowerCase() != 'pending')
+                ? existingStatus
+                : (properFunction ? 'Inspected' : 'Pending');
             await DatabaseService.updateDoor(updatedDoor);
             await DatabaseService.updateInspectionDoorStatus(
               inspectionId: currentInspectionId!,
               doorId: updatedDoor.id!,
-              status: properFunction ? 'Inspected' : 'Pending',
+              status: preservedStatus,
               notes: newNotesText,
             );
           } else {
+            final statuses =
+                await LocalDatabaseService.getDoorInspectionStatuses(
+                    currentInspectionId!);
+            final existingStatus = statuses[updatedDoor.id!];
+            final preservedStatus = (existingStatus != null &&
+                    existingStatus.trim().isNotEmpty &&
+                    existingStatus.trim().toLowerCase() != 'pending')
+                ? existingStatus
+                : (properFunction ? 'Inspected' : 'Pending');
             await LocalDatabaseService.updateDoor(updatedDoor);
             await LocalDatabaseService.updateInspectionDoorStatus(
               inspectionId: currentInspectionId!,
               doorId: updatedDoor.id!,
-              status: properFunction ? 'Inspected' : 'Pending',
+              status: preservedStatus,
               notes: newNotesText,
             );
           }
@@ -1324,8 +1342,11 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                 const SizedBox(width: 16),
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: () async {
+                    onPressed: (_isFormReadOnly && _activeDoor == null)
+                        ? null
+                        : () async {
                       if (_activeDoor == null) {
+                        if (_isFormReadOnly) return;
                         if (!await _validateBarcodeUniqueness()) return;
 
                         // Persist new door draft first so errors can be linked to this specific door
@@ -1630,6 +1651,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             // Door number
             TextField(
               controller: doorNumberController,
+              enabled: !_isFormReadOnly,
               decoration: const InputDecoration(labelText: "Türnummer"),
             ),
 
@@ -1697,18 +1719,21 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             // Floor
             TextField(
               controller: floorController,
+              enabled: !_isFormReadOnly,
               decoration: const InputDecoration(labelText: "Geschoss"),
             ),
 
             // Room number
             TextField(
               controller: roomNumberController,
+              enabled: !_isFormReadOnly,
               decoration: const InputDecoration(labelText: "Raumnummer"),
             ),
 
             // Room designation
             TextField(
               controller: roomDesignationController,
+              enabled: !_isFormReadOnly,
               decoration: const InputDecoration(labelText: "Raumbezeichnung"),
             ),
 
@@ -1726,7 +1751,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               items: _getDropdownItems('doorType', doorType)
                   .map((val) => DropdownMenuItem(value: val, child: Text(val)))
                   .toList(),
-              onChanged: (val) => setState(() => doorType = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => doorType = val),
             ),
 
             // Zulassungsnummer (Approval number)
@@ -1760,6 +1787,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             // DoP-Nummer (Leistungserklärung) - Free alphanumeric field
             TextField(
               controller: dopNumberController,
+              enabled: !_isFormReadOnly,
               decoration: const InputDecoration(
                   labelText: "DoP-Nummer (Leistungserklärung)"),
             ),
@@ -1774,16 +1802,20 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                   IconButton(
                     icon: const Icon(Icons.calendar_today),
                     tooltip: 'Jahr auswählen',
-                    onPressed: () async {
-                      final year = await _showYearOnlyPickerDialog(
-                          context, manufactureYear);
-                      if (year != null) {
-                        setState(() => manufactureYear = year);
-                      }
-                    },
+                    onPressed: _isFormReadOnly
+                        ? null
+                        : () async {
+                            final year = await _showYearOnlyPickerDialog(
+                                context, manufactureYear);
+                            if (year != null) {
+                              setState(() => manufactureYear = year);
+                            }
+                          },
                   ),
                   TextButton(
-                    onPressed: () => setState(() => manufactureYear = '?'),
+                    onPressed: _isFormReadOnly
+                        ? null
+                        : () => setState(() => manufactureYear = '?'),
                     child: const Text('? (Unbekannt)'),
                   ),
                 ],
@@ -1798,7 +1830,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                   .map((val) =>
                       DropdownMenuItem(value: val, child: Text(val.toString())))
                   .toList(),
-              onChanged: (val) => setState(() => wingCount = val ?? 1),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => wingCount = val ?? 1),
             ),
 
             // Material
@@ -1808,7 +1842,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               items: _getDropdownItems('material', material)
                   .map((val) => DropdownMenuItem(value: val, child: Text(val)))
                   .toList(),
-              onChanged: (val) => setState(() => material = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => material = val),
             ),
 
             // DIN configuration
@@ -1819,7 +1855,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               items: _getDropdownItems('dinConfiguration', dinConfiguration)
                   .map((val) => DropdownMenuItem(value: val, child: Text(val)))
                   .toList(),
-              onChanged: (val) => setState(() => dinConfiguration = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => dinConfiguration = val),
             ),
 
             // Closer type
@@ -1830,7 +1868,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                   .map((map) => DropdownMenuItem(
                       value: map['value']!, child: Text(map['label']!)))
                   .toList(),
-              onChanged: (val) => setState(() => closerType = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => closerType = val),
             ),
 
             // Closing sequence system
@@ -1843,7 +1883,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                       'closingSequenceSystem', closingSequenceSystem)
                   .map((val) => DropdownMenuItem(value: val, child: Text(val)))
                   .toList(),
-              onChanged: (val) => setState(() => closingSequenceSystem = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => closingSequenceSystem = val),
             ),
 
             // Lock dimensions (Dynamic Combobox / Editable Dropdown)
@@ -1955,30 +1997,34 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                   IconButton(
                     icon: const Icon(Icons.calendar_today),
                     tooltip: 'Datum auswählen',
-                    onPressed: () async {
-                      final initial =
-                          DateTime.tryParse(fsaDriveAcceptanceDate ?? '') ??
-                              DateTime.now();
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: initial,
-                        firstDate: DateTime(1970),
-                        lastDate: DateTime(2100),
-                      );
-                      if (picked != null) {
-                        final formatted =
-                            "${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}";
-                        setState(() => fsaDriveAcceptanceDate = formatted);
-                      }
-                    },
+                    onPressed: _isFormReadOnly
+                        ? null
+                        : () async {
+                            final initial = DateTime.tryParse(
+                                    fsaDriveAcceptanceDate ?? '') ??
+                                DateTime.now();
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: initial,
+                              firstDate: DateTime(1970),
+                              lastDate: DateTime(2100),
+                            );
+                            if (picked != null) {
+                              final formatted =
+                                  "${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}";
+                              setState(() => fsaDriveAcceptanceDate = formatted);
+                            }
+                          },
                   ),
                   if (fsaDriveAcceptanceDate != null &&
                       fsaDriveAcceptanceDate!.isNotEmpty)
                     IconButton(
                       icon: const Icon(Icons.clear),
                       tooltip: 'Datum zurücksetzen',
-                      onPressed: () =>
-                          setState(() => fsaDriveAcceptanceDate = null),
+                      onPressed: _isFormReadOnly
+                          ? null
+                          : () =>
+                              setState(() => fsaDriveAcceptanceDate = null),
                     ),
                 ],
               ),
@@ -1988,28 +2034,34 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             SwitchListTile(
               title: const Text("Türschließer auf Bandseite"),
               value: closerOnHingeSide,
-              onChanged: (val) => setState(() => closerOnHingeSide = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => closerOnHingeSide = val),
             ),
 
             // Lintel height / Closer position on opposite side
             SwitchListTile(
               title: const Text("Türschließer auf Bandgegenseite"),
               value: closerOnOppositeSide,
-              onChanged: (val) => setState(() => closerOnOppositeSide = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => closerOnOppositeSide = val),
             ),
 
             // Lintel height inside over 1m
             SwitchListTile(
               title: const Text("Sturzhöhe auf Bandseite innen über 1m"),
               value: lintelHeightInsideOver1m,
-              onChanged: (val) => setState(() {
-                lintelHeightInsideOver1m = val;
-                if (!val) {
-                  lintelHeightInsideValue = null;
-                } else {
-                  lintelHeightInsideValue ??= '1m';
-                }
-              }),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() {
+                        lintelHeightInsideOver1m = val;
+                        if (!val) {
+                          lintelHeightInsideValue = null;
+                        } else {
+                          lintelHeightInsideValue ??= '1m';
+                        }
+                      }),
             ),
 
             // Dropdown menu for inside lintel height (visible only when lintelHeightInsideOver1m is true)
@@ -2031,8 +2083,10 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                             child: Text(val),
                           ))
                       .toList(),
-                  onChanged: (val) =>
-                      setState(() => lintelHeightInsideValue = val),
+                  onChanged: _isFormReadOnly
+                      ? null
+                      : (val) =>
+                          setState(() => lintelHeightInsideValue = val),
                 ),
               ),
 
@@ -2040,14 +2094,16 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             SwitchListTile(
               title: const Text("Sturzhöhe auf Bandgegenseite außen über 1m"),
               value: lintelHeightOutsideOver1m,
-              onChanged: (val) => setState(() {
-                lintelHeightOutsideOver1m = val;
-                if (!val) {
-                  lintelHeightOutsideValue = null;
-                } else {
-                  lintelHeightOutsideValue ??= '1m';
-                }
-              }),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() {
+                        lintelHeightOutsideOver1m = val;
+                        if (!val) {
+                          lintelHeightOutsideValue = null;
+                        } else {
+                          lintelHeightOutsideValue ??= '1m';
+                        }
+                      }),
             ),
 
             // Dropdown menu for outside lintel height (visible only when lintelHeightOutsideOver1m is true)
@@ -2069,8 +2125,10 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                             child: Text(val),
                           ))
                       .toList(),
-                  onChanged: (val) =>
-                      setState(() => lintelHeightOutsideValue = val),
+                  onChanged: _isFormReadOnly
+                      ? null
+                      : (val) =>
+                          setState(() => lintelHeightOutsideValue = val),
                 ),
               ),
 
@@ -2103,28 +2161,36 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             SwitchListTile(
               title: const Text("Fluchtwegsituation"),
               value: escapeRouteSituation,
-              onChanged: (val) => setState(() => escapeRouteSituation = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => escapeRouteSituation = val),
             ),
 
             // Escape route signage
             SwitchListTile(
               title: const Text("Fluchtwegbeschilderung vorhanden?"),
               value: escapeSignage,
-              onChanged: (val) => setState(() => escapeSignage = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => escapeSignage = val),
             ),
 
             // Blind cylinder
             SwitchListTile(
               title: const Text("Blindzylinder"),
               value: blindCylinder,
-              onChanged: (val) => setState(() => blindCylinder = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => blindCylinder = val),
             ),
 
             // PZ cylinder
             SwitchListTile(
               title: const Text("PZ-Zylinder"),
               value: pzCylinder,
-              onChanged: (val) => setState(() => pzCylinder = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => pzCylinder = val),
             ),
 
             // Fitting type
@@ -2134,7 +2200,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               items: _getDropdownItems('fittingType', fittingType)
                   .map((val) => DropdownMenuItem(value: val, child: Text(val)))
                   .toList(),
-              onChanged: (val) => setState(() => fittingType = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => fittingType = val),
             ),
 
             // Panic function
@@ -2144,22 +2212,27 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               items: _getDropdownItems('panicFunction', panicFunction)
                   .map((val) => DropdownMenuItem(value: val, child: Text(val)))
                   .toList(),
-              onChanged: (val) => setState(() => panicFunction = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => panicFunction = val),
             ),
 
             // Escape direction respected
             SwitchListTile(
               title: const Text("Fluchtrichtung beachtet"),
               value: escapeDirectionRespected,
-              onChanged: (val) =>
-                  setState(() => escapeDirectionRespected = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => escapeDirectionRespected = val),
             ),
 
             // Full panic stand wing
             SwitchListTile(
               title: const Text("Vollpanik-Standflügel"),
               value: fullPanicStandWing,
-              onChanged: (val) => setState(() => fullPanicStandWing = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => fullPanicStandWing = val),
             ),
 
             const SizedBox(height: 20),
@@ -2195,7 +2268,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                 ),
               ),
               value: properFunction,
-              onChanged: (val) => setState(() => properFunction = val),
+              onChanged: _isFormReadOnly
+                  ? null
+                  : (val) => setState(() => properFunction = val),
             ),
             if (!_isFormReadOnly && properFunction && _openErrorCount > 0) ...[
               Padding(

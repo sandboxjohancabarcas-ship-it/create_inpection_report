@@ -4,6 +4,7 @@ import 'dart:ui' show Rect;
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
+import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
 
 class PdfExportService {
@@ -24,7 +25,9 @@ class PdfExportService {
     if (val is num) return val == 1 ? 'X' : '';
     if (val is String) {
       final lower = val.trim().toLowerCase();
-      return (lower == '1' || lower == 'true' || lower == 'ja' || lower == 'x') ? 'X' : '';
+      return (lower == '1' || lower == 'true' || lower == 'ja' || lower == 'x')
+          ? 'X'
+          : '';
     }
     return '';
   }
@@ -35,14 +38,21 @@ class PdfExportService {
     if (val is num) return val == 1 ? 'J' : 'N';
     if (val is String) {
       final lower = val.trim().toLowerCase();
-      return (lower == '1' || lower == 'true' || lower == 'ja' || lower == 'j') ? 'J' : 'N';
+      return (lower == '1' || lower == 'true' || lower == 'ja' || lower == 'j')
+          ? 'J'
+          : 'N';
     }
     return 'N';
   }
 
   static String _formatLintelHeight(dynamic isOver1m, dynamic heightValue) {
     final valStr = heightValue?.toString().trim() ?? '';
-    final bool isTrue = (isOver1m == true || isOver1m == 1 || isOver1m == '1' || isOver1m == 'true' || isOver1m == 'Ja' || isOver1m == 'ja');
+    final bool isTrue = (isOver1m == true ||
+        isOver1m == 1 ||
+        isOver1m == '1' ||
+        isOver1m == 'true' ||
+        isOver1m == 'Ja' ||
+        isOver1m == 'ja');
     if (valStr.isNotEmpty) return valStr;
     if (isTrue) return 'X';
     return '';
@@ -53,8 +63,11 @@ class PdfExportService {
     final s = val.toString().trim();
     if (s.isEmpty || s == 'null') return '';
     return s
-        .replaceAllMapped(RegExp(r'^(\d+)\s*\.\s*(OG|UG)', caseSensitive: false), (m) => '${m[1]}.${m[2]?.toUpperCase()}')
-        .replaceAllMapped(RegExp(r'^(EG|UG|KG|DG)$', caseSensitive: false), (m) => m[1]!.toUpperCase());
+        .replaceAllMapped(
+            RegExp(r'^(\d+)\s*\.\s*(OG|UG)', caseSensitive: false),
+            (m) => '${m[1]}.${m[2]?.toUpperCase()}')
+        .replaceAllMapped(RegExp(r'^(EG|UG|KG|DG)$', caseSensitive: false),
+            (m) => m[1]!.toUpperCase());
   }
 
   static String _wrapText(dynamic val, [int maxLineLength = 26]) {
@@ -95,14 +108,26 @@ class PdfExportService {
   }
 
   /// Exports a single inspection report to a formatted PDF document
-  static Future<File> exportSingleInspectionPdf(int inspectionId, String outputPath) async {
-    final data = await DatabaseService.getSingleInspectionExportData(inspectionId);
+  static Future<File> exportSingleInspectionPdf(
+    int inspectionId,
+    String outputPath, {
+    bool isManagerMode = true,
+  }) async {
+    Map<String, dynamic> data = isManagerMode
+        ? await DatabaseService.getSingleInspectionExportData(inspectionId)
+        : await LocalDatabaseService.getSingleInspectionExportData(
+            inspectionId);
+    if (data.isEmpty && isManagerMode) {
+      data = await LocalDatabaseService.getSingleInspectionExportData(
+          inspectionId);
+    }
     if (data.isEmpty) {
       throw Exception('Inspektionsdaten nicht gefunden.');
     }
 
     final insp = data['inspection'] as Map<String, dynamic>;
-    final doors = List<Map<String, dynamic>>.from(data['doors'] as List<Map<String, dynamic>>);
+    final doors = List<Map<String, dynamic>>.from(
+        data['doors'] as List<Map<String, dynamic>>);
 
     // Sort doors ascending by Pos. (pos)
     doors.sort((a, b) {
@@ -123,7 +148,8 @@ class PdfExportService {
         final desc = (e['errorDesc'] ?? e['description'] ?? '').toString();
         final key = code.isNotEmpty ? code : desc;
         if (key.isNotEmpty) {
-          final label = code.isNotEmpty ? (desc.isNotEmpty ? '$code $desc' : code) : desc;
+          final label =
+              code.isNotEmpty ? (desc.isNotEmpty ? '$code $desc' : code) : desc;
           defectMap[key] = label;
         }
       }
@@ -132,12 +158,15 @@ class PdfExportService {
 
     final document = PdfDocument();
     document.pageSettings.orientation = PdfPageOrientation.landscape;
-    document.pageSettings.margins.all = 12; // Snug margins maximizing usable landscape printable width
+    document.pageSettings.margins.all =
+        12; // Snug margins maximizing usable landscape printable width
     final page = document.pages.add();
     final pageWidth = page.getClientSize().width;
 
-    final PdfFont titleFont = PdfStandardFont(PdfFontFamily.helvetica, 12, style: PdfFontStyle.bold);
-    final PdfFont headerFont = PdfStandardFont(PdfFontFamily.helvetica, 5.5, style: PdfFontStyle.bold);
+    final PdfFont titleFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 12, style: PdfFontStyle.bold);
+    final PdfFont headerFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 5.5, style: PdfFontStyle.bold);
     final PdfFont bodyFont = PdfStandardFont(PdfFontFamily.helvetica, 5);
 
     final centerFormat = PdfStringFormat(
@@ -163,7 +192,8 @@ class PdfExportService {
     );
 
     // Metadata Block
-    final metaText = 'Kunde: ${insp['clientName'] ?? ''} | Objekt: ${insp['objectAddress'] ?? ''} | Datum: ${DateFormatHelper.formatDate(insp['date'])} | Auftragsnr.: ${insp['jobNumber'] ?? ''} | Projekt: ${insp['projectNumber'] ?? ''} | Prüfer: ${insp['inspectorName'] ?? ''}';
+    final metaText =
+        'Kunde: ${insp['clientName'] ?? ''} | Objekt: ${insp['objectAddress'] ?? ''} | Datum: ${DateFormatHelper.formatDate(insp['date'])} | Auftragsnr.: ${insp['jobNumber'] ?? ''} | Projekt: ${insp['projectNumber'] ?? ''} | Prüfer: ${insp['inspectorName'] ?? ''}';
 
     page.graphics.drawString(
       metaText,
@@ -171,11 +201,14 @@ class PdfExportService {
       bounds: Rect.fromLTWH(0, 18, pageWidth, 18),
     );
 
-    final totalCols = 34 + sortedDefectKeys.length + 1; // 34 fixed + defects + 1 for Anmerkung
+    final totalCols = 34 +
+        sortedDefectKeys.length +
+        1; // 34 fixed + defects + 1 for Anmerkung
     final notesColIdx = 34 + sortedDefectKeys.length;
 
     final PdfGrid grid = PdfGrid();
-    grid.style.cellPadding = PdfPaddings(left: 0.6, right: 0.6, top: 1.2, bottom: 1.2);
+    grid.style.cellPadding =
+        PdfPaddings(left: 0.6, right: 0.6, top: 1.2, bottom: 1.2);
 
     grid.columns.add(count: totalCols);
 
@@ -228,22 +261,23 @@ class PdfExportService {
       final wrapped = _wrapText(label, 26);
       wrappedDefectHeaders.add(wrapped);
       for (final line in wrapped.split('\n')) {
-        if (line.trim().length > maxHeaderChars) maxHeaderChars = line.trim().length;
+        if (line.trim().length > maxHeaderChars)
+          maxHeaderChars = line.trim().length;
       }
     }
 
     // Base proportional weights for snug column sizing (matching Excel dynamic widths)
     final Map<int, double> baseColWidths = {
-      0: 16.0,  // Pos.
-      1: 22.0,  // Barcode
-      2: 22.0,  // Tür Nr.
-      3: 18.0,  // Etage
-      4: 16.0,  // Raum Nr.
-      5: 38.0,  // Raumbezeichnung
-      6: 24.0,  // Türtyp
-      7: 22.0,  // Zulassung
-      8: 24.0,  // Hersteller
-      9: 18.0,  // Herstellernr
+      0: 16.0, // Pos.
+      1: 22.0, // Barcode
+      2: 22.0, // Tür Nr.
+      3: 18.0, // Etage
+      4: 16.0, // Raum Nr.
+      5: 38.0, // Raumbezeichnung
+      6: 24.0, // Türtyp
+      7: 22.0, // Zulassung
+      8: 24.0, // Hersteller
+      9: 18.0, // Herstellernr
       10: 18.0, // DoP-Nr
       11: 16.0, // Baujahr
       12: 12.0, // Flügel
@@ -272,7 +306,10 @@ class PdfExportService {
 
     for (int i = 0; i < sortedDefectKeys.length; i++) {
       final lines = wrappedDefectHeaders[i].split('\n');
-      baseColWidths[34 + i] = max(12.0, lines.length * 6.5); // Proportional width for multi-line rotated defect header
+      baseColWidths[34 + i] = max(
+          12.0,
+          lines.length *
+              6.5); // Proportional width for multi-line rotated defect header
     }
     baseColWidths[notesColIdx] = 36.0; // Anmerkung
 
@@ -290,7 +327,8 @@ class PdfExportService {
     final PdfGridRow colHeaderRow = grid.rows.add();
 
     final catBg = PdfSolidBrush(PdfColor(31, 73, 125)); // #1F497D Dark Blue
-    final catFont = PdfStandardFont(PdfFontFamily.helvetica, 5.5, style: PdfFontStyle.bold);
+    final catFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 5.5, style: PdfFontStyle.bold);
     final catBorderPen = PdfPen(PdfColor(31, 73, 125), width: 0.5);
     final whiteCenterFormat = PdfStringFormat(
       alignment: PdfTextAlignment.center,
@@ -302,7 +340,8 @@ class PdfExportService {
       categoryRow.cells[c].style.backgroundBrush = catBg;
       categoryRow.cells[c].style.borders.all = catBorderPen;
       categoryRow.cells[c].style.font = catFont;
-      categoryRow.cells[c].style.textBrush = PdfSolidBrush(PdfColor(255, 255, 255));
+      categoryRow.cells[c].style.textBrush =
+          PdfSolidBrush(PdfColor(255, 255, 255));
       categoryRow.cells[c].style.stringFormat = whiteCenterFormat;
       categoryRow.cells[c].value = '';
     }
@@ -326,7 +365,8 @@ class PdfExportService {
 
     if (sortedDefectKeys.isNotEmpty) {
       categoryRow.cells[34].columnSpan = sortedDefectKeys.length;
-      categoryRow.cells[34].value = 'Mängelhinweise [${insp['jobNumber'] ?? ''}]';
+      categoryRow.cells[34].value =
+          'Mängelhinweise [${insp['jobNumber'] ?? ''}]';
     }
 
     // Notes Col: Anmerkung (single cell, drawn rotated in endCellLayout)
@@ -349,7 +389,8 @@ class PdfExportService {
     ];
 
     for (int c = 0; c < totalCols; c++) {
-      colHeaderRow.cells[c].value = ''; // Clean so default layout does not draw horizontal text
+      colHeaderRow.cells[c].value =
+          ''; // Clean so default layout does not draw horizontal text
       colHeaderRow.cells[c].style.borders.all = headerBorderPen;
       if (c < 34) {
         colHeaderRow.cells[c].style.backgroundBrush = fixedHeaderBg;
@@ -371,22 +412,26 @@ class PdfExportService {
         if (cellIdx == 33) {
           final g = args.graphics;
           g.save();
-          g.translateTransform(bounds.left + (bounds.width / 2) + 1.8, bounds.bottom - 2.5);
+          g.translateTransform(
+              bounds.left + (bounds.width / 2) + 1.8, bounds.bottom - 2.5);
           g.rotateTransform(-90);
           g.drawString(
             'Okay',
-            PdfStandardFont(PdfFontFamily.helvetica, 5.0, style: PdfFontStyle.bold),
+            PdfStandardFont(PdfFontFamily.helvetica, 5.0,
+                style: PdfFontStyle.bold),
             brush: PdfSolidBrush(PdfColor(255, 255, 255)),
           );
           g.restore();
         } else if (cellIdx == notesColIdx) {
           final g = args.graphics;
           g.save();
-          g.translateTransform(bounds.left + (bounds.width / 2) + 1.8, bounds.bottom - 2.5);
+          g.translateTransform(
+              bounds.left + (bounds.width / 2) + 1.8, bounds.bottom - 2.5);
           g.rotateTransform(-90);
           g.drawString(
             'Anmerkung',
-            PdfStandardFont(PdfFontFamily.helvetica, 5.0, style: PdfFontStyle.bold),
+            PdfStandardFont(PdfFontFamily.helvetica, 5.0,
+                style: PdfFontStyle.bold),
             brush: PdfSolidBrush(PdfColor(255, 255, 255)),
           );
           g.restore();
@@ -399,16 +444,20 @@ class PdfExportService {
           final lines = text.split('\n');
           final g = args.graphics;
           final lineSpacing = 5.2;
-          final startOffsetX = bounds.left + (bounds.width / 2) - ((lines.length - 1) * lineSpacing / 2);
+          final startOffsetX = bounds.left +
+              (bounds.width / 2) -
+              ((lines.length - 1) * lineSpacing / 2);
 
           for (int l = 0; l < lines.length; l++) {
             final line = lines[l];
             g.save();
-            g.translateTransform(startOffsetX + (l * lineSpacing) + 1.8, bounds.bottom - 3.0);
+            g.translateTransform(
+                startOffsetX + (l * lineSpacing) + 1.8, bounds.bottom - 3.0);
             g.rotateTransform(-90);
             g.drawString(
               line,
-              PdfStandardFont(PdfFontFamily.helvetica, 4.4, style: PdfFontStyle.bold),
+              PdfStandardFont(PdfFontFamily.helvetica, 4.4,
+                  style: PdfFontStyle.bold),
               brush: PdfSolidBrush(PdfColor(0, 0, 0)),
             );
             g.restore();
@@ -420,9 +469,27 @@ class PdfExportService {
     // ── DATA ROWS ──────────────────────────────────────────────────────────
     int posCounter = 1;
     final Map<String, int> defectTotals = {};
-    final centerCols = {0, 2, 3, 12, 14, 19, 20, 21, 22, 25, 26, 27, 28, 31, 32, 33};
+    final centerCols = {
+      0,
+      2,
+      3,
+      12,
+      14,
+      19,
+      20,
+      21,
+      22,
+      25,
+      26,
+      27,
+      28,
+      31,
+      32,
+      33
+    };
 
-    final rowBorderPen = PdfPen(PdfColor(217, 217, 217), width: 0.5); // #D9D9D9 thin border
+    final rowBorderPen =
+        PdfPen(PdfColor(217, 217, 217), width: 0.5); // #D9D9D9 thin border
     final evenRowBg = PdfSolidBrush(PdfColor(255, 255, 255)); // #FFFFFF
     final oddRowBg = PdfSolidBrush(PdfColor(248, 250, 252)); // #F8FAFC
 
@@ -468,10 +535,28 @@ class PdfExportService {
         d['fsaDriveAcceptanceDate']?.toString() ?? '?',
         _xStr(d['closerOnHingeSide']),
         _xStr(d['closerOnOppositeSide']),
-        _formatLintelHeight(d['lintelHeightInsideOver1m'], d['lintelHeightInsideValue']),
-        _formatLintelHeight(d['lintelHeightOutsideOver1m'], d['lintelHeightOutsideValue']),
-        d['accessControl'] == 1 || d['accessControl'] == true || d['accessControl'] == 'Ja' ? 'Ja' : (d['accessControl'] == 0 || d['accessControl'] == false || d['accessControl'] == 'Nein' ? 'Nein' : (d['accessControl']?.toString() ?? 'Nein')),
-        d['escapeDoorControl'] == 1 || d['escapeDoorControl'] == true || d['escapeDoorControl'] == 'Ja' ? 'Ja' : (d['escapeDoorControl'] == 0 || d['escapeDoorControl'] == false || d['escapeDoorControl'] == 'Nein' ? 'Nein' : (d['escapeDoorControl']?.toString() ?? 'Nein')),
+        _formatLintelHeight(
+            d['lintelHeightInsideOver1m'], d['lintelHeightInsideValue']),
+        _formatLintelHeight(
+            d['lintelHeightOutsideOver1m'], d['lintelHeightOutsideValue']),
+        d['accessControl'] == 1 ||
+                d['accessControl'] == true ||
+                d['accessControl'] == 'Ja'
+            ? 'Ja'
+            : (d['accessControl'] == 0 ||
+                    d['accessControl'] == false ||
+                    d['accessControl'] == 'Nein'
+                ? 'Nein'
+                : (d['accessControl']?.toString() ?? 'Nein')),
+        d['escapeDoorControl'] == 1 ||
+                d['escapeDoorControl'] == true ||
+                d['escapeDoorControl'] == 'Ja'
+            ? 'Ja'
+            : (d['escapeDoorControl'] == 0 ||
+                    d['escapeDoorControl'] == false ||
+                    d['escapeDoorControl'] == 'Nein'
+                ? 'Nein'
+                : (d['escapeDoorControl']?.toString() ?? 'Nein')),
         _xStr(d['escapeRouteSituation']),
         _xStr(d['escapeRouteSignage']),
         _xStr(d['blindCylinder']),
@@ -492,7 +577,8 @@ class PdfExportService {
         if (c == 0 || c == 2 || c == 3) {
           row.cells[c].style.stringFormat = noWrapCenterFormat;
         } else {
-          row.cells[c].style.stringFormat = centerCols.contains(c) ? centerFormat : leftFormat;
+          row.cells[c].style.stringFormat =
+              centerCols.contains(c) ? centerFormat : leftFormat;
         }
       }
 
@@ -556,6 +642,9 @@ class PdfExportService {
     );
 
     final file = File(outputPath);
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
     final List<int> bytes = await document.save();
     document.dispose();
     await file.writeAsBytes(bytes);
@@ -563,20 +652,26 @@ class PdfExportService {
   }
 
   /// Exports lifetime history of a single door ("Tür-Akte") into a PDF dossier
-  static Future<File> exportDoorHistoryPdf(Map<String, dynamic> historyData, String outputPath) async {
+  static Future<File> exportDoorHistoryPdf(
+      Map<String, dynamic> historyData, String outputPath) async {
     final doorObj = historyData['door'];
     final Map<String, dynamic> door = (doorObj is Door)
         ? doorObj.toMap()
         : (doorObj is Map<String, dynamic> ? doorObj : {});
 
-    final historyItems = historyData['historyItems'] as List<dynamic>? ?? historyData['inspections'] as List<dynamic>? ?? [];
+    final historyItems = historyData['historyItems'] as List<dynamic>? ??
+        historyData['inspections'] as List<dynamic>? ??
+        [];
 
     final document = PdfDocument();
     final page = document.pages.add();
 
-    final PdfFont titleFont = PdfStandardFont(PdfFontFamily.helvetica, 16, style: PdfFontStyle.bold);
-    final PdfFont subTitleFont = PdfStandardFont(PdfFontFamily.helvetica, 12, style: PdfFontStyle.bold);
-    final PdfFont headerFont = PdfStandardFont(PdfFontFamily.helvetica, 10, style: PdfFontStyle.bold);
+    final PdfFont titleFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 16, style: PdfFontStyle.bold);
+    final PdfFont subTitleFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 12, style: PdfFontStyle.bold);
+    final PdfFont headerFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 10, style: PdfFontStyle.bold);
     final PdfFont bodyFont = PdfStandardFont(PdfFontFamily.helvetica, 8);
 
     // Title
@@ -592,7 +687,8 @@ class PdfExportService {
     final String doorNum = (door['doorNumber'] ?? '').toString();
 
     // Door Info Card with All Door Properties
-    final doorSpecsText = 'Barcode: $alias  |  Alias: $provAlias  |  Türnummer: $doorNum  |  Pos: ${door['pos'] ?? 0}\n'
+    final doorSpecsText =
+        'Barcode: $alias  |  Alias: $provAlias  |  Türnummer: $doorNum  |  Pos: ${door['pos'] ?? 0}\n'
         'Geschoss: ${_formatFloor(door['floor'])}  |  Raumnr.: ${door['roomNumber'] ?? ''}  |  Raum: ${door['roomDesignation'] ?? ''}\n'
         'Türart: ${door['doorType'] ?? ''}  |  Flügelanzahl: ${door['wingCount'] ?? 1}  |  Material: ${door['material'] ?? ''}  |  Hersteller: ${door['manufacturer'] ?? ''}\n'
         'Zulassungs-Nr.: ${door['approvalNumber'] ?? ''}  |  Hersteller-Nr.: ${door['manufacturerNumber'] ?? ''}  |  DoP-Nr.: ${door['dopNumber'] ?? ''}  |  Baujahr: ${door['manufactureYear'] ?? ''}\n'
@@ -630,28 +726,38 @@ class PdfExportService {
 
     for (int i = 0; i < headerRow.cells.count; i++) {
       headerRow.cells[i].style.font = headerFont;
-      headerRow.cells[i].style.backgroundBrush = PdfSolidBrush(PdfColor(230, 245, 233));
+      headerRow.cells[i].style.backgroundBrush =
+          PdfSolidBrush(PdfColor(230, 245, 233));
     }
 
     for (final item in historyItems) {
       final PdfGridRow row = grid.rows.add();
-      final insp = item is Map ? (item['inspection'] as Map<String, dynamic>? ?? item) : <String, dynamic>{};
-      final errors = item is Map ? (item['errors'] as List<dynamic>? ?? []) : [];
-      final errorSummary = errors.map((e) {
-        if (e is Map) {
-          final code = e['errorCode'] ?? e['code'] ?? '';
-          final desc = e['catalogDescription'] ?? e['description'] ?? '';
-          return '$code: $desc';
-        }
-        return '';
-      }).where((s) => s.isNotEmpty).join('\n');
+      final insp = item is Map
+          ? (item['inspection'] as Map<String, dynamic>? ?? item)
+          : <String, dynamic>{};
+      final errors =
+          item is Map ? (item['errors'] as List<dynamic>? ?? []) : [];
+      final errorSummary = errors
+          .map((e) {
+            if (e is Map) {
+              final code = e['errorCode'] ?? e['code'] ?? '';
+              final desc = e['catalogDescription'] ?? e['description'] ?? '';
+              return '$code: $desc';
+            }
+            return '';
+          })
+          .where((s) => s.isNotEmpty)
+          .join('\n');
 
       row.cells[0].value = DateFormatHelper.formatDate(insp['date']);
       row.cells[1].value = (insp['clientName'] ?? '').toString();
       row.cells[2].value = (insp['jobNumber'] ?? '').toString();
-      row.cells[3].value = (insp['junctionStatus'] ?? insp['status'] ?? '').toString();
-      row.cells[4].value = errorSummary.isEmpty ? 'Mängelfrei (Grün)' : errorSummary;
-      row.cells[5].value = (insp['junctionNotes'] ?? insp['notes'] ?? '').toString();
+      row.cells[3].value =
+          (insp['junctionStatus'] ?? insp['status'] ?? '').toString();
+      row.cells[4].value =
+          errorSummary.isEmpty ? 'Mängelfrei (Grün)' : errorSummary;
+      row.cells[5].value =
+          (insp['junctionNotes'] ?? insp['notes'] ?? '').toString();
 
       for (int i = 0; i < row.cells.count; i++) {
         row.cells[i].style.font = bodyFont;
@@ -660,14 +766,17 @@ class PdfExportService {
 
     grid.draw(
       page: page,
-      bounds: Rect.fromLTWH(0, 185, page.getClientSize().width, page.getClientSize().height - 195),
+      bounds: Rect.fromLTWH(0, 185, page.getClientSize().width,
+          page.getClientSize().height - 195),
     );
 
     final file = File(outputPath);
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
     final List<int> bytes = await document.save();
     document.dispose();
     await file.writeAsBytes(bytes);
     return file;
   }
 }
-
