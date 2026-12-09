@@ -4,6 +4,7 @@ import '../models/door.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../widgets/master_portal_home_button.dart';
+import '../utils/error_status_helper.dart';
 
 /// Single Door History View ("Tür-Akte" / Patient Clinical Record)
 /// Displays the master technical specs, health status badge,
@@ -657,7 +658,8 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
                         final String severity = (e['severity'] ?? 'medium').toLowerCase();
                         final String resStatus = (e['resolutionStatus'] ?? 'open').toLowerCase();
 
-                        final bool isResolved = resStatus == 'resolved' || resStatus == 'beholfen';
+                        final bool isResolved =
+                            ErrorStatusHelper.isResolved(resStatus);
 
                         return Container(
                           margin: const EdgeInsets.only(bottom: 6),
