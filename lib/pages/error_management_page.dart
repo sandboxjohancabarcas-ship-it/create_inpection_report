@@ -9,6 +9,7 @@ import 'package:wartungstool/services/catalog_integrity_service.dart';
 import '../widgets/master_portal_home_button.dart';
 import '../widgets/full_screen_photo_viewer.dart';
 import '../utils/photo_name_helper.dart';
+import '../utils/error_status_helper.dart';
 
 class ErrorManagementPage extends StatefulWidget {
   final int doorId;
@@ -2141,36 +2142,37 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                                 trailing: widget.isReadOnly
                                     ? null
                                     : PopupMenuButton<String>(
-                                  onSelected: (value) {
-                                    if (value == 'edit') {
-                                      _showEditDialog(error);
-                                    } else if (value == 'delete') {
-                                      _deleteError(error);
-                                    }
-                                  },
-                                  itemBuilder: (context) => [
-                                    PopupMenuItem(
-                                      value: 'edit',
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.edit),
-                                          SizedBox(width: 8),
-                                          Text('Bearbeiten'),
+                                        onSelected: (value) {
+                                          if (value == 'edit') {
+                                            _showEditDialog(error);
+                                          } else if (value == 'delete') {
+                                            _deleteError(error);
+                                          }
+                                        },
+                                        itemBuilder: (context) => [
+                                          PopupMenuItem(
+                                            value: 'edit',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.edit),
+                                                SizedBox(width: 8),
+                                                Text('Bearbeiten'),
+                                              ],
+                                            ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'delete',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.delete,
+                                                    color: Colors.red),
+                                                SizedBox(width: 8),
+                                                Text('Löschen'),
+                                              ],
+                                            ),
+                                          ),
                                         ],
                                       ),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'delete',
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.delete, color: Colors.red),
-                                          SizedBox(width: 8),
-                                          Text('Löschen'),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
                                 onTap: () => _showErrorDetails(error),
                               ),
                             );
@@ -2586,10 +2588,29 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                           ),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8),
-                            child: Image.memory(
-                              base64Decode(photoBase64),
-                              fit: BoxFit.cover,
-                              cacheWidth: 120, // performance optimization
+                            child: Builder(
+                              builder: (_) {
+                                final decoded =
+                                    ErrorStatusHelper.tryDecodePhotoBase64(
+                                        photoBase64);
+                                if (decoded == null) {
+                                  return Container(
+                                    color: Colors.grey.shade200,
+                                    child: Icon(Icons.broken_image,
+                                        color: Colors.grey.shade600, size: 24),
+                                  );
+                                }
+                                return Image.memory(
+                                  decoded,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 120, // performance optimization
+                                  errorBuilder: (_, __, ___) => Container(
+                                    color: Colors.grey.shade200,
+                                    child: Icon(Icons.broken_image,
+                                        color: Colors.grey.shade600, size: 24),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ),

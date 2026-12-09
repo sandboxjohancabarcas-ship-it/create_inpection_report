@@ -183,7 +183,11 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
     ) ?? false;
 
     if (!confirm) return;
-    await LocalDatabaseService.deleteDoors(_selectedDoorIds.toList());
+    if (widget.isManagerMode) {
+      await DatabaseService.deleteDoors(_selectedDoorIds.toList());
+    } else {
+      await LocalDatabaseService.deleteDoors(_selectedDoorIds.toList());
+    }
     _loadDoors();
   }
 
