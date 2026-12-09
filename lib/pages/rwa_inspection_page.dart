@@ -73,8 +73,19 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   final Map<String, TextEditingController> _annotationControllers = {};
 
   bool _isDbLocked = false;
-  bool get _isFormReadOnly => widget.isReadOnly || _isDbLocked;
+  bool get _isFormReadOnly =>
+      widget.isReadOnly || (!widget.isManagerMode && _isDbLocked);
   bool get _canSave => !_isFormReadOnly;
+
+  bool _isResolvedErrorStatus(String? status) {
+    final normalized = (status ?? '').trim().toLowerCase();
+    return normalized == 'resolved' ||
+        normalized == 'gelöst' ||
+        normalized == 'geloest' ||
+        normalized == 'behoben' ||
+        normalized == 'beholfen' ||
+        normalized == 'erledigt';
+  }
 
   @override
   void initState() {
@@ -203,7 +214,8 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         _damperSpec = system.damperSpec.isNotEmpty ? system.damperSpec : RwaOptionsService.getDefault('dampers');
       }
 
-      final bool effectiveReadOnly = widget.isReadOnly || isLockedInDb;
+      final bool effectiveReadOnly =
+          widget.isReadOnly || (!widget.isManagerMode && isLockedInDb);
 
       // 3. Find or create junction (NEVER mutate DB when read-only / locked)
       final j = junctions
@@ -273,8 +285,11 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         }
       }
 
+      final activeErrors = errors
+          .where((err) => !_isResolvedErrorStatus(err.resolutionStatus))
+          .toList();
       final counts = <String, int>{};
-      for (final err in errors) {
+      for (final err in activeErrors) {
         counts[err.settingName] = (counts[err.settingName] ?? 0) + 1;
       }
 
@@ -291,7 +306,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
           _inspectionRwaId = junctionId;
           _settings = loadedSettings;
           _defectCountBySetting = counts;
-          _totalDefects = errors.length;
+          _totalDefects = activeErrors.length;
           _isLoading = false;
         });
       }
@@ -316,15 +331,18 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         errors = await LocalDatabaseService.getInspectionRwaErrors(junctionId);
       }
 
+      final activeErrors = errors
+          .where((err) => !_isResolvedErrorStatus(err.resolutionStatus))
+          .toList();
       final counts = <String, int>{};
-      for (final err in errors) {
+      for (final err in activeErrors) {
         counts[err.settingName] = (counts[err.settingName] ?? 0) + 1;
       }
 
       if (mounted) {
         setState(() {
           _defectCountBySetting = counts;
-          _totalDefects = errors.length;
+          _totalDefects = activeErrors.length;
         });
       }
     } catch (_) {}
