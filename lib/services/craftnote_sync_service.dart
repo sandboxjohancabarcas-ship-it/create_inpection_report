@@ -558,6 +558,7 @@ class CraftnoteSyncService {
     required CraftnoteFile file,
     bool isManagerMode = false,
   }) async {
+    File? downloadedFile;
     try {
       if (!file.isSqliteDatabase && !file.name.toLowerCase().endsWith('.db')) {
         return CraftnoteImportResult(
@@ -568,10 +569,17 @@ class CraftnoteSyncService {
       }
 
       final tempDir = await getTemporaryDirectory();
+      final rawBase = p.basename(file.name.replaceAll('\\', '/'));
+      final safeName = rawBase
+          .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+          .replaceAll(RegExp(r'^\.+'), '');
+      final effectiveName =
+          safeName.isEmpty ? 'package.db' : safeName;
       final tempPath = p.join(
         tempDir.path,
-        'cn_import_${DateTime.now().millisecondsSinceEpoch}_${file.name}',
+        'cn_import_${DateTime.now().millisecondsSinceEpoch}_$effectiveName',
       );
+      downloadedFile = File(tempPath);
 
       // Download file from Craftnote
       await apiService.downloadFile(
@@ -579,7 +587,6 @@ class CraftnoteSyncService {
         tempPath,
       );
 
-      final downloadedFile = File(tempPath);
       if (!await downloadedFile.exists() ||
           await downloadedFile.length() == 0) {
         return const CraftnoteImportResult(
@@ -673,6 +680,12 @@ class CraftnoteSyncService {
         message: 'Fehler beim Importieren aus Craftnote: $e',
         error: e,
       );
+    } finally {
+      try {
+        if (downloadedFile != null && await downloadedFile.exists()) {
+          await downloadedFile.delete();
+        }
+      } catch (_) {}
     }
   }
 
