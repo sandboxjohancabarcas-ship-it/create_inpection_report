@@ -52,6 +52,7 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
   final TextEditingController _searchController = TextEditingController();
   String? _inspectionDate;
   bool _isEditable = true;
+  bool _isLocked = false;
   Timer? _snackBarDismissTimer;
 
   @override
@@ -100,6 +101,10 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
 
     _inspectionDate = inspData?['date']?.toString();
     final isLocked = inspData?['isLocked'];
+    _isLocked = InspectionYearUtils.isInspectionLocked(
+      isLocked,
+      _inspectionDate,
+    );
     _isEditable = InspectionYearUtils.isEditable(
       isManagerMode: widget.isManagerMode,
       dateValue: _inspectionDate,
@@ -111,15 +116,21 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
         [widget.inspectionId],
         query: _searchController.text,
       );
-      errorSummaries = await DatabaseService.getWindowErrorSummariesForInspection(widget.inspectionId);
-      statuses = await DatabaseService.getWindowInspectionStatuses(widget.inspectionId);
+      errorSummaries =
+          await DatabaseService.getWindowErrorSummariesForInspection(
+              widget.inspectionId);
+      statuses = await DatabaseService.getWindowInspectionStatuses(
+          widget.inspectionId);
     } else {
       windows = await LocalDatabaseService.getWindowsByInspectionIds(
         [widget.inspectionId],
         query: _searchController.text,
       );
-      errorSummaries = await LocalDatabaseService.getWindowErrorSummariesForInspection(widget.inspectionId);
-      statuses = await LocalDatabaseService.getWindowInspectionStatuses(widget.inspectionId);
+      errorSummaries =
+          await LocalDatabaseService.getWindowErrorSummariesForInspection(
+              widget.inspectionId);
+      statuses = await LocalDatabaseService.getWindowInspectionStatuses(
+          widget.inspectionId);
     }
 
     if (mounted) {
@@ -134,9 +145,15 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
 
   bool _isWindowInspected(Window window) {
     if (window.id == null) return false;
-    final status = (_windowInspectionStatuses[window.id] ?? '').trim().toLowerCase();
+    final status =
+        (_windowInspectionStatuses[window.id] ?? '').trim().toLowerCase();
     return status == 'inspected' ||
         status == 'geprüft' ||
+        status == 'in ordnung' ||
+        status == 'mängel' ||
+        status == 'maengel' ||
+        status == 'ok' ||
+        status == 'defects' ||
         status == 'completed' ||
         status == 'passed' ||
         status == 'failed' ||
@@ -159,23 +176,31 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     if (!_isEditable) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Fenster in gesperrten Aufträgen können nicht gelöscht werden.'),
+          content: Text(
+              'Fenster in gesperrten Aufträgen können nicht gelöscht werden.'),
           backgroundColor: Colors.orange,
         ),
       );
       return;
     }
     final bool confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Löschen bestätigen'),
-        content: Text('${_selectedWindowIds.length} Fenster unwiderruflich löschen?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Löschen', style: TextStyle(color: Colors.red))),
-        ],
-      ),
-    ) ?? false;
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Löschen bestätigen'),
+            content: Text(
+                '${_selectedWindowIds.length} Fenster unwiderruflich löschen?'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Abbrechen')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Löschen',
+                      style: TextStyle(color: Colors.red))),
+            ],
+          ),
+        ) ??
+        false;
 
     if (!confirm) return;
     if (widget.isManagerMode) {
@@ -217,7 +242,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 ? 'Fenster ${window.windowNumber} als "Offen" (nicht geprüft) markiert.'
                 : 'Fenster ${window.windowNumber} als "Geprüft" markiert.',
           ),
-          backgroundColor: isCurrentlyInspected ? Colors.orange.shade800 : Colors.teal.shade700,
+          backgroundColor: isCurrentlyInspected
+              ? Colors.orange.shade800
+              : Colors.teal.shade700,
           action: SnackBarAction(
             label: 'Rückgängig',
             textColor: Colors.white,
@@ -263,7 +290,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 ? '$count Fenster als "Geprüft" markiert.'
                 : '$count Fenster als "Offen" (nicht geprüft) markiert.',
           ),
-          backgroundColor: isInspected ? Colors.teal.shade700 : Colors.orange.shade800,
+          backgroundColor:
+              isInspected ? Colors.teal.shade700 : Colors.orange.shade800,
         ),
       );
       setState(() => _selectedWindowIds.clear());
@@ -272,12 +300,14 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
   }
 
   Future<void> _handleScanBarcode() async {
-    final scanned = await BarcodeScannerDialog.show(context, title: 'Barcode / QR-Code scannen');
+    final scanned = await BarcodeScannerDialog.show(context,
+        title: 'Barcode / QR-Code scannen');
     if (scanned == null || scanned.trim().isEmpty) return;
 
     final token = scanned.trim().toLowerCase();
     final match = _windows.where((w) {
-      final aliasMatch = w.windowAlias?.toLowerCase() == token || w.provisionalAlias?.toLowerCase() == token;
+      final aliasMatch = w.windowAlias?.toLowerCase() == token ||
+          w.provisionalAlias?.toLowerCase() == token;
       final numMatch = w.windowNumber.toLowerCase() == token;
       return aliasMatch || numMatch;
     }).firstOrNull;
@@ -289,7 +319,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
       if (!_isEditable) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Kein Fenster mit Barcode/Nummer "$scanned" in diesem Auftrag gefunden.'),
+            content: Text(
+                'Kein Fenster mit Barcode/Nummer "$scanned" in diesem Auftrag gefunden.'),
             backgroundColor: Colors.orange,
           ),
         );
@@ -300,7 +331,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Barcode nicht zugeordnet'),
-          content: Text('Der gescannte Barcode "$scanned" konnte keinem Fenster in diesem Auftrag zugeordnet werden.\n\nWas möchten Sie tun?'),
+          content: Text(
+              'Der gescannte Barcode "$scanned" konnte keinem Fenster in diesem Auftrag zugeordnet werden.\n\nWas möchten Sie tun?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, 'cancel'),
@@ -352,7 +384,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
               return ListTile(
                 leading: const Icon(Icons.window_outlined, color: Colors.teal),
                 title: Text('Fenster ${window.windowNumber}'),
-                subtitle: Text('Aktueller Alias: ${window.windowAlias ?? "Keiner"}\n${window.floor} | ${window.roomDesignation}'),
+                subtitle: Text(
+                    'Aktueller Alias: ${window.windowAlias ?? "Keiner"}\n${window.floor} | ${window.roomDesignation}'),
                 onTap: () async {
                   Navigator.pop(context);
                   await _updateWindowAlias(window, scannedAlias);
@@ -362,7 +395,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Abbrechen')),
         ],
       ),
     );
@@ -373,15 +408,20 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     if (window.id == null || !_isEditable || cleanAlias.isEmpty) return;
 
     final existingWindow = widget.isManagerMode
-        ? await DatabaseService.findWindowByBarcode(cleanAlias, excludeWindowId: window.id)
-        : await LocalDatabaseService.findWindowByBarcode(cleanAlias, excludeWindowId: window.id);
+        ? await DatabaseService.findWindowByBarcode(cleanAlias,
+            excludeWindowId: window.id)
+        : await LocalDatabaseService.findWindowByBarcode(cleanAlias,
+            excludeWindowId: window.id);
 
     if (existingWindow != null) {
       if (mounted) {
-        final winDesc = existingWindow.windowNumber.isNotEmpty ? existingWindow.windowNumber : 'ID ${existingWindow.id}';
+        final winDesc = existingWindow.windowNumber.isNotEmpty
+            ? existingWindow.windowNumber
+            : 'ID ${existingWindow.id}';
         final locationInfo = [
           if (existingWindow.floor.isNotEmpty) existingWindow.floor,
-          if (existingWindow.roomDesignation.isNotEmpty) existingWindow.roomDesignation,
+          if (existingWindow.roomDesignation.isNotEmpty)
+            existingWindow.roomDesignation,
         ].join(', ');
         final locationText = locationInfo.isNotEmpty ? ' ($locationInfo)' : '';
 
@@ -390,7 +430,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           builder: (ctx) => AlertDialog(
             title: const Row(
               children: [
-                Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 28),
+                Icon(Icons.warning_amber_rounded,
+                    color: Colors.orange, size: 28),
                 SizedBox(width: 8),
                 Text('Barcode bereits vergeben'),
               ],
@@ -420,7 +461,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Neuer Barcode "$cleanAlias" für Fenster ${window.windowNumber} gespeichert.'),
+          content: Text(
+              'Neuer Barcode "$cleanAlias" für Fenster ${window.windowNumber} gespeichert.'),
           backgroundColor: Colors.green,
         ),
       );
@@ -429,7 +471,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
   }
 
   void _showWindowNotesPopUp(Window window) {
-    final notesText = window.notes.isNotEmpty ? window.notes : '(Keine Notizen erfasst)';
+    final notesText =
+        window.notes.isNotEmpty ? window.notes : '(Keine Notizen erfasst)';
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -442,7 +485,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 color: Colors.teal.shade50,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(Icons.note_alt_outlined, color: Colors.teal.shade800, size: 24),
+              child: Icon(Icons.note_alt_outlined,
+                  color: Colors.teal.shade800, size: 24),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -450,7 +494,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Fenster ${window.windowNumber} - Notizen & Mängel',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold)),
                   Text('Barcode: ${window.windowAlias ?? "Kein Alias"}',
                       style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 ],
@@ -499,10 +544,12 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
       );
 
       final tempDir = Directory.systemTemp;
-      final fileName = 'Fensterliste_${widget.title.replaceAll(' ', '_')}_${DateTime.now().millisecondsSinceEpoch}.xlsx';
+      final fileName =
+          'Fensterliste_${widget.title.replaceAll(' ', '_')}_${DateTime.now().millisecondsSinceEpoch}.xlsx';
       final outputPath = '${tempDir.path}/$fileName';
 
-      final exportedFile = await ExcelExportService.exportSingleWindowInspection(
+      final exportedFile =
+          await ExcelExportService.exportSingleWindowInspection(
         widget.inspectionId,
         outputPath,
         isManagerMode: widget.isManagerMode,
@@ -517,13 +564,17 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
 
       if (savedPath != null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Excel erfolgreich exportiert: $savedPath'), backgroundColor: Colors.green),
+          SnackBar(
+              content: Text('Excel erfolgreich exportiert: $savedPath'),
+              backgroundColor: Colors.green),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Fehler beim Excel-Export: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Fehler beim Excel-Export: $e'),
+              backgroundColor: Colors.red),
         );
       }
     }
@@ -588,7 +639,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       messenger.showSnackBar(
-        const SnackBar(content: Text('Fenster-Auftrag wird an Craftnote übertragen...')),
+        const SnackBar(
+            content: Text('Fenster-Auftrag wird an Craftnote übertragen...')),
       );
       final res = await CraftnoteSyncService().completeAndUploadFromLocalDb(
         inspectionId: widget.inspectionId,
@@ -611,7 +663,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
               Text(
                 res.isQueuedOffline
                     ? 'Offline eingereiht'
-                    : (res.success ? 'Export erfolgreich' : 'Export fehlgeschlagen'),
+                    : (res.success
+                        ? 'Export erfolgreich'
+                        : 'Export fehlgeschlagen'),
               ),
             ],
           ),
@@ -646,23 +700,33 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
-            color: raffstoreOk ? Colors.blue.shade50 : Colors.deepOrange.shade50,
+            color:
+                raffstoreOk ? Colors.blue.shade50 : Colors.deepOrange.shade50,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: raffstoreOk ? Colors.blue.shade300 : Colors.deepOrange.shade300),
+            border: Border.all(
+                color: raffstoreOk
+                    ? Colors.blue.shade300
+                    : Colors.deepOrange.shade300),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                raffstoreOk ? Icons.blinds_closed : Icons.blinds_closed_outlined,
+                raffstoreOk
+                    ? Icons.blinds_closed
+                    : Icons.blinds_closed_outlined,
                 size: 13,
-                color: raffstoreOk ? Colors.blue.shade800 : Colors.deepOrange.shade800,
+                color: raffstoreOk
+                    ? Colors.blue.shade800
+                    : Colors.deepOrange.shade800,
               ),
               const SizedBox(width: 4),
               Text(
                 raffstoreOk ? 'Raffstore i.O.' : 'Raffstore Defekt',
                 style: TextStyle(
-                  color: raffstoreOk ? Colors.blue.shade800 : Colors.deepOrange.shade800,
+                  color: raffstoreOk
+                      ? Colors.blue.shade800
+                      : Colors.deepOrange.shade800,
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
                 ),
@@ -714,7 +778,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.published_with_changes, size: 14, color: Colors.orange.shade800),
+              Icon(Icons.published_with_changes,
+                  size: 14, color: Colors.orange.shade800),
               const SizedBox(width: 4),
               Text(
                 'Teilweise behoben (${summary.resolvedDefects}/${summary.defectCount})',
@@ -798,20 +863,24 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
   Widget _buildInspectionStatusBadge(Window window, bool isInspected) {
     return Tooltip(
       message: _isEditable
-          ? (isInspected ? 'Klicken: Status auf "Offen" (nicht geprüft) zurücksetzen' : 'Klicken: Als "Geprüft" markieren')
+          ? (isInspected
+              ? 'Klicken: Status auf "Offen" (nicht geprüft) zurücksetzen'
+              : 'Klicken: Als "Geprüft" markieren')
           : (isInspected ? 'Geprüft' : 'Offen'),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: _isEditable ? () => _toggleWindowInspectionStatus(window) : null,
+          onTap:
+              _isEditable ? () => _toggleWindowInspectionStatus(window) : null,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
               color: isInspected ? Colors.teal.shade50 : Colors.orange.shade50,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: isInspected ? Colors.teal.shade400 : Colors.orange.shade300,
+                color:
+                    isInspected ? Colors.teal.shade400 : Colors.orange.shade300,
               ),
             ),
             child: Row(
@@ -820,13 +889,17 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 Icon(
                   isInspected ? Icons.check_circle : Icons.hourglass_top,
                   size: 12,
-                  color: isInspected ? Colors.teal.shade800 : Colors.orange.shade900,
+                  color: isInspected
+                      ? Colors.teal.shade800
+                      : Colors.orange.shade900,
                 ),
                 const SizedBox(width: 4),
                 Text(
                   isInspected ? 'Geprüft' : 'Offen',
                   style: TextStyle(
-                    color: isInspected ? Colors.teal.shade800 : Colors.orange.shade900,
+                    color: isInspected
+                        ? Colors.teal.shade800
+                        : Colors.orange.shade900,
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
                   ),
@@ -836,7 +909,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                   Icon(
                     Icons.sync_alt,
                     size: 10,
-                    color: isInspected ? Colors.teal.shade700 : Colors.orange.shade800,
+                    color: isInspected
+                        ? Colors.teal.shade700
+                        : Colors.orange.shade800,
                   ),
                 ],
               ],
@@ -847,7 +922,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     );
   }
 
-  Widget _buildLeadingIcon(Window window, DoorErrorSummary summary, bool isSelected, bool isSelectionMode, int windowId) {
+  Widget _buildLeadingIcon(Window window, DoorErrorSummary summary,
+      bool isSelected, bool isSelectionMode, int windowId) {
     if (isSelectionMode) {
       return Checkbox(
         value: isSelected,
@@ -860,7 +936,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
       if (!isInspected) {
         return CircleAvatar(
           backgroundColor: Colors.grey.shade100,
-          child: Icon(Icons.hourglass_empty, color: Colors.grey.shade600, size: 20),
+          child: Icon(Icons.hourglass_empty,
+              color: Colors.grey.shade600, size: 20),
         );
       }
     }
@@ -907,30 +984,42 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Flexible(child: Text(widget.title, overflow: TextOverflow.ellipsis)),
+                      Flexible(
+                          child: Text(widget.title,
+                              overflow: TextOverflow.ellipsis)),
                       const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: _isEditable ? Colors.green.shade50 : Colors.red.shade50,
-                          border: Border.all(color: _isEditable ? Colors.green.shade300 : Colors.red.shade300),
+                          color: !_isLocked
+                              ? Colors.green.shade50
+                              : Colors.red.shade50,
+                          border: Border.all(
+                              color: !_isLocked
+                                  ? Colors.green.shade300
+                                  : Colors.red.shade300),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              _isEditable ? Icons.lock_open : Icons.lock,
+                              !_isLocked ? Icons.lock_open : Icons.lock,
                               size: 10,
-                              color: _isEditable ? Colors.green.shade900 : Colors.red.shade900,
+                              color: !_isLocked
+                                  ? Colors.green.shade900
+                                  : Colors.red.shade900,
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              _isEditable ? 'Freigegeben' : 'Gesperrt',
+                              !_isLocked ? 'Freigegeben' : 'Gesperrt',
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
-                                color: _isEditable ? Colors.green.shade900 : Colors.red.shade900,
+                                color: !_isLocked
+                                    ? Colors.green.shade900
+                                    : Colors.red.shade900,
                               ),
                             ),
                           ],
@@ -940,7 +1029,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                   ),
                   Text(
                     'ID: ${widget.inspectionId} • ${_windows.length} Fenster',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal),
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.normal),
                   ),
                 ],
               ),
@@ -965,14 +1055,15 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 if (widget.isManagerMode)
                   IconButton(
                     icon: Icon(
-                      _isEditable ? Icons.lock_open : Icons.lock,
-                      color: _isEditable ? Colors.green : Colors.red,
+                      !_isLocked ? Icons.lock_open : Icons.lock,
+                      color: !_isLocked ? Colors.green : Colors.red,
                     ),
-                    tooltip: _isEditable
+                    tooltip: !_isLocked
                         ? 'Auftrag sperren (für Inspektor sperren)'
                         : 'Auftrag entsperren (für Inspektor freigeben)',
                     onPressed: () async {
-                      await DatabaseService.setInspectionLockStatus(widget.inspectionId, _isEditable);
+                      await DatabaseService.setInspectionLockStatus(
+                          widget.inspectionId, !_isLocked);
                       _loadWindows();
                     },
                   ),
@@ -997,15 +1088,19 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                     },
                   ),
                 IconButton(
-                  icon: const Icon(Icons.photo_library_outlined, color: Colors.teal),
+                  icon: const Icon(Icons.photo_library_outlined,
+                      color: Colors.teal),
                   tooltip: 'Alle Fotos dieses Auftrags exportieren',
                   onPressed: () async {
                     final messenger = ScaffoldMessenger.of(context);
                     try {
                       messenger.showSnackBar(
-                        const SnackBar(content: Text('Fotos werden vorbereitet und exportiert...')),
+                        const SnackBar(
+                            content: Text(
+                                'Fotos werden vorbereitet und exportiert...')),
                       );
-                      final result = await PhotoExportService.exportInspectionPhotos(
+                      final result =
+                          await PhotoExportService.exportInspectionPhotos(
                         inspectionId: widget.inspectionId,
                         isManagerMode: widget.isManagerMode,
                       );
@@ -1017,7 +1112,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                                   ? '${result.totalPhotos} Foto(s) exportiert nach:\n${result.outputDirectory}'
                                   : 'Keine Fotos in diesem Auftrag vorhanden.',
                             ),
-                            backgroundColor: result.totalPhotos > 0 ? Colors.green : Colors.orange,
+                            backgroundColor: result.totalPhotos > 0
+                                ? Colors.green
+                                : Colors.orange,
                             duration: const Duration(seconds: 5),
                           ),
                         );
@@ -1025,14 +1122,17 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                     } catch (e) {
                       if (mounted) {
                         messenger.showSnackBar(
-                          SnackBar(content: Text('Fehler beim Foto-Export: $e'), backgroundColor: Colors.red),
+                          SnackBar(
+                              content: Text('Fehler beim Foto-Export: $e'),
+                              backgroundColor: Colors.red),
                         );
                       }
                     }
                   },
                 ),
                 IconButton(
-                  icon: const Icon(Icons.table_chart_outlined, color: Colors.teal),
+                  icon: const Icon(Icons.table_chart_outlined,
+                      color: Colors.teal),
                   tooltip: 'Excel exportieren',
                   onPressed: _exportToExcel,
                 ),
@@ -1076,7 +1176,10 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                   Expanded(
                     child: Text(
                       'Gesperrte Inspektion: Im Lesemodus. Inspektoren können gesperrte Inspektionen nicht bearbeiten.',
-                      style: TextStyle(fontSize: 13, color: Colors.orange.shade900, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.orange.shade900,
+                          fontWeight: FontWeight.bold),
                     ),
                   ),
                 ],
@@ -1087,7 +1190,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
               padding: const EdgeInsets.fromLTRB(12.0, 12.0, 12.0, 6.0),
               child: TextField(
                 controller: _searchController,
-                style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                style:
+                    TextStyle(color: Theme.of(context).colorScheme.onSurface),
                 decoration: InputDecoration(
                   labelText: 'Fenster durchsuchen',
                   hintText: 'Fensternummer, Raum, Bezeichnung oder Fehler...',
@@ -1104,7 +1208,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
                 onChanged: (value) => _loadWindows(),
               ),
@@ -1115,7 +1220,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
             Builder(
               builder: (context) {
                 final totalCount = _windows.length;
-                final inspectedCount = _windows.where((w) => _isWindowInspected(w)).length;
+                final inspectedCount =
+                    _windows.where((w) => _isWindowInspected(w)).length;
                 final pendingCount = totalCount - inspectedCount;
 
                 int totalJobDefects = 0;
@@ -1130,7 +1236,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
 
                 for (final w in _windows) {
                   final s = _errorSummaries[w.id] ??
-                      const DoorErrorSummary(totalErrors: 0, openErrors: 0, resolvedErrors: 0);
+                      const DoorErrorSummary(
+                          totalErrors: 0, openErrors: 0, resolvedErrors: 0);
                   totalJobDefects += s.defectCount;
                   resolvedJobDefects += s.resolvedDefects;
                   totalJobNotices += s.noticeCount;
@@ -1149,15 +1256,24 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 }
 
                 final openJobDefects = totalJobDefects - resolvedJobDefects;
-                final progress = totalCount > 0 ? (inspectedCount / totalCount) : 0.0;
+                final progress =
+                    totalCount > 0 ? (inspectedCount / totalCount) : 0.0;
 
                 return Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  margin:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withValues(alpha: 0.35),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.2)),
+                    border: Border.all(
+                        color: Theme.of(context)
+                            .dividerColor
+                            .withValues(alpha: 0.2)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1169,32 +1285,46 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                           Row(
                             children: [
                               Icon(
-                                inspectedCount == totalCount ? Icons.task_alt : Icons.pending_actions,
+                                inspectedCount == totalCount
+                                    ? Icons.task_alt
+                                    : Icons.pending_actions,
                                 size: 18,
-                                color: inspectedCount == totalCount ? Colors.teal.shade700 : Colors.teal.shade900,
+                                color: inspectedCount == totalCount
+                                    ? Colors.teal.shade700
+                                    : Colors.teal.shade900,
                               ),
                               const SizedBox(width: 6),
                               Text(
                                 'Prüffortschritt: $inspectedCount von $totalCount Fenstern geprüft (${(progress * 100).toInt()}%)',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 13),
                               ),
                             ],
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
                             decoration: BoxDecoration(
-                              color: pendingCount == 0 ? Colors.teal.shade50 : Colors.orange.shade50,
+                              color: pendingCount == 0
+                                  ? Colors.teal.shade50
+                                  : Colors.orange.shade50,
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(
-                                color: pendingCount == 0 ? Colors.teal.shade300 : Colors.orange.shade300,
+                                color: pendingCount == 0
+                                    ? Colors.teal.shade300
+                                    : Colors.orange.shade300,
                               ),
                             ),
                             child: Text(
-                              pendingCount == 0 ? 'Alle geprüft' : '$pendingCount ungeprüft',
+                              pendingCount == 0
+                                  ? 'Alle geprüft'
+                                  : '$pendingCount ungeprüft',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,
-                                color: pendingCount == 0 ? Colors.teal.shade900 : Colors.orange.shade900,
+                                color: pendingCount == 0
+                                    ? Colors.teal.shade900
+                                    : Colors.orange.shade900,
                               ),
                             ),
                           ),
@@ -1209,7 +1339,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                           minHeight: 6,
                           backgroundColor: Colors.grey.shade200,
                           valueColor: AlwaysStoppedAnimation<Color>(
-                            inspectedCount == totalCount ? Colors.teal : Colors.teal.shade600,
+                            inspectedCount == totalCount
+                                ? Colors.teal
+                                : Colors.teal.shade600,
                           ),
                         ),
                       ),
@@ -1222,16 +1354,19 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
                               color: Colors.blueGrey.shade50,
                               borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.blueGrey.shade200),
+                              border:
+                                  Border.all(color: Colors.blueGrey.shade200),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.build_circle_outlined, size: 13, color: Colors.blueGrey.shade800),
+                                Icon(Icons.build_circle_outlined,
+                                    size: 13, color: Colors.blueGrey.shade800),
                                 const SizedBox(width: 4),
                                 Text(
                                   'Mängel gesamt: $totalJobDefects',
@@ -1244,7 +1379,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                             ),
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
                               color: Colors.teal.shade50,
                               borderRadius: BorderRadius.circular(8),
@@ -1253,7 +1389,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.check_circle, size: 13, color: Colors.teal.shade800),
+                                Icon(Icons.check_circle,
+                                    size: 13, color: Colors.teal.shade800),
                                 const SizedBox(width: 4),
                                 Text(
                                   'Behoben: $resolvedJobDefects',
@@ -1266,32 +1403,42 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                             ),
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: openJobDefects > 0 ? Colors.red.shade50 : Colors.grey.shade100,
+                              color: openJobDefects > 0
+                                  ? Colors.red.shade50
+                                  : Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
-                                  color: openJobDefects > 0 ? Colors.red.shade300 : Colors.grey.shade300),
+                                  color: openJobDefects > 0
+                                      ? Colors.red.shade300
+                                      : Colors.grey.shade300),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(Icons.error_outline,
                                     size: 13,
-                                    color: openJobDefects > 0 ? Colors.red.shade800 : Colors.grey.shade700),
+                                    color: openJobDefects > 0
+                                        ? Colors.red.shade800
+                                        : Colors.grey.shade700),
                                 const SizedBox(width: 4),
                                 Text(
                                   'Offen: $openJobDefects',
                                   style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.bold,
-                                      color: openJobDefects > 0 ? Colors.red.shade900 : Colors.grey.shade800),
+                                      color: openJobDefects > 0
+                                          ? Colors.red.shade900
+                                          : Colors.grey.shade800),
                                 ),
                               ],
                             ),
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
                               color: Colors.amber.shade50,
                               borderRadius: BorderRadius.circular(8),
@@ -1300,7 +1447,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.info_outline, size: 13, color: Colors.amber.shade900),
+                                Icon(Icons.info_outline,
+                                    size: 13, color: Colors.amber.shade900),
                                 const SizedBox(width: 4),
                                 Text(
                                   'Hinweise: $totalJobNotices',
@@ -1324,92 +1472,117 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                             ChoiceChip(
                               label: Text('Fenster gesamt ($totalCount)'),
                               selected: _filter == InspectionWindowFilter.all,
-                              onSelected: (_) => setState(() => _filter = InspectionWindowFilter.all),
+                              onSelected: (_) => setState(
+                                  () => _filter = InspectionWindowFilter.all),
                             ),
                             const SizedBox(width: 6),
                             ChoiceChip(
                               avatar: Icon(Icons.check_circle,
                                   size: 14,
-                                  color: _filter == InspectionWindowFilter.inspected
+                                  color: _filter ==
+                                          InspectionWindowFilter.inspected
                                       ? Colors.white
                                       : Colors.teal.shade700),
                               label: Text('Geprüft ($inspectedCount)'),
-                              selected: _filter == InspectionWindowFilter.inspected,
+                              selected:
+                                  _filter == InspectionWindowFilter.inspected,
                               selectedColor: Colors.teal.shade700,
-                              onSelected: (_) => setState(() => _filter = InspectionWindowFilter.inspected),
+                              onSelected: (_) => setState(() =>
+                                  _filter = InspectionWindowFilter.inspected),
                             ),
                             const SizedBox(width: 6),
                             ChoiceChip(
                               avatar: Icon(Icons.hourglass_top,
                                   size: 14,
-                                  color: _filter == InspectionWindowFilter.pending
-                                      ? Colors.white
-                                      : Colors.orange.shade800),
+                                  color:
+                                      _filter == InspectionWindowFilter.pending
+                                          ? Colors.white
+                                          : Colors.orange.shade800),
                               label: Text('Ungeprüft ($pendingCount)'),
-                              selected: _filter == InspectionWindowFilter.pending,
+                              selected:
+                                  _filter == InspectionWindowFilter.pending,
                               selectedColor: Colors.orange.shade800,
-                              onSelected: (_) => setState(() => _filter = InspectionWindowFilter.pending),
+                              onSelected: (_) => setState(() =>
+                                  _filter = InspectionWindowFilter.pending),
                             ),
                             const SizedBox(width: 6),
                             ChoiceChip(
                               avatar: Icon(Icons.error,
                                   size: 14,
-                                  color: _filter == InspectionWindowFilter.openDefects
+                                  color: _filter ==
+                                          InspectionWindowFilter.openDefects
                                       ? Colors.white
                                       : Colors.red.shade700),
-                              label: Text('Offene Mängel ($windowsWithOpenDefects)'),
-                              selected: _filter == InspectionWindowFilter.openDefects,
+                              label: Text(
+                                  'Offene Mängel ($windowsWithOpenDefects)'),
+                              selected:
+                                  _filter == InspectionWindowFilter.openDefects,
                               selectedColor: Colors.red.shade700,
-                              onSelected: (_) => setState(() => _filter = InspectionWindowFilter.openDefects),
+                              onSelected: (_) => setState(() =>
+                                  _filter = InspectionWindowFilter.openDefects),
                             ),
                             const SizedBox(width: 6),
                             ChoiceChip(
                               avatar: Icon(Icons.published_with_changes,
                                   size: 14,
-                                  color: _filter == InspectionWindowFilter.partiallyResolved
+                                  color: _filter ==
+                                          InspectionWindowFilter
+                                              .partiallyResolved
                                       ? Colors.white
                                       : Colors.orange.shade800),
-                              label: Text('Teil-behoben ($windowsPartiallyResolved)'),
-                              selected: _filter == InspectionWindowFilter.partiallyResolved,
+                              label: Text(
+                                  'Teil-behoben ($windowsPartiallyResolved)'),
+                              selected: _filter ==
+                                  InspectionWindowFilter.partiallyResolved,
                               selectedColor: Colors.orange.shade800,
-                              onSelected: (_) =>
-                                  setState(() => _filter = InspectionWindowFilter.partiallyResolved),
+                              onSelected: (_) => setState(() => _filter =
+                                  InspectionWindowFilter.partiallyResolved),
                             ),
                             const SizedBox(width: 6),
                             ChoiceChip(
                               avatar: Icon(Icons.task_alt,
                                   size: 14,
-                                  color: _filter == InspectionWindowFilter.fullyResolved
+                                  color: _filter ==
+                                          InspectionWindowFilter.fullyResolved
                                       ? Colors.white
                                       : Colors.teal.shade700),
                               label: Text('Behoben ($windowsFullyResolved)'),
-                              selected: _filter == InspectionWindowFilter.fullyResolved,
+                              selected: _filter ==
+                                  InspectionWindowFilter.fullyResolved,
                               selectedColor: Colors.teal.shade700,
-                              onSelected: (_) => setState(() => _filter = InspectionWindowFilter.fullyResolved),
+                              onSelected: (_) => setState(() => _filter =
+                                  InspectionWindowFilter.fullyResolved),
                             ),
                             const SizedBox(width: 6),
                             ChoiceChip(
                               avatar: Icon(Icons.info_outline,
                                   size: 14,
-                                  color: _filter == InspectionWindowFilter.noticesOnly
+                                  color: _filter ==
+                                          InspectionWindowFilter.noticesOnly
                                       ? Colors.white
                                       : Colors.amber.shade900),
                               label: Text('Nur Hinweise ($windowsNoticesOnly)'),
-                              selected: _filter == InspectionWindowFilter.noticesOnly,
+                              selected:
+                                  _filter == InspectionWindowFilter.noticesOnly,
                               selectedColor: Colors.amber.shade900,
-                              onSelected: (_) => setState(() => _filter = InspectionWindowFilter.noticesOnly),
+                              onSelected: (_) => setState(() =>
+                                  _filter = InspectionWindowFilter.noticesOnly),
                             ),
                             const SizedBox(width: 6),
                             ChoiceChip(
                               avatar: Icon(Icons.check_circle_outline,
                                   size: 14,
-                                  color: _filter == InspectionWindowFilter.errorFree
+                                  color: _filter ==
+                                          InspectionWindowFilter.errorFree
                                       ? Colors.white
                                       : Colors.teal.shade800),
-                              label: Text('Mängelfrei ($windowsErrorFreeCount)'),
-                              selected: _filter == InspectionWindowFilter.errorFree,
+                              label:
+                                  Text('Mängelfrei ($windowsErrorFreeCount)'),
+                              selected:
+                                  _filter == InspectionWindowFilter.errorFree,
                               selectedColor: Colors.teal.shade800,
-                              onSelected: (_) => setState(() => _filter = InspectionWindowFilter.errorFree),
+                              onSelected: (_) => setState(() =>
+                                  _filter = InspectionWindowFilter.errorFree),
                             ),
                           ],
                         ),
@@ -1427,28 +1600,39 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 : Builder(
                     builder: (context) {
                       final displayWindows = _windows.where((window) {
-                        if (_filter == InspectionWindowFilter.inspected && !_isWindowInspected(window)) {
+                        if (_filter == InspectionWindowFilter.inspected &&
+                            !_isWindowInspected(window)) {
                           return false;
                         }
-                        if (_filter == InspectionWindowFilter.pending && _isWindowInspected(window)) {
+                        if (_filter == InspectionWindowFilter.pending &&
+                            _isWindowInspected(window)) {
                           return false;
                         }
                         final summary = _errorSummaries[window.id] ??
-                            const DoorErrorSummary(totalErrors: 0, openErrors: 0, resolvedErrors: 0);
+                            const DoorErrorSummary(
+                                totalErrors: 0,
+                                openErrors: 0,
+                                resolvedErrors: 0);
                         if (_filter == InspectionWindowFilter.openDefects) {
-                          if (!(summary.openDefects > 0 && summary.resolvedDefects == 0)) return false;
+                          if (!(summary.openDefects > 0 &&
+                              summary.resolvedDefects == 0)) return false;
                         }
-                        if (_filter == InspectionWindowFilter.partiallyResolved) {
-                          if (!(summary.openDefects > 0 && summary.resolvedDefects > 0)) return false;
+                        if (_filter ==
+                            InspectionWindowFilter.partiallyResolved) {
+                          if (!(summary.openDefects > 0 &&
+                              summary.resolvedDefects > 0)) return false;
                         }
                         if (_filter == InspectionWindowFilter.fullyResolved) {
-                          if (!(summary.openDefects == 0 && summary.resolvedDefects > 0)) return false;
+                          if (!(summary.openDefects == 0 &&
+                              summary.resolvedDefects > 0)) return false;
                         }
                         if (_filter == InspectionWindowFilter.noticesOnly) {
-                          if (!(summary.defectCount == 0 && summary.noticeCount > 0)) return false;
+                          if (!(summary.defectCount == 0 &&
+                              summary.noticeCount > 0)) return false;
                         }
                         if (_filter == InspectionWindowFilter.errorFree) {
-                          if (!_isWindowInspected(window) || summary.totalErrors > 0) return false;
+                          if (!_isWindowInspected(window) ||
+                              summary.totalErrors > 0) return false;
                         }
                         return true;
                       }).toList();
@@ -1456,42 +1640,58 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                       if (displayWindows.isEmpty) {
                         return Center(
                           child: Text(
-                            _searchController.text.isNotEmpty || _filter != InspectionWindowFilter.all
+                            _searchController.text.isNotEmpty ||
+                                    _filter != InspectionWindowFilter.all
                                 ? 'Keine passenden Fenster gefunden'
                                 : 'Keine Fenster in diesem Auftrag gefunden',
-                            style: TextStyle(fontSize: 15, color: Colors.grey.shade600),
+                            style: TextStyle(
+                                fontSize: 15, color: Colors.grey.shade600),
                           ),
                         );
                       }
 
                       return ListView.builder(
-                        key: PageStorageKey('inspection_windows_${widget.inspectionId}'),
+                        key: PageStorageKey(
+                            'inspection_windows_${widget.inspectionId}'),
                         itemCount: displayWindows.length,
                         itemBuilder: (context, index) {
                           final window = displayWindows[index];
-                          final isSelected = _selectedWindowIds.contains(window.id);
-                          final isInspected = !widget.isManagerMode && _isWindowInspected(window);
+                          final isSelected =
+                              _selectedWindowIds.contains(window.id);
+                          final isInspected = !widget.isManagerMode &&
+                              _isWindowInspected(window);
                           final summary = _errorSummaries[window.id] ??
-                              const DoorErrorSummary(totalErrors: 0, openErrors: 0, resolvedErrors: 0);
+                              const DoorErrorSummary(
+                                  totalErrors: 0,
+                                  openErrors: 0,
+                                  resolvedErrors: 0);
 
                           return Card(
                             color: isSelected
                                 ? Colors.teal.shade50
-                                : (isInspected ? Colors.teal.shade50.withValues(alpha: 0.15) : null),
-                            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                : (isInspected
+                                    ? Colors.teal.shade50
+                                        .withValues(alpha: 0.15)
+                                    : null),
+                            margin: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 6),
                             elevation: isInspected ? 2 : 1,
                             shape: RoundedRectangleBorder(
                               side: BorderSide(
                                 color: isSelected
                                     ? Colors.teal.shade400
-                                    : (isInspected ? Colors.teal.shade300 : Colors.grey.shade200),
-                                width: isSelected ? 2.0 : (isInspected ? 1.5 : 1.0),
+                                    : (isInspected
+                                        ? Colors.teal.shade300
+                                        : Colors.grey.shade200),
+                                width: isSelected
+                                    ? 2.0
+                                    : (isInspected ? 1.5 : 1.0),
                               ),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: ListTile(
-                              leading: _buildLeadingIcon(
-                                  window, summary, isSelected, isSelectionMode, window.id!),
+                              leading: _buildLeadingIcon(window, summary,
+                                  isSelected, isSelectionMode, window.id!),
                               title: Row(
                                 children: [
                                   Expanded(
@@ -1500,16 +1700,20 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                                       children: [
                                         Text(
                                           'Fenster ${window.windowNumber}',
-                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15),
                                         ),
                                         if (!widget.isManagerMode) ...[
                                           const SizedBox(width: 8),
-                                          _buildInspectionStatusBadge(window, isInspected),
+                                          _buildInspectionStatusBadge(
+                                              window, isInspected),
                                         ],
                                       ],
                                     ),
                                   ),
-                                  if (!isSelectionMode) _buildErrorStatusBadge(summary, window),
+                                  if (!isSelectionMode)
+                                    _buildErrorStatusBadge(summary, window),
                                 ],
                               ),
                               subtitle: Padding(
@@ -1523,10 +1727,14 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                                   : Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        if (!widget.isManagerMode && _isEditable)
+                                        if (!widget.isManagerMode &&
+                                            _isEditable)
                                           IconButton(
                                             icon: Icon(
-                                              isInspected ? Icons.check_circle : Icons.radio_button_unchecked,
+                                              isInspected
+                                                  ? Icons.check_circle
+                                                  : Icons
+                                                      .radio_button_unchecked,
                                               color: isInspected
                                                   ? Colors.teal.shade700
                                                   : Colors.orange.shade800,
@@ -1535,37 +1743,54 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                                             tooltip: isInspected
                                                 ? 'Als "Offen" (nicht geprüft) markieren'
                                                 : 'Als "Geprüft" markieren',
-                                            onPressed: () => _toggleWindowInspectionStatus(window),
+                                            onPressed: () =>
+                                                _toggleWindowInspectionStatus(
+                                                    window),
                                           ),
                                         if (window.notes.isNotEmpty)
                                           IconButton(
-                                            icon: const Icon(Icons.note_alt_outlined,
-                                                color: Colors.teal, size: 20),
-                                            tooltip: 'Notizen & Mängel anzeigen',
-                                            onPressed: () => _showWindowNotesPopUp(window),
+                                            icon: const Icon(
+                                                Icons.note_alt_outlined,
+                                                color: Colors.teal,
+                                                size: 20),
+                                            tooltip:
+                                                'Notizen & Mängel anzeigen',
+                                            onPressed: () =>
+                                                _showWindowNotesPopUp(window),
                                           ),
                                         PopupMenuButton<String>(
-                                          icon: const Icon(Icons.more_vert, size: 20, color: Colors.grey),
+                                          icon: const Icon(Icons.more_vert,
+                                              size: 20, color: Colors.grey),
                                           tooltip: 'Weitere Optionen',
                                           onSelected: (value) async {
                                             if (value == 'history') {
                                               Navigator.push(
                                                 context,
                                                 MaterialPageRoute(
-                                                  builder: (_) => WindowHistoryPage(
+                                                  builder: (_) =>
+                                                      WindowHistoryPage(
                                                     windowId: window.id,
-                                                    windowAlias: window.windowAlias,
-                                                    isManagerMode: widget.isManagerMode,
+                                                    windowAlias:
+                                                        window.windowAlias,
+                                                    isManagerMode:
+                                                        widget.isManagerMode,
                                                   ),
                                                 ),
                                               );
-                                            } else if (value == 'barcode' && _isEditable) {
-                                              final scanned = await BarcodeScannerDialog.show(
+                                            } else if (value == 'barcode' &&
+                                                _isEditable) {
+                                              final scanned =
+                                                  await BarcodeScannerDialog
+                                                      .show(
                                                 context,
-                                                title: 'Neuen Barcode für Fenster ${window.windowNumber} scannen',
+                                                title:
+                                                    'Neuen Barcode für Fenster ${window.windowNumber} scannen',
                                               );
-                                              if (scanned != null && scanned.isNotEmpty && mounted) {
-                                                await _updateWindowAlias(window, scanned);
+                                              if (scanned != null &&
+                                                  scanned.isNotEmpty &&
+                                                  mounted) {
+                                                await _updateWindowAlias(
+                                                    window, scanned);
                                               }
                                             }
                                           },
@@ -1574,9 +1799,12 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                                               value: 'history',
                                               child: Row(
                                                 children: [
-                                                  Icon(Icons.history_edu, color: Colors.blueGrey, size: 18),
+                                                  Icon(Icons.history_edu,
+                                                      color: Colors.blueGrey,
+                                                      size: 18),
                                                   SizedBox(width: 8),
-                                                  Text('Fenster-Akte & Historie'),
+                                                  Text(
+                                                      'Fenster-Akte & Historie'),
                                                 ],
                                               ),
                                             ),
@@ -1586,15 +1814,18 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                                                 child: Row(
                                                   children: [
                                                     Icon(Icons.qr_code_scanner,
-                                                        color: Colors.teal, size: 18),
+                                                        color: Colors.teal,
+                                                        size: 18),
                                                     SizedBox(width: 8),
-                                                    Text('Barcode scannen & zuweisen'),
+                                                    Text(
+                                                        'Barcode scannen & zuweisen'),
                                                   ],
                                                 ),
                                               ),
                                           ],
                                         ),
-                                        const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
+                                        const Icon(Icons.chevron_right,
+                                            color: Colors.grey, size: 20),
                                       ],
                                     ),
                               onTap: () async {
@@ -1622,7 +1853,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 children: [
                   IconButton(
                     onPressed: (!_isEditable) ? null : _handleDeleteWindows,
-                    icon: Icon(Icons.delete_outline, color: _isEditable ? Colors.red : Colors.grey),
+                    icon: Icon(Icons.delete_outline,
+                        color: _isEditable ? Colors.red : Colors.grey),
                     tooltip: 'Löschen',
                   ),
                   if (_isEditable) ...[
@@ -1630,27 +1862,31 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                     TextButton.icon(
                       onPressed: () => _handleBatchSetStatus('Inspected'),
                       icon: const Icon(Icons.check_circle, color: Colors.teal),
-                      label: const Text('Als Geprüft', style: TextStyle(color: Colors.teal)),
+                      label: const Text('Als Geprüft',
+                          style: TextStyle(color: Colors.teal)),
                     ),
                     const VerticalDivider(),
                     TextButton.icon(
                       onPressed: () => _handleBatchSetStatus('Pending'),
-                      icon: const Icon(Icons.hourglass_empty, color: Colors.orange),
-                      label: const Text('Als Offen', style: TextStyle(color: Colors.orange)),
+                      icon: const Icon(Icons.hourglass_empty,
+                          color: Colors.orange),
+                      label: const Text('Als Offen',
+                          style: TextStyle(color: Colors.orange)),
                     ),
                   ],
                 ],
               ),
             ),
-      floatingActionButton: (widget.isManagerMode || isSelectionMode || !_isEditable)
-          ? null
-          : FloatingActionButton(
-              heroTag: 'fab_inspection_windows',
-              tooltip: 'Neues Fenster hinzufügen',
-              backgroundColor: Colors.teal,
-              onPressed: () => _openWindowDetails(null),
-              child: const Icon(Icons.add, color: Colors.white),
-            ),
+      floatingActionButton:
+          (widget.isManagerMode || isSelectionMode || !_isEditable)
+              ? null
+              : FloatingActionButton(
+                  heroTag: 'fab_inspection_windows',
+                  tooltip: 'Neues Fenster hinzufügen',
+                  backgroundColor: Colors.teal,
+                  onPressed: () => _openWindowDetails(null),
+                  child: const Icon(Icons.add, color: Colors.white),
+                ),
     );
   }
 }

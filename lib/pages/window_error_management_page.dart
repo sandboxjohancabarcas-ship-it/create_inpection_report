@@ -842,14 +842,15 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                             children: [
                                               CircleAvatar(
                                                 radius: 16,
-                                                backgroundColor:
-                                                    isErrNotice
-                                                        ? Colors.amber.shade100
-                                                        : Colors.blue.shade100,
+                                                backgroundColor: isErrNotice
+                                                    ? Colors.amber.shade100
+                                                    : Colors.blue.shade100,
                                                 child: Text(
                                                   err.code.isNotEmpty
                                                       ? err.code.split('.')[0]
-                                                      : (isErrNotice ? 'H' : 'W'),
+                                                      : (isErrNotice
+                                                          ? 'H'
+                                                          : 'W'),
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.bold,
@@ -869,34 +870,53 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                                       children: [
                                                         Text(
                                                           err.code,
-                                                          style: const TextStyle(
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .bold,
-                                                              fontSize: 13),
+                                                          style:
+                                                              const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                  fontSize: 13),
                                                         ),
                                                         const SizedBox(
                                                             width: 8),
                                                         if (isErrNotice) ...[
                                                           Container(
-                                                            padding: const EdgeInsets.symmetric(
-                                                                horizontal: 6, vertical: 1),
-                                                            decoration: BoxDecoration(
-                                                              color: Colors.amber.shade100,
-                                                              borderRadius: BorderRadius.circular(4),
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                                    horizontal:
+                                                                        6,
+                                                                    vertical:
+                                                                        1),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: Colors
+                                                                  .amber
+                                                                  .shade100,
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          4),
                                                               border: Border.all(
-                                                                  color: Colors.amber.shade400),
+                                                                  color: Colors
+                                                                      .amber
+                                                                      .shade400),
                                                             ),
                                                             child: Text(
                                                               'Hinweis',
                                                               style: TextStyle(
                                                                 fontSize: 10,
-                                                                color: Colors.amber.shade900,
-                                                                fontWeight: FontWeight.bold,
+                                                                color: Colors
+                                                                    .amber
+                                                                    .shade900,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
                                                               ),
                                                             ),
                                                           ),
-                                                          const SizedBox(width: 6),
+                                                          const SizedBox(
+                                                              width: 6),
                                                         ],
                                                         Container(
                                                           padding:
@@ -907,24 +927,32 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                                           decoration:
                                                               BoxDecoration(
                                                             color: isErrNotice
-                                                                ? Colors.amber.shade50
-                                                                : Colors.blue.shade50,
+                                                                ? Colors.amber
+                                                                    .shade50
+                                                                : Colors.blue
+                                                                    .shade50,
                                                             borderRadius:
                                                                 BorderRadius
                                                                     .circular(
                                                                         4),
                                                             border: Border.all(
                                                                 color: isErrNotice
-                                                                    ? Colors.amber.shade300
-                                                                    : Colors.blue.shade200),
+                                                                    ? Colors
+                                                                        .amber
+                                                                        .shade300
+                                                                    : Colors
+                                                                        .blue
+                                                                        .shade200),
                                                           ),
                                                           child: Text(
                                                             err.category,
                                                             style: TextStyle(
                                                               fontSize: 11,
                                                               color: isErrNotice
-                                                                  ? Colors.amber.shade900
-                                                                  : Colors.blue.shade800,
+                                                                  ? Colors.amber
+                                                                      .shade900
+                                                                  : Colors.blue
+                                                                      .shade800,
                                                               fontWeight:
                                                                   FontWeight
                                                                       .w500,
@@ -941,12 +969,12 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                                                   vertical: 1),
                                                           decoration:
                                                               BoxDecoration(
-                                                            color:
-                                                                _getSeverityColor(
-                                                                        err.severity)
-                                                                    .withValues(
-                                                                        alpha:
-                                                                            0.15),
+                                                            color: _getSeverityColor(
+                                                                    err
+                                                                        .severity)
+                                                                .withValues(
+                                                                    alpha:
+                                                                        0.15),
                                                             borderRadius:
                                                                 BorderRadius
                                                                     .circular(
@@ -960,9 +988,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                                               fontWeight:
                                                                   FontWeight
                                                                       .bold,
-                                                              color:
-                                                                  _getSeverityColor(
-                                                                      err.severity),
+                                                              color: _getSeverityColor(
+                                                                  err.severity),
                                                             ),
                                                           ),
                                                         ),
@@ -1023,9 +1050,13 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                             return Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: isSelNotice ? Colors.amber.shade50 : Colors.green.shade50,
+                                color: isSelNotice
+                                    ? Colors.amber.shade50
+                                    : Colors.green.shade50,
                                 border: Border.all(
-                                    color: isSelNotice ? Colors.amber.shade400 : Colors.green.shade300,
+                                    color: isSelNotice
+                                        ? Colors.amber.shade400
+                                        : Colors.green.shade300,
                                     width: 1.5),
                                 borderRadius: BorderRadius.circular(8),
                               ),
@@ -1035,16 +1066,24 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                   Row(
                                     children: [
                                       Icon(
-                                        isSelNotice ? Icons.info_outline : Icons.check_circle,
-                                        color: isSelNotice ? Colors.amber.shade900 : Colors.green,
+                                        isSelNotice
+                                            ? Icons.info_outline
+                                            : Icons.check_circle,
+                                        color: isSelNotice
+                                            ? Colors.amber.shade900
+                                            : Colors.green,
                                         size: 22,
                                       ),
                                       const SizedBox(width: 8),
                                       Text(
-                                        isSelNotice ? 'Ausgewählter Hinweis:' : 'Ausgewählter Mangel:',
+                                        isSelNotice
+                                            ? 'Ausgewählter Hinweis:'
+                                            : 'Ausgewählter Mangel:',
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
-                                          color: isSelNotice ? Colors.amber.shade900 : Colors.green.shade900,
+                                          color: isSelNotice
+                                              ? Colors.amber.shade900
+                                              : Colors.green.shade900,
                                           fontSize: 14,
                                         ),
                                       ),
@@ -1052,93 +1091,104 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                       OutlinedButton.icon(
                                         onPressed: () => dialogSetState(
                                             () => selectedError = null),
-                                        icon:
-                                            const Icon(Icons.swap_horiz, size: 16),
-                                        label: Text(isSelNotice ? 'Anderen Hinweis wählen' : 'Anderen Mangel wählen'),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 4),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const Divider(),
-                              Row(
-                                children: [
-                                  Text(
-                                    selectedError!.code,
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 15),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  if (isSelNotice) ...[
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.amber.shade100,
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(color: Colors.amber.shade400),
-                                      ),
-                                      child: Text(
-                                        'Hinweis',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.amber.shade900,
-                                          fontWeight: FontWeight.bold,
+                                        icon: const Icon(Icons.swap_horiz,
+                                            size: 16),
+                                        label: Text(isSelNotice
+                                            ? 'Anderen Hinweis wählen'
+                                            : 'Anderen Mangel wählen'),
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 4),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                  ],
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isSelNotice ? Colors.amber.shade100 : Colors.blue.shade100,
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      selectedError!.category,
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          color: isSelNotice ? Colors.amber.shade900 : Colors.blue.shade900,
-                                          fontWeight: FontWeight.w600),
-                                    ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: _getSeverityColor(selectedSeverity)
-                                          .withValues(alpha: 0.2),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      _getSeverityDisplay(selectedSeverity),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color:
-                                            _getSeverityColor(selectedSeverity),
+                                  const Divider(),
+                                  Row(
+                                    children: [
+                                      Text(
+                                        selectedError!.code,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 15),
                                       ),
-                                    ),
+                                      const SizedBox(width: 8),
+                                      if (isSelNotice) ...[
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.amber.shade100,
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                            border: Border.all(
+                                                color: Colors.amber.shade400),
+                                          ),
+                                          child: Text(
+                                            'Hinweis',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.amber.shade900,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                      ],
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: isSelNotice
+                                              ? Colors.amber.shade100
+                                              : Colors.blue.shade100,
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          selectedError!.category,
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              color: isSelNotice
+                                                  ? Colors.amber.shade900
+                                                  : Colors.blue.shade900,
+                                              fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: _getSeverityColor(
+                                                  selectedSeverity)
+                                              .withValues(alpha: 0.2),
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          _getSeverityDisplay(selectedSeverity),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: _getSeverityColor(
+                                                selectedSeverity),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
+                                  const SizedBox(height: 6),
+                                  Text(selectedError!.description,
+                                      style: const TextStyle(fontSize: 13)),
                                 ],
                               ),
-                              const SizedBox(height: 6),
-                              Text(selectedError!.description,
-                                  style: const TextStyle(fontSize: 13)),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
+                            );
+                          },
+                        ),
                         const SizedBox(height: 16),
 
                         // Quantity & Severity Configuration
@@ -1404,7 +1454,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                         isCustomProvisionalCategory =
                                             !isCustomProvisionalCategory;
                                         final cat = isCustomProvisionalCategory
-                                            ? customCategoryController.text.trim()
+                                            ? customCategoryController.text
+                                                .trim()
                                             : (selectedProvisionalCategory ??
                                                 'Fenster allgemein');
                                         codeController.text = proposeNextCode(
@@ -1800,7 +1851,9 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
 
                     await _loadData();
                   },
-                  child: Text(selectedError != null && selectedError!.isNotice ? 'Hinweis hinzufügen' : 'Mangel hinzufügen'),
+                  child: Text(selectedError != null && selectedError!.isNotice
+                      ? 'Hinweis hinzufügen'
+                      : 'Mangel hinzufügen'),
                 ),
               if (isProvisional) ...[
                 OutlinedButton(
@@ -1918,7 +1971,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                       severity: selectedSeverity,
                       status: widget.isManagerMode ? 'Approved' : 'Pending',
                       assetType: 'window',
-                      requestedBy: widget.isManagerMode ? 'Manager' : 'Inspector',
+                      requestedBy:
+                          widget.isManagerMode ? 'Manager' : 'Inspector',
                       requestDate: DateTime.now(),
                       sourceInspectionWindowId: _inspectionWindowId,
                     );
@@ -1966,8 +2020,49 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
     final catalogMatch =
         _catalog.firstWhereOrNull((c) => c.code == error.errorCode);
     final notesController = TextEditingController(text: error.notes);
-    String status = error.resolutionStatus;
-    String severity = error.severity;
+    String normalizeStatus(String raw) {
+      switch (raw.trim().toLowerCase()) {
+        case 'in progress':
+        case 'in_progress':
+        case 'in bearbeitung':
+          return 'In Progress';
+        case 'resolved':
+        case 'gelöst':
+        case 'geloest':
+        case 'behoben':
+        case 'erledigt':
+          return 'Resolved';
+        case 'open':
+        case 'offen':
+        default:
+          return 'Open';
+      }
+    }
+
+    String normalizeSeverity(String raw) {
+      switch (raw.trim().toLowerCase()) {
+        case 'low':
+        case 'minor':
+        case 'niedrig':
+        case 'hinweis':
+        case 'notice':
+          return 'low';
+        case 'high':
+        case 'major':
+        case 'hoch':
+          return 'high';
+        case 'critical':
+        case 'kritisch':
+          return 'critical';
+        case 'medium':
+        case 'mittel':
+        default:
+          return 'medium';
+      }
+    }
+
+    String status = normalizeStatus(error.resolutionStatus);
+    String severity = normalizeSeverity(error.severity);
     int quantity = error.quantity;
 
     await showDialog(
@@ -2001,7 +2096,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                       items: const [
                         DropdownMenuItem(value: 'Open', child: Text('Offen')),
                         DropdownMenuItem(
-                            value: 'In Progress', child: Text('In Bearbeitung')),
+                            value: 'In Progress',
+                            child: Text('In Bearbeitung')),
                         DropdownMenuItem(
                             value: 'Resolved', child: Text('Gelöst')),
                       ],
@@ -2031,8 +2127,9 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                         ),
                         const Spacer(),
                         SizedBox(
-                          width: 140,
+                          width: 170,
                           child: DropdownButtonFormField<String>(
+                            isExpanded: true,
                             value: severity,
                             decoration: const InputDecoration(
                               labelText: 'Schweregrad',
@@ -2116,7 +2213,9 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
   bool _isErrorNotice(InspectionWindowError err, [ErrorCatalog? catalog]) {
     final cat = catalog ??
         _catalog.firstWhereOrNull((c) =>
-            (err.errorId != null && err.errorId! > 0 && c.errorId == err.errorId) ||
+            (err.errorId != null &&
+                err.errorId! > 0 &&
+                c.errorId == err.errorId) ||
             (err.errorCode.isNotEmpty && c.code == err.errorCode));
     return err.isNotice(cat);
   }
@@ -2289,8 +2388,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                 icon: const Icon(Icons.replay),
                 label: const Text('Als offen markieren'),
                 onPressed: () async {
-                  final updatedError =
-                      error.copyWith(resolutionStatus: 'Open');
+                  final updatedError = error.copyWith(resolutionStatus: 'Open');
                   if (widget.isManagerMode) {
                     await DatabaseService.updateInspectionWindowError(
                         updatedError);
@@ -2423,7 +2521,9 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                   itemBuilder: (context, index) {
                     final err = _errors[index];
                     final catalogMatch = _catalog.firstWhereOrNull((c) =>
-                        (err.errorId != null && err.errorId! > 0 && c.errorId == err.errorId) ||
+                        (err.errorId != null &&
+                            err.errorId! > 0 &&
+                            c.errorId == err.errorId) ||
                         (err.errorCode.isNotEmpty && c.code == err.errorCode));
                     final isNotice = _isErrorNotice(err, catalogMatch);
                     final isResolved =
@@ -2546,8 +2646,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                           style: TextStyle(
                                             fontSize: 10,
                                             fontWeight: FontWeight.bold,
-                                            color: _getSeverityColor(
-                                                err.severity),
+                                            color:
+                                                _getSeverityColor(err.severity),
                                           ),
                                         ),
                                       ),
@@ -2605,9 +2705,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                     PopupMenuButton<String>(
                                       onSelected: (val) async {
                                         if (val == 'toggle_status') {
-                                          final nextStatus = isResolved
-                                              ? 'Open'
-                                              : 'Resolved';
+                                          final nextStatus =
+                                              isResolved ? 'Open' : 'Resolved';
                                           final updated = err.copyWith(
                                               resolutionStatus: nextStatus);
                                           if (widget.isManagerMode) {
@@ -2642,9 +2741,15 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                                 size: 18,
                                               ),
                                               const SizedBox(width: 8),
-                                              Text(isResolved
-                                                  ? 'Als offen markieren'
-                                                  : 'Als gelöst markieren'),
+                                              Flexible(
+                                                child: Text(
+                                                  isResolved
+                                                      ? 'Als offen markieren'
+                                                      : 'Als gelöst markieren',
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
                                             ],
                                           ),
                                         ),
