@@ -27,15 +27,15 @@ class NewRwaPage extends StatefulWidget {
 class _NewRwaPageState extends State<NewRwaPage> {
   final _formKey = GlobalKey<FormState>();
 
-  late TextEditingController _provisionalAliasCtrl;
-  late TextEditingController _barcodeCtrl;
+  final TextEditingController _provisionalAliasCtrl = TextEditingController();
+  final TextEditingController _barcodeCtrl = TextEditingController();
   bool _isBarcodeManuallyEdited = false;
   bool _isProvisionalAliasManuallyEdited = false;
-  late TextEditingController _objectAddressCtrl;
-  late TextEditingController _buildingCtrl;
-  late TextEditingController _floorCtrl;
-  late TextEditingController _roomCtrl;
-  late TextEditingController _notesCtrl;
+  final TextEditingController _objectAddressCtrl = TextEditingController();
+  final TextEditingController _buildingCtrl = TextEditingController();
+  final TextEditingController _floorCtrl = TextEditingController();
+  final TextEditingController _roomCtrl = TextEditingController();
+  final TextEditingController _notesCtrl = TextEditingController();
 
   String _systemType = '';
   String _centralType = '';
@@ -61,6 +61,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
 
   Future<void> _initFields() async {
     await RwaOptionsService.ensureLoaded();
+    if (!mounted) return;
     final existing = widget.rwaSystem;
 
     // Load inspection projectNumber & objectAddress if creating new
@@ -69,6 +70,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
       final insp = widget.isManagerMode
           ? await DatabaseService.getInspectionById(widget.inspectionId)
           : await LocalDatabaseService.getInspectionById(widget.inspectionId);
+      if (!mounted) return;
       _projectNumber = (insp?['projectNumber'] ?? '').toString();
       if (initialAddress.isEmpty) {
         initialAddress = (insp?['objectAddress'] ?? '').toString();
@@ -94,21 +96,22 @@ class _NewRwaPageState extends State<NewRwaPage> {
       initialProv = widget.isManagerMode
           ? await DatabaseService.ensureUniqueRwaAlias(initialProv)
           : await LocalDatabaseService.ensureUniqueRwaAlias(initialProv);
+      if (!mounted) return;
     }
     final initialBarcode =
         existingBarcode.isNotEmpty ? existingBarcode : initialProv;
 
-    _provisionalAliasCtrl = TextEditingController(text: initialProv);
-    _barcodeCtrl = TextEditingController(text: initialBarcode);
+    _provisionalAliasCtrl.text = initialProv;
+    _barcodeCtrl.text = initialBarcode;
     _isBarcodeManuallyEdited = existingBarcode.isNotEmpty;
     _isProvisionalAliasManuallyEdited =
         existing != null && (existingProv.isNotEmpty || existingBarcode.isNotEmpty);
 
-    _objectAddressCtrl = TextEditingController(text: initialAddress);
-    _buildingCtrl = TextEditingController(text: existing?.building ?? '');
-    _floorCtrl = TextEditingController(text: existing?.floor ?? '');
-    _roomCtrl = TextEditingController(text: existing?.room ?? '');
-    _notesCtrl = TextEditingController(text: existing?.notes ?? '');
+    _objectAddressCtrl.text = initialAddress;
+    _buildingCtrl.text = existing?.building ?? '';
+    _floorCtrl.text = existing?.floor ?? '';
+    _roomCtrl.text = existing?.room ?? '';
+    _notesCtrl.text = existing?.notes ?? '';
 
     _systemType = existing?.systemType ?? RwaOptionsService.getDefault('systemType');
     _centralType = existing?.centralType ?? RwaOptionsService.getDefault('centralType');
@@ -123,7 +126,9 @@ class _NewRwaPageState extends State<NewRwaPage> {
     _ventilationFlapSpec = existing?.ventilationFlapSpec ?? RwaOptionsService.getDefault('ventilationFlaps');
     _damperSpec = existing?.damperSpec ?? RwaOptionsService.getDefault('dampers');
 
-    setState(() => _isLoading = false);
+    if (mounted) {
+      setState(() => _isLoading = false);
+    }
   }
 
   void _onAutoAliasUpdate() {
