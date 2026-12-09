@@ -911,9 +911,13 @@ class ExcelDataImporter {
 
       int lFixedColCount = 28;
       if (lHeaderRow.length >= 34) {
+        final col1 = _toStr(_cell(lHeaderRow, 1)).toLowerCase();
         final col7 = _toStr(_cell(lHeaderRow, 7)).toLowerCase();
         final col21 = _toStr(_cell(lHeaderRow, 21)).toLowerCase();
-        if (col7.contains('zulassung') || col21.contains('sturzhöhe innen')) {
+        if (col1.contains('barcode') ||
+            col7.contains('zulassung') ||
+            col21.contains('sturzhöhe innen') ||
+            col21.contains('sturzhöhe auf bandseite innen')) {
           lFixedColCount = 34;
         }
       }
@@ -1215,9 +1219,13 @@ class ExcelDataImporter {
       // Determine fixed column count for door specs (34 for new standard, 28 for legacy)
       int fixedColumnCount = 28;
       if (headerRow.length >= 34) {
+        final col1 = _toStr(_cell(headerRow, 1)).toLowerCase();
         final col7 = _toStr(_cell(headerRow, 7)).toLowerCase();
         final col21 = _toStr(_cell(headerRow, 21)).toLowerCase();
-        if (col7.contains('zulassung') || col21.contains('sturzhöhe innen')) {
+        if (col1.contains('barcode') ||
+            col7.contains('zulassung') ||
+            col21.contains('sturzhöhe innen') ||
+            col21.contains('sturzhöhe auf bandseite innen')) {
           fixedColumnCount = 34;
         }
       }
@@ -1308,7 +1316,10 @@ class ExcelDataImporter {
         if (row.isEmpty) continue;
 
         final posVal = _toStr(_cell(row, 0));
-        final doorNumVal = _toStr(_cell(row, 1));
+        final bool hasBarcodeColumn = fixedColumnCount == 34;
+        final String rawBarcode = hasBarcodeColumn ? _toStr(_cell(row, 1)) : '';
+        final int doorNumCol = hasBarcodeColumn ? 2 : 1;
+        final doorNumVal = _toStr(_cell(row, doorNumCol));
 
         // Skip row if both pos and doorNumber are blank or if row contains summary/footer text
         if ((posVal.isEmpty && doorNumVal.isEmpty) ||
@@ -1318,13 +1329,13 @@ class ExcelDataImporter {
         }
 
         final pos = _toInt(_cell(row, 0));
-        final rawDoorNumberCell = _cell(row, 1);
+        final rawDoorNumberCell = _cell(row, doorNumCol);
         final rawStr = _toStr(rawDoorNumberCell);
         final doorNumber = _sanitizeDoorNumber(rawStr, pos: pos, rowIndex: r);
 
-        final floor = _toStr(_cell(row, 2));
-        final roomNumber = _toStr(_cell(row, 3));
-        final roomDesignation = _toStr(_cell(row, 4));
+        final floor = _toStr(_cell(row, hasBarcodeColumn ? 3 : 2));
+        final roomNumber = _toStr(_cell(row, hasBarcodeColumn ? 4 : 3));
+        final roomDesignation = _toStr(_cell(row, hasBarcodeColumn ? 5 : 4));
 
         String doorType = '';
         String approvalNumber = '?';
@@ -1466,19 +1477,21 @@ class ExcelDataImporter {
         final notes = _formatNotes(rawNotes);
 
         // Handle door alias creation (format: [Projektnummer]-[SECTION?]-[Pos]-[Floor]-[DoorNumber])
-        final alias = Door.generateAlias(
+        // For 34-column exports that carry an explicit Barcode (col 1), preserve it as doorAlias.
+        final generatedAlias = Door.generateAlias(
           projectNumber: meta['projectNumber'] ?? '',
           buildingSection: sheetBuildingSection,
           pos: pos,
           floor: floor,
           doorNumber: doorNumber,
         );
+        final alias = rawBarcode.isNotEmpty ? rawBarcode : generatedAlias;
 
         final door = Door(
           id: null,
           pos: pos,
           doorAlias: alias,
-          provisionalAlias: alias,
+          provisionalAlias: generatedAlias,
           doorNumber: doorNumber,
           floor: floor,
           roomNumber: roomNumber,
@@ -1550,22 +1563,38 @@ class ExcelDataImporter {
             '— diese Türen wurden NICHT importiert und warten auf Freigabe.');
       }
 
-      // ── Link errors and inspection records for all doors in sheet ──────────────
+      // Track conflicted door aliases so blocked doors are NOT force-inserted or linked
+      // before Manager approval.
+      final Set<String> conflictedAliases = mergeResult.conflicts
+          .map((c) => (c.incomingDoor.doorAlias ?? '').trim())
+          .where((a) => a.isNotEmpty)
+          .toSet();
+
+      // ── Link errors and inspection records for clean (non-conflicted) doors in sheet ──
       for (int di = 0; di < sheetDoors.length; di++) {
         final door = sheetDoors[di];
         final alias = door.doorAlias?.trim() ?? '';
 
-        // Resolve the actual DB id for this door
+        // Resolve the actual DB id for this door from mergeResult.cleanDoors
         Door? inserted = mergeResult.cleanDoors
             .where((d) => (d.doorAlias?.trim() ?? '') == alias)
             .firstOrNull;
+
+        // If this door was held back due to conflicts (excluded from cleanDoors),
+        // do NOT insert it into `doors` or link it into `inspection_doors`.
+        if (inserted == null && conflictedAliases.contains(alias)) {
+          continue;
+        }
 
         int? doorId = inserted?.id;
         if (doorId == null && alias.isNotEmpty) {
           final existing = await DatabaseService.getDoorByAlias(alias);
           doorId = existing?.id;
         }
-        doorId ??= await DatabaseService.insertDoor(door);
+        if (doorId == null) {
+          if (mergeResult.hasConflicts) continue;
+          doorId = await DatabaseService.insertDoor(door);
+        }
 
         final doorFunctionOK = door.doorFunctionOK;
         final row = sheetDoorRows[di] ?? [];

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show Sqflite;
@@ -124,25 +123,18 @@ class CraftnoteProjectCacheService {
 
     String? jsonContent;
 
-    // 1. Try loading from bundled Flutter assets
-    try {
-      jsonContent = await rootBundle.loadString('craftnote_projects_cache.json');
-    } catch (_) {}
-
-    // 2. Fallback to filesystem (CLI, desktop development, or tests)
-    if (jsonContent == null || jsonContent.isEmpty) {
-      final potentialFiles = [
-        File('craftnote_projects_cache.json'),
-        File('../craftnote_projects_cache.json'),
-        File('assets/craftnote_projects_cache.json'),
-      ];
-      for (final f in potentialFiles) {
-        if (f.existsSync()) {
-          try {
-            jsonContent = f.readAsStringSync();
-            break;
-          } catch (_) {}
-        }
+    // Load optional local seed file from disk only (never bundled in release assets
+    // to prevent leaking customer PII inside compiled binaries).
+    final potentialFiles = [
+      File('craftnote_projects_cache.json'),
+      File('../craftnote_projects_cache.json'),
+    ];
+    for (final f in potentialFiles) {
+      if (f.existsSync()) {
+        try {
+          jsonContent = await f.readAsString();
+          break;
+        } catch (_) {}
       }
     }
 

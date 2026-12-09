@@ -79,7 +79,6 @@ flutter:
   assets:
     - error_catalog.json
     - door_options.json
-    - craftnote_projects_cache.json
     - window_error_catalog.json
     - window_options.json
     - rwa_error_catalog.json

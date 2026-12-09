@@ -1,4 +1,6 @@
 // Junction: RWA system inspected in a session
+import '../utils/photo_name_helper.dart';
+
 class InspectionRwa {
   final int? id;
   final int inspectionId;
@@ -54,8 +56,10 @@ class InspectionRwa {
         rwaSystemId: map['rwaSystemId'],
         status: map['status'] ?? 'InProgress',
         notes: map['notes'] ?? '',
-        attachments: map['attachments'] != null && map['attachments'].toString().isNotEmpty
-            ? map['attachments'].toString().split(',')
+        attachments: map['attachments'] != null &&
+                map['attachments'].toString().trim().isNotEmpty
+            ? PhotoNameHelper.splitAttachmentEntries(
+                map['attachments'].toString())
             : null,
         syncStatus: map['syncStatus'],
       );
