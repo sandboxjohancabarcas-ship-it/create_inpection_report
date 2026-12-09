@@ -50,10 +50,12 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
   late TextEditingController _contactPersonController;
   late TextEditingController _inspectorNameController;
   late DateTime _selectedDate;
+  DateTime? _originalDate;
   DateTime? _selectedRepairDate;
   String _orderType = 'Wartung';
   String _assetType = 'door';
   bool _isLocked = false;
+  dynamic _rawIsLocked;
   bool _syncBuildingData = false;
   bool _isLoading = true;
   bool _isSaving = false;
@@ -86,6 +88,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
     _projectNumberController.text = data['projectNumber']?.toString() ?? '';
     _contactPersonController.text = data['contactPerson']?.toString() ?? '';
     _inspectorNameController.text = data['inspectorName']?.toString() ?? '';
+    _rawIsLocked = data['isLocked'];
     _isLocked = InspectionYearUtils.isInspectionLocked(data['isLocked']);
     _orderType = data['orderType']?.toString() ?? 'Wartung';
     _assetType = data['assetType']?.toString() ?? 'door';
@@ -94,8 +97,10 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
     if (dateStr != null && dateStr.isNotEmpty) {
       try {
         _selectedDate = DateTime.parse(dateStr);
+        _originalDate = _selectedDate;
       } catch (_) {
         _selectedDate = DateTime.now();
+        _originalDate = _selectedDate;
       }
     }
 
@@ -168,15 +173,22 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
 
     final bool canEdit = InspectionYearUtils.isEditable(
       isManagerMode: widget.isManagerMode,
-      dateValue: _selectedDate,
+      dateValue: _originalDate ?? _selectedDate,
+      isLocked: _rawIsLocked ?? (_isLocked ? 1 : 0),
     );
-    if (!canEdit) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Vorjahres-Aufträge können vom Inspektor nicht bearbeitet werden.'),
-          backgroundColor: Colors.orange,
-        ),
-      );
+    if (!canEdit || !InspectionYearUtils.isMetadataEditable(isManagerMode: widget.isManagerMode)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _isLocked
+                  ? 'Gesperrte Aufträge können vom Inspektor nicht bearbeitet werden.'
+                  : 'Auftrags-Metadaten können nur im Manager-Modus bearbeitet werden.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
       return;
     }
 

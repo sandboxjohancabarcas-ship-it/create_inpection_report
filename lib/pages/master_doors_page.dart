@@ -1147,31 +1147,38 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                               filled: true,
                               fillColor: Colors.grey.shade50,
                             ),
-                            items: _projects.map((proj) {
-                              final projNum = proj['projectNumber'] ?? '';
-                              final objAddr = proj['objectAddress'] ?? '';
-                              final projKey = projNum.isNotEmpty
-                                  ? projNum
-                                  : (objAddr.isNotEmpty ? objAddr : 'Alle');
-                              String labelText = 'Alle Projekte';
-                              if (projKey != 'Alle') {
-                                if (projNum.isNotEmpty && objAddr.isNotEmpty) {
-                                  labelText = '$projNum ($objAddr)';
-                                } else if (projNum.isNotEmpty) {
-                                  labelText = projNum;
-                                } else {
-                                  labelText = objAddr;
+                            items: (() {
+                              final seenKeys = <String>{};
+                              final deduped = <DropdownMenuItem<String>>[];
+                              for (final proj in _projects) {
+                                final projNum = proj['projectNumber'] ?? '';
+                                final objAddr = proj['objectAddress'] ?? '';
+                                final projKey = projNum.isNotEmpty
+                                    ? projNum
+                                    : (objAddr.isNotEmpty ? objAddr : 'Alle');
+                                if (!seenKeys.add(projKey)) continue;
+                                String labelText = 'Alle Projekte';
+                                if (projKey != 'Alle') {
+                                  if (projNum.isNotEmpty &&
+                                      objAddr.isNotEmpty) {
+                                    labelText = '$projNum ($objAddr)';
+                                  } else if (projNum.isNotEmpty) {
+                                    labelText = projNum;
+                                  } else {
+                                    labelText = objAddr;
+                                  }
                                 }
+                                deduped.add(DropdownMenuItem<String>(
+                                  value: projKey,
+                                  child: Text(
+                                    labelText,
+                                    style: const TextStyle(fontSize: 13),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ));
                               }
-                              return DropdownMenuItem<String>(
-                                value: projKey,
-                                child: Text(
-                                  labelText,
-                                  style: const TextStyle(fontSize: 13),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              );
-                            }).toList(),
+                              return deduped;
+                            })(),
                             onChanged: (newProj) {
                               if (newProj != null) {
                                 setState(() => _selectedProject = newProj);

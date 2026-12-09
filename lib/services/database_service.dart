@@ -6181,15 +6181,19 @@ class DatabaseService {
           case ResolutionAction.replaceExisting:
             final targetAssetType = _normalizeCatalogAssetType(
                 resolution.conflict.incoming.assetType);
+            final targetCode =
+                (resolution.newCode?.trim().isNotEmpty == true)
+                    ? resolution.newCode!.trim()
+                    : resolution.conflict.code;
             final replaceData = resolution.conflict.incoming
-                .copyWith(assetType: targetAssetType)
+                .copyWith(code: targetCode, assetType: targetAssetType)
                 .toMap()
               ..remove('errorId');
             await txn.update(
               'error_catalog',
               replaceData,
               where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
-              whereArgs: [resolution.conflict.code, targetAssetType],
+              whereArgs: [targetCode, targetAssetType],
             );
             break;
           case ResolutionAction.addAsNew:

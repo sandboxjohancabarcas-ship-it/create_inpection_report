@@ -3,6 +3,16 @@ import '../services/door_options_service.dart';
 import '../services/window_options_service.dart';
 import '../services/rwa_options_service.dart';
 
+class _OptionEntry {
+  final String rawValue;
+  final String displayLabel;
+
+  const _OptionEntry({
+    required this.rawValue,
+    required this.displayLabel,
+  });
+}
+
 /// Page for Managers to view, search, create, edit, and delete dropdown options (CRUD)
 /// for Doors, Windows, and RWA-Anlagen with full visual and data separation.
 class DoorOptionsManagerPage extends StatefulWidget {
@@ -109,7 +119,7 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
 
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
-  List<String> _currentOptions = [];
+  List<_OptionEntry> _currentOptions = [];
   bool _isLoading = true;
 
   @override
@@ -146,13 +156,16 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
             ? RwaOptionsService.getOptions(_selectedCategoryKey)
             : DoorOptionsService.getOptions(_selectedCategoryKey);
 
-    final List<String> parsed = rawOptions.map((e) {
+    final List<_OptionEntry> parsed = rawOptions.map((e) {
       if (e is Map) {
         final val = e['value']?.toString() ?? '';
         final label = e['label']?.toString() ?? '';
-        return label.isNotEmpty && label != val ? '$val ($label)' : val;
+        final display =
+            label.isNotEmpty && label != val ? '$val ($label)' : val;
+        return _OptionEntry(rawValue: val, displayLabel: display);
       }
-      return e.toString();
+      final s = e.toString();
+      return _OptionEntry(rawValue: s, displayLabel: s);
     }).toList();
 
     setState(() {
@@ -160,21 +173,16 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     });
   }
 
-  List<String> get _filteredOptions {
+  List<_OptionEntry> get _filteredOptions {
     if (_searchQuery.trim().isEmpty) {
       return _currentOptions;
     }
     final q = _searchQuery.trim().toLowerCase();
     return _currentOptions
-        .where((opt) => opt.toLowerCase().contains(q))
+        .where((opt) =>
+            opt.displayLabel.toLowerCase().contains(q) ||
+            opt.rawValue.toLowerCase().contains(q))
         .toList();
-  }
-
-  String _getRawValue(String displayString) {
-    if (displayString.contains(' (')) {
-      return displayString.split(' (').first.trim();
-    }
-    return displayString.trim();
   }
 
   Future<void> _showAddDialog() async {
@@ -272,12 +280,13 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     }
   }
 
-  Future<void> _showEditDialog(String displayString) async {
-    final rawVal = _getRawValue(displayString);
+  Future<void> _showEditDialog(_OptionEntry entry) async {
+    final rawVal = entry.rawValue;
     if (rawVal == '?') {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Standardplatzhalter "?" kann nicht bearbeitet werden.'),
+          content:
+              Text('Standardplatzhalter "?" kann nicht bearbeitet werden.'),
         ),
       );
       return;
@@ -378,8 +387,8 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     }
   }
 
-  Future<void> _showDeleteConfirmDialog(String displayString) async {
-    final rawVal = _getRawValue(displayString);
+  Future<void> _showDeleteConfirmDialog(_OptionEntry entry) async {
+    final rawVal = entry.rawValue;
     if (rawVal == '?') {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -503,8 +512,8 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                           ButtonSegment<String>(
                             value: 'rwa',
                             icon: const Icon(Icons.fire_extinguisher),
-                            label: Text(
-                                'RWA-Anlagen (${_rwaCategories.length})'),
+                            label:
+                                Text('RWA-Anlagen (${_rwaCategories.length})'),
                           ),
                         ],
                         selected: {_selectedAssetType},
@@ -543,10 +552,10 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         isExpanded: true,
-                        value: _activeCategories
-                                .containsKey(_selectedCategoryKey)
-                            ? _selectedCategoryKey
-                            : _activeCategories.keys.first,
+                        value:
+                            _activeCategories.containsKey(_selectedCategoryKey)
+                                ? _selectedCategoryKey
+                                : _activeCategories.keys.first,
                         items: _activeCategories.entries.map((entry) {
                           return DropdownMenuItem<String>(
                             value: entry.key,
@@ -649,8 +658,7 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                                   _searchQuery.isNotEmpty
                                       ? 'Keine Einträge für "$_searchQuery" gefunden.'
                                       : 'Keine Optionen in dieser Kategorie vorhanden.',
-                                  style: TextStyle(
-                                      color: Colors.grey.shade600),
+                                  style: TextStyle(color: Colors.grey.shade600),
                                 ),
                               ],
                             ),
@@ -659,12 +667,11 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                             itemCount: filtered.length,
                             itemBuilder: (context, index) {
                               final item = filtered[index];
-                              final rawVal = _getRawValue(item);
+                              final rawVal = item.rawValue;
                               final isProtected = rawVal == '?';
 
                               return Card(
-                                margin:
-                                    const EdgeInsets.symmetric(vertical: 4),
+                                margin: const EdgeInsets.symmetric(vertical: 4),
                                 elevation: 1,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(8),
@@ -690,8 +697,8 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                                       leading: CircleAvatar(
                                         backgroundColor: isProtected
                                             ? Colors.grey.shade200
-                                            : _themeColor
-                                                .withValues(alpha: 0.12),
+                                            : _themeColor.withValues(
+                                                alpha: 0.12),
                                         child: Icon(
                                           isProtected
                                               ? Icons.help_outline
@@ -703,7 +710,7 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                                         ),
                                       ),
                                       title: Text(
-                                        item,
+                                        item.displayLabel,
                                         style: TextStyle(
                                           fontWeight: isProtected
                                               ? FontWeight.normal

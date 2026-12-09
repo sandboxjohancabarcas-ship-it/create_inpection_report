@@ -878,36 +878,52 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
                   ),
                 ),
             ] else if (action == ResolutionAction.replaceExisting) ...[
-              DropdownButtonFormField<String>(
-                initialValue: _mappedCodeSelections[key],
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Bestehenden Katalog-Fehler auswählen',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                  helperText:
-                      'Dieser Mangel wird für die importierten Türen verwendet.',
-                ),
-                hint: const Text('Bitte Katalog-Eintrag wählen...'),
-                items: (_existingCatalog
-                        .where((e) =>
-                            e.category != 'Altdaten' &&
-                            !e.code.toUpperCase().startsWith('ALT-'))
-                        .toList()
-                      ..sort((a, b) =>
-                          CatalogIntegrityService.compareCodes(a.code, b.code)))
-                    .map((item) {
-                  return DropdownMenuItem<String>(
-                    value: item.code,
-                    child: Text(
-                        '${item.code} - ${item.category}: ${item.description}',
-                        overflow: TextOverflow.ellipsis),
-                  );
-                }).toList(),
-                onChanged: (val) {
-                  setState(() => _mappedCodeSelections[key] = val);
-                },
-              ),
+              Builder(builder: (_) {
+                final targetAssetType =
+                    conflict.incoming.assetType.trim().toLowerCase();
+                final scoped = _existingCatalog
+                    .where((e) =>
+                        e.assetType.trim().toLowerCase() == targetAssetType &&
+                        e.category != 'Altdaten' &&
+                        !e.code.toUpperCase().startsWith('ALT-'))
+                    .toList()
+                  ..sort((a, b) =>
+                      CatalogIntegrityService.compareCodes(a.code, b.code));
+                final Map<String, ErrorCatalog> uniqueByCode = {};
+                for (final item in scoped) {
+                  uniqueByCode.putIfAbsent(item.code, () => item);
+                }
+                final dedupedItems = uniqueByCode.values.toList();
+                final currentMapped = _mappedCodeSelections[key];
+                final safeInitial = (currentMapped != null &&
+                        uniqueByCode.containsKey(currentMapped))
+                    ? currentMapped
+                    : null;
+                return DropdownButtonFormField<String>(
+                  key: ValueKey('map_${key}_${safeInitial ?? "none"}'),
+                  initialValue: safeInitial,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Bestehenden Katalog-Fehler auswählen',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    helperText:
+                        'Dieser Mangel wird für die importierten Einträge verwendet.',
+                  ),
+                  hint: const Text('Bitte Katalog-Eintrag wählen...'),
+                  items: dedupedItems.map((item) {
+                    return DropdownMenuItem<String>(
+                      value: item.code,
+                      child: Text(
+                          '${item.code} - ${item.category}: ${item.description}',
+                          overflow: TextOverflow.ellipsis),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    setState(() => _mappedCodeSelections[key] = val);
+                  },
+                );
+              }),
             ] else ...[
               Container(
                 padding: const EdgeInsets.all(12),
