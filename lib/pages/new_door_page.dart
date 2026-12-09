@@ -850,14 +850,15 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       'projectNumber': projectNumberController.text,
     };
 
-    if (currentInspectionId != null) {
-      inspectionData['inspectionId'] = currentInspectionId;
-    }
-
     final isNew = (_activeDoor == null);
     if (widget.isManagerMode) {
-      final id = await DatabaseService.insertInspection(inspectionData);
-      setState(() => currentInspectionId = id);
+      if (currentInspectionId != null) {
+        inspectionData['inspectionId'] = currentInspectionId;
+        await DatabaseService.updateInspection(inspectionData);
+      } else {
+        final id = await DatabaseService.insertInspection(inspectionData);
+        if (mounted) setState(() => currentInspectionId = id);
+      }
 
       if (isNew) {
         final insertedDoorId = await DatabaseService.insertDoor(door);
@@ -883,8 +884,13 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
         }
       }
     } else {
-      final id = await LocalDatabaseService.insertInspection(inspectionData);
-      setState(() => currentInspectionId = id);
+      if (currentInspectionId != null) {
+        inspectionData['inspectionId'] = currentInspectionId;
+        await LocalDatabaseService.updateInspection(inspectionData);
+      } else {
+        final id = await LocalDatabaseService.insertInspection(inspectionData);
+        if (mounted) setState(() => currentInspectionId = id);
+      }
 
       if (isNew) {
         final insertedDoorId = await LocalDatabaseService.insertDoor(door);
@@ -1329,19 +1335,28 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                           'objectAddress': customerAddressController.text,
                           'date':
                               inspectionDate.toIso8601String().substring(0, 10),
+                          'orderType': orderType,
+                          'repairDate':
+                              repairDate?.toIso8601String().substring(0, 10),
                           'contactPerson': contactPersonController.text,
                           'inspectorName': inspectorNameController.text,
                           'jobNumber': jobNumberController.text,
                           'projectNumber': projectNumberController.text,
                         };
-                        if (currentInspectionId != null) {
-                          inspectionData['inspectionId'] = currentInspectionId;
-                        }
                         int insertedDoorId;
                         if (widget.isManagerMode) {
-                          final id = await DatabaseService.insertInspection(
-                              inspectionData);
-                          setState(() => currentInspectionId = id);
+                          if (currentInspectionId != null) {
+                            inspectionData['inspectionId'] =
+                                currentInspectionId;
+                            await DatabaseService.updateInspection(
+                                inspectionData);
+                          } else {
+                            final id = await DatabaseService.insertInspection(
+                                inspectionData);
+                            if (mounted) {
+                              setState(() => currentInspectionId = id);
+                            }
+                          }
                           insertedDoorId =
                               await DatabaseService.insertDoor(door);
                           await DatabaseService.insertInspectionDoor({
@@ -1354,10 +1369,19 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                                 : null,
                           });
                         } else {
-                          final id =
-                              await LocalDatabaseService.insertInspection(
-                                  inspectionData);
-                          setState(() => currentInspectionId = id);
+                          if (currentInspectionId != null) {
+                            inspectionData['inspectionId'] =
+                                currentInspectionId;
+                            await LocalDatabaseService.updateInspection(
+                                inspectionData);
+                          } else {
+                            final id =
+                                await LocalDatabaseService.insertInspection(
+                                    inspectionData);
+                            if (mounted) {
+                              setState(() => currentInspectionId = id);
+                            }
+                          }
                           insertedDoorId =
                               await LocalDatabaseService.insertDoor(door);
                           await LocalDatabaseService.insertInspectionDoor({

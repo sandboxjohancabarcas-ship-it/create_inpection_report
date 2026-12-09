@@ -1,4 +1,6 @@
 // Junction: door inspected in a session
+import '../utils/photo_name_helper.dart';
+
 class InspectionDoor {
   final int? id;
   final int inspectionId;
@@ -54,8 +56,10 @@ class InspectionDoor {
         doorId: map['doorId'],
         status: map['status'] ?? 'InProgress',
         notes: map['notes'] ?? '',
-        attachments: map['attachments'] != null && map['attachments'].toString().isNotEmpty 
-            ? map['attachments'].toString().split(',') 
+        attachments: map['attachments'] != null &&
+                map['attachments'].toString().trim().isNotEmpty
+            ? PhotoNameHelper.splitAttachmentEntries(
+                map['attachments'].toString())
             : null,
         syncStatus: map['syncStatus'],
       );
