@@ -54,6 +54,7 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
   final TextEditingController _searchController = TextEditingController();
   String? _inspectionDate;
   bool _isEditable = true;
+  bool _isLocked = false;
   Timer? _snackBarDismissTimer;
 
   @override
@@ -102,6 +103,10 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
 
     _inspectionDate = inspData?['date']?.toString();
     final isLocked = inspData?['isLocked'];
+    _isLocked = InspectionYearUtils.isInspectionLocked(
+      isLocked,
+      _inspectionDate,
+    );
     _isEditable = InspectionYearUtils.isEditable(
       isManagerMode: widget.isManagerMode,
       dateValue: _inspectionDate,
@@ -889,25 +894,25 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: _isEditable ? Colors.green.shade50 : Colors.red.shade50,
-                    border: Border.all(color: _isEditable ? Colors.green.shade300 : Colors.red.shade300),
+                    color: !_isLocked ? Colors.green.shade50 : Colors.red.shade50,
+                    border: Border.all(color: !_isLocked ? Colors.green.shade300 : Colors.red.shade300),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        _isEditable ? Icons.lock_open : Icons.lock,
+                        !_isLocked ? Icons.lock_open : Icons.lock,
                         size: 10,
-                        color: _isEditable ? Colors.green.shade900 : Colors.red.shade900,
+                        color: !_isLocked ? Colors.green.shade900 : Colors.red.shade900,
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        _isEditable ? 'Freigegeben' : 'Gesperrt',
+                        !_isLocked ? 'Freigegeben' : 'Gesperrt',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
-                          color: _isEditable ? Colors.green.shade900 : Colors.red.shade900,
+                          color: !_isLocked ? Colors.green.shade900 : Colors.red.shade900,
                         ),
                       ),
                     ],
@@ -940,12 +945,12 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                 if (widget.isManagerMode)
             IconButton(
               icon: Icon(
-                _isEditable ? Icons.lock_open : Icons.lock,
-                color: _isEditable ? Colors.green : Colors.red,
+                !_isLocked ? Icons.lock_open : Icons.lock,
+                color: !_isLocked ? Colors.green : Colors.red,
               ),
-              tooltip: _isEditable ? 'Auftrag sperren (für Inspektor sperren)' : 'Auftrag entsperren (für Inspektor freigeben)',
+              tooltip: !_isLocked ? 'Auftrag sperren (für Inspektor sperren)' : 'Auftrag entsperren (für Inspektor freigeben)',
               onPressed: () async {
-                await DatabaseService.setInspectionLockStatus(widget.inspectionId, _isEditable);
+                await DatabaseService.setInspectionLockStatus(widget.inspectionId, !_isLocked);
                 _loadDoors();
               },
             ),
