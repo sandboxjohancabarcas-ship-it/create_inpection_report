@@ -152,9 +152,11 @@ class _AppVersionDialogState extends State<AppVersionDialog> {
       });
 
       if (widget.isManager) {
-        await DatabaseService.importMasterDb(selectedPath);
+        await DatabaseService.importMasterDb(selectedPath,
+            createAutoBackup: true);
       } else {
-        await LocalDatabaseService.importWorkingDb(selectedPath);
+        await LocalDatabaseService.importWorkingDb(selectedPath,
+            createAutoBackup: true);
       }
 
       if (mounted) {

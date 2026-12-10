@@ -3,14 +3,60 @@ import 'dart:io';
 import 'dart:math';
 import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/utils/building_section_helper.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
+import 'package:wartungstool/utils/error_status_helper.dart';
 
 class ExcelExportService {
+  /// Returns [primary] when non-empty after trimming, otherwise [fallback].
+  /// Avoids the Dart `'' ?? fallback` empty-string short-circuit that dropped `junctionNotes`.
+  static String _resolveNotes(dynamic primary, dynamic fallback) {
+    final pStr = primary?.toString().trim() ?? '';
+    if (pStr.isNotEmpty) return pStr;
+    return fallback?.toString().trim() ?? '';
+  }
+
+  /// Sanitizes an Excel worksheet name by stripping illegal chars (`\ / : * ? [ ] < > |`)
+  /// and truncating to Excel's 31-character sheet name limit.
+  static String _sanitizeSheetName(String raw, {String fallback = 'Blatt'}) {
+    var clean = raw
+        .replaceAll(RegExp(r'[\\/:*?\[\]<>|]'), '_')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty) clean = fallback;
+    if (clean.length > 31) {
+      clean = clean.substring(0, 31).trim();
+    }
+    return clean.isEmpty ? fallback : clean;
+  }
+
+  /// Returns true only for open, non-notice (billable) defects.
+  /// Excludes resolved defects and advisory `Hinweis` entries from `Summe für Mängelbeseitigung`.
+  static bool _isBillableOpenDefect(Map<String, dynamic> e) {
+    if (ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+      return false;
+    }
+    final code = _cleanText(e['errorCode'] ?? e['code']);
+    final desc =
+        _cleanText(e['errorDesc'] ?? e['description'] ?? e['catalogDescription']);
+    final cat = _cleanText(e['errorCat'] ?? e['category']);
+    final notes = _cleanText(e['notes']);
+    if (ErrorStatusHelper.isNotice(
+      errorCode: code,
+      severity: _cleanText(e['severity']),
+      description: desc,
+      category: cat,
+      notes: notes,
+    )) {
+      return false;
+    }
+    return true;
+  }
   /// Wraps text to a maximum line length at word boundaries.
   static String _wrapText(dynamic val, [int maxLineLength = 40]) {
     if (val == null) return '';
@@ -339,18 +385,20 @@ class ExcelExportService {
     final String contactPerson = _cleanText(insp['contactPerson']);
     final String inspectorName = _cleanText(insp['inspectorName']);
 
-    final String sheetName = 'Türlisten ${dateStr.replaceAll('-', '.')}';
+    final String sheetName =
+        _sanitizeSheetName('Türlisten ${dateStr.replaceAll('-', '.')}');
 
     final sheet = excel[sheetName];
     if (excel.sheets.containsKey('Sheet1')) {
       excel.delete('Sheet1');
     }
 
-    // Collect all distinct error codes & descriptions across doors in this inspection
+    // Collect all distinct open (non-resolved, non-Hinweis) error codes & descriptions across doors
     final Map<String, String> defectMap = {}; // Key: errorCode/key -> Value: "[code] [description]"
     for (final d in doors) {
       final errors = d['errors'] as List<Map<String, dynamic>>? ?? [];
       for (final e in errors) {
+        if (!_isBillableOpenDefect(e)) continue;
         final code = _cleanText(e['errorCode'] ?? e['code']);
         final desc = _cleanText(e['errorDesc'] ?? e['description']);
         final key = code.isNotEmpty ? code : desc;
@@ -622,16 +670,16 @@ class ExcelExportService {
       'Sturzhöhe auf Bandseite innen über 1m',
       'Sturzhöhe auf Bandgegenseite außen über 1m',
       'Zutrittskontrolle',
-      'Fluchtürsteuerung \n Türwächter',
+      'Fluchttürsteuerung \n Türwächter',
       'Fluchtwegsituation',
-      'Fluchwegbeschilderung vorhanden?',
+      'Fluchtwegbeschilderung vorhanden?',
       'Blindzylinder',
       'PZ-Zylinder',
       'Beschlagart',
       'Panikfunktion B / E / usw.',
       'Fluchtrichtung eingehalten',
       'Vollpanik (Standflügel)',
-      'Tür einschl. Komponenten in ordendlicher Funktion',
+      'Tür einschl. Komponenten in ordentlicher Funktion',
     ];
 
     for (int col = 0; col < fixedHeaders.length; col++) {
@@ -708,9 +756,30 @@ class ExcelExportService {
       final d = doors[r];
       final errors = d['errors'] as List<Map<String, dynamic>>? ?? [];
       final Map<String, int> doorDefectQtyMap = {};
+      final List<String> noticeParts = [];
       for (final e in errors) {
         final code = _cleanText(e['errorCode'] ?? e['code']);
         final desc = _cleanText(e['errorDesc'] ?? e['description']);
+        final cat = _cleanText(e['errorCat'] ?? e['category']);
+        final errNotes = _cleanText(e['notes']);
+        if (ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+          continue;
+        }
+        if (ErrorStatusHelper.isNotice(
+          errorCode: code,
+          severity: _cleanText(e['severity']),
+          description: desc,
+          category: cat,
+          notes: errNotes,
+        )) {
+          final noticeText = desc.isNotEmpty
+              ? (code.isNotEmpty ? 'Hinweis ($code): $desc' : 'Hinweis: $desc')
+              : (errNotes.isNotEmpty ? 'Hinweis: $errNotes' : '');
+          if (noticeText.isNotEmpty) {
+            noticeParts.add(noticeText);
+          }
+          continue;
+        }
         final key = code.isNotEmpty ? code : desc;
         final qty = (e['quantity'] as num?)?.toInt() ?? 1;
         if (key.isNotEmpty) {
@@ -718,11 +787,17 @@ class ExcelExportService {
         }
       }
 
-      // Compile door notes including extended properties if present
+      // Compile door notes prioritizing non-empty junctionNotes over door master notes
       final List<String> noteParts = [];
-      final userNotes = _cleanNoteText(d['notes'] ?? d['junctionNotes'], 80);
+      final userNotes =
+          _cleanNoteText(_resolveNotes(d['junctionNotes'], d['notes']), 80);
       if (userNotes.isNotEmpty) {
         noteParts.add(userNotes);
+      }
+      for (final notice in noticeParts) {
+        if (!userNotes.toLowerCase().contains(notice.toLowerCase())) {
+          noteParts.add(notice);
+        }
       }
       final combinedNotes = noteParts.join('; ');
 
@@ -1023,20 +1098,35 @@ class ExcelExportService {
     await file.parent.create(recursive: true);
     final rawBytes = excel.save();
     if (rawBytes != null) {
-      final finalBytes = _injectPrintHeaderAndLogo(rawBytes, sheetName: sheetName);
+      final logoBytes = await _loadLogoBytes();
+      final finalBytes = _injectPrintHeaderAndLogo(
+        rawBytes,
+        sheetName: sheetName,
+        logoBytesOverride: logoBytes,
+      );
       await file.writeAsBytes(finalBytes);
     }
     return file;
   }
 
+  static Future<List<int>?> _loadLogoBytes() async {
+    try {
+      final data = await rootBundle.load('assets/GottsbergLogo.png');
+      return data.buffer.asUint8List();
+    } catch (_) {}
+    return _getLogoBytes();
+  }
+
   static List<int>? _getLogoBytes() {
     final candidatePaths = [
+      'assets/GottsbergLogo.png',
+      p.join(Directory.current.path, 'assets', 'GottsbergLogo.png'),
       'test/test_data/GottsbergLogo.png',
       p.join(Directory.current.path, 'test', 'test_data', 'GottsbergLogo.png'),
     ];
-    for (final p in candidatePaths) {
+    for (final path in candidatePaths) {
       try {
-        final f = File(p);
+        final f = File(path);
         if (f.existsSync()) {
           return f.readAsBytesSync();
         }
@@ -1048,13 +1138,14 @@ class ExcelExportService {
   static List<int> _injectPrintHeaderAndLogo(
     List<int> xlsxBytes, {
     String sheetName = '',
-    String headerTitle = 'Prüfprotokol Türen',
+    String headerTitle = 'Prüfprotokoll Türen',
+    List<int>? logoBytesOverride,
   }) {
     try {
       final archive = ZipDecoder().decodeBytes(xlsxBytes);
       final newArchive = Archive();
 
-      final logoBytes = _getLogoBytes();
+      final logoBytes = logoBytesOverride ?? _getLogoBytes();
       final hasLogo = logoBytes != null && logoBytes.isNotEmpty;
 
       // 1. Process existing files in archive
@@ -2896,8 +2987,14 @@ class ExcelExportService {
   }
 
   /// Exports complete historical audit data for a client into a multi-tab Excel workbook
-  static Future<File> exportClientAudit(String clientName, String outputPath) async {
-    final clientData = await DatabaseService.getClientAuditExportData(clientName);
+  static Future<File> exportClientAudit(
+    String clientName,
+    String outputPath, {
+    bool isManagerMode = true,
+  }) async {
+    final clientData = isManagerMode
+        ? await DatabaseService.getClientAuditExportData(clientName)
+        : await LocalDatabaseService.getClientAuditExportData(clientName);
     final inspections = clientData['inspections'] as List<Map<String, dynamic>>? ?? [];
 
     final excel = Excel.createExcel();
@@ -3107,6 +3204,7 @@ class ExcelExportService {
         final errors = d['errors'] as List<Map<String, dynamic>>? ?? [];
 
         for (final e in errors) {
+          if (!_isBillableOpenDefect(e)) continue;
           final isEven = (defectRowIdx % 2 == 0);
           final cStyle = isEven ? dataCenterEven : dataCenterOdd;
           final lStyle = isEven ? dataLeftEven : dataLeftOdd;
@@ -3130,7 +3228,13 @@ class ExcelExportService {
             _cleanText(e['errorCode'] ?? e['code']),
             _wrapText(e['errorCat'] ?? e['category'], 40),
             _wrapText(e['errorDesc'] ?? e['description'], 40),
-            _cleanNoteText(e['notes'] ?? d['notes'], 80),
+            _cleanNoteText(
+              _resolveNotes(
+                e['notes'],
+                _resolveNotes(d['junctionNotes'], d['notes']),
+              ),
+              80,
+            ),
           ];
 
           for (int c = 0; c < rowData.length; c++) {
@@ -3200,8 +3304,7 @@ class ExcelExportService {
 
     final excel = Excel.createExcel();
     final String rawAlias = _cleanText(door['doorAlias'] ?? 'Tür');
-    final String safeSheetAlias = rawAlias.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    final String sheetName = 'Tür-Akte ${safeSheetAlias.length > 20 ? safeSheetAlias.substring(0, 20) : safeSheetAlias}';
+    final String sheetName = _sanitizeSheetName('Tür-Akte $rawAlias', fallback: 'Tür-Akte');
 
     final sheet = excel[sheetName];
     if (excel.sheets.containsKey('Sheet1')) {
@@ -3376,7 +3479,23 @@ class ExcelExportService {
         if (e is Map) {
           final code = _cleanText(e['errorCode'] ?? e['code']);
           final desc = _cleanText(e['catalogDescription'] ?? e['description']);
-          return code.isNotEmpty ? (desc.isNotEmpty ? '$code: $desc' : code) : desc;
+          final cat = _cleanText(e['errorCat'] ?? e['category']);
+          final notes = _cleanText(e['notes']);
+          if (ErrorStatusHelper.isNotice(
+            errorCode: code,
+            severity: _cleanText(e['severity']),
+            description: desc,
+            category: cat,
+            notes: notes,
+          )) {
+            return '';
+          }
+          final base =
+              code.isNotEmpty ? (desc.isNotEmpty ? '$code: $desc' : code) : desc;
+          if (base.isEmpty) return '';
+          return ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())
+              ? '$base [Behoben]'
+              : base;
         }
         return '';
       }).where((s) => s.isNotEmpty).join('\n');
@@ -3393,9 +3512,9 @@ class ExcelExportService {
       _setCell(sheet, colWidths, rowLineCounts, col: 1, row: rowIdx, text: _wrapText(insp['clientName'], 40), style: lStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 2, row: rowIdx, text: _wrapText(displayAddr, 40), style: lStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 3, row: rowIdx, text: _cleanText(insp['jobNumber']), style: cStyle);
-      _setCell(sheet, colWidths, rowLineCounts, col: 4, row: rowIdx, text: _cleanText(insp['junctionStatus'] ?? insp['status']), style: cStyle);
+      _setCell(sheet, colWidths, rowLineCounts, col: 4, row: rowIdx, text: _cleanText(_resolveNotes(insp['junctionStatus'], insp['status'])), style: cStyle);
       _setCell(sheet, colWidths, rowLineCounts, col: 5, row: rowIdx, text: _wrapText(errorSummary, 40), style: lStyle);
-      _setCell(sheet, colWidths, rowLineCounts, col: 6, row: rowIdx, text: _cleanNoteText(insp['junctionNotes'] ?? insp['notes'], 80), style: lStyle);
+      _setCell(sheet, colWidths, rowLineCounts, col: 6, row: rowIdx, text: _cleanNoteText(_resolveNotes(insp['junctionNotes'], insp['notes']), 80), style: lStyle);
       rowIdx++;
     }
 

@@ -132,17 +132,24 @@ class FileExportHelper {
     Uint8List bytes, {
     bool? isDesktopOverride,
   }) async {
+    final targetFile = File(selectedPath);
+    final bool isDesktop = isDesktopOverride ??
+        (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    if (isDesktop) {
+      await targetFile.writeAsBytes(bytes, flush: true);
+      return;
+    }
+
+    // Mobile (Android SAF / iOS): FilePicker.saveFile may already have written the file.
+    bool alreadyWritten = false;
     try {
-      final targetFile = File(selectedPath);
-      final bool isDesktop = isDesktopOverride ??
-          (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
-      if (isDesktop ||
-          !await targetFile.exists() ||
-          (await targetFile.length()) == 0) {
-        await targetFile.writeAsBytes(bytes, flush: true);
-      }
-    } catch (e) {
-      debugPrint('FileExportHelper target write notice: $e');
+      alreadyWritten =
+          await targetFile.exists() && (await targetFile.length()) > 0;
+    } catch (_) {
+      alreadyWritten = false;
+    }
+    if (!alreadyWritten) {
+      await targetFile.writeAsBytes(bytes, flush: true);
     }
   }
 

@@ -163,10 +163,15 @@ class ExcelDataImporter {
     }
   }
 
+  static final RegExp _rwaWordRegex = RegExp(
+    r'(?:^|[^a-zäöüß])rwa(?:$|[^a-zäöüß])',
+    caseSensitive: false,
+  );
+
   static bool _detectIsRwaFile(String fileName, SpreadsheetDecoder decoder) {
-    if (fileName.toLowerCase().contains('rwa')) return true;
+    if (_rwaWordRegex.hasMatch(fileName)) return true;
     for (final sName in decoder.tables.keys) {
-      if (sName.toLowerCase().contains('rwa')) return true;
+      if (_rwaWordRegex.hasMatch(sName)) return true;
       final table = decoder.tables[sName]!;
       for (int r = 0; r < table.maxRows && r < 5; r++) {
         final row = table.rows[r];
@@ -179,6 +184,102 @@ class ExcelDataImporter {
       }
     }
     return false;
+  }
+
+  /// Determines fixed spec column count for Door Excel sheets:
+  /// - 34: Current standard layout (with Barcode, Zulassung, Sturzhöhe innen/außen)
+  /// - 28: Legacy layout with 2 lintel columns or explicit col 27 function header
+  /// - 27: Legacy layout ending at col 26 (Tür in ordentlicher Funktion)
+  static int _detectDoorFixedColumnCount(List<dynamic> headerRow) {
+    if (headerRow.length >= 34) {
+      final col1 = _toStr(_cell(headerRow, 1)).toLowerCase();
+      final col7 = _toStr(_cell(headerRow, 7)).toLowerCase();
+      final col21 = _toStr(_cell(headerRow, 21)).toLowerCase();
+      if (col1.contains('barcode') ||
+          col7.contains('zulassung') ||
+          col21.contains('sturzhöhe innen') ||
+          col21.contains('sturzhöhe auf bandseite innen')) {
+        return 34;
+      }
+    }
+    final col16 = _toStr(_cell(headerRow, 16)).toLowerCase();
+    final col26 = _toStr(_cell(headerRow, 26)).toLowerCase();
+    final col27 = _toStr(_cell(headerRow, 27)).toLowerCase();
+    if (col16.contains('sturz')) {
+      return 28;
+    }
+    if ((col27.contains('funktion') ||
+            col27.contains('ordentlich') ||
+            col27.contains('ordendlich')) &&
+        !col26.contains('funktion') &&
+        !col26.contains('ordentlich') &&
+        !col26.contains('ordendlich')) {
+      return 28;
+    }
+    return 27;
+  }
+
+  /// Parses lintel height cell text and returns true only when lintel height > 1.0 m.
+  /// Avoids marking values like "0.8m", "0,8 m", "80cm", or "unter 1m" as > 1m.
+  static bool _parseLintelOver1m(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+
+    if (lower == '?' ||
+        lower == '-' ||
+        lower == 'nein' ||
+        lower == 'n' ||
+        lower == 'false' ||
+        lower == '0') {
+      return false;
+    }
+
+    // Explicit negation or "under / <= 1m" phrases
+    if (lower.contains('nicht') ||
+        lower.contains('unter') ||
+        lower.contains('<')) {
+      return false;
+    }
+
+    // Bare boolean affirmative tokens ("X", "Ja", "J", "true", "1")
+    if (lower == 'x' ||
+        lower == 'ja' ||
+        lower == 'j' ||
+        lower == 'true' ||
+        lower == '1') {
+      return true;
+    }
+
+    // Explicit "> 1m" / "über 1m" phrasing
+    if (lower.startsWith('>') || lower.contains('über')) {
+      return true;
+    }
+
+    // Numeric height parsing (supports comma or dot decimals, m / cm / mm)
+    final numMatch =
+        RegExp(r'(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?').firstMatch(lower);
+    if (numMatch != null) {
+      final value = double.tryParse(numMatch.group(1)!.replaceAll(',', '.'));
+      final unit = numMatch.group(2) ?? 'm';
+      if (value != null) {
+        if (unit == 'mm') return value > 1000.0;
+        if (unit == 'cm') return value > 100.0;
+        return value > 1.0;
+      }
+    }
+
+    return _toBool(trimmed);
+  }
+
+  static String? _extractLintelMeasurement(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed == '0' || trimmed == '1') return null;
+    if (trimmed.toLowerCase().contains('m') ||
+        RegExp(r'\d').hasMatch(trimmed)) {
+      return trimmed;
+    }
+    return null;
   }
 
   static bool _detectIsWindowFile(String fileName, SpreadsheetDecoder decoder) {
@@ -909,26 +1010,17 @@ class ExcelDataImporter {
         }
       }
 
-      int lFixedColCount = 28;
-      if (lHeaderRow.length >= 34) {
-        final col1 = _toStr(_cell(lHeaderRow, 1)).toLowerCase();
-        final col7 = _toStr(_cell(lHeaderRow, 7)).toLowerCase();
-        final col21 = _toStr(_cell(lHeaderRow, 21)).toLowerCase();
-        if (col1.contains('barcode') ||
-            col7.contains('zulassung') ||
-            col21.contains('sturzhöhe innen') ||
-            col21.contains('sturzhöhe auf bandseite innen')) {
-          lFixedColCount = 34;
-        }
-      }
+      final int lFixedColCount = _detectDoorFixedColumnCount(lHeaderRow);
 
       for (int c = lFixedColCount; c < lHeaderRow.length; c++) {
         if (c == lNotesCol) continue;
         final val = _cell(lHeaderRow, c);
         if (val == null) continue;
         final headerStr = val.toString().trim();
-        if (headerStr.isEmpty ||
-            headerStr.toLowerCase().startsWith('anmerkung')) {
+        if (headerStr.isEmpty) {
+          continue;
+        }
+        if (headerStr.toLowerCase().startsWith('anmerkung')) {
           break;
         }
 
@@ -1091,6 +1183,7 @@ class ExcelDataImporter {
     }
 
     final List<String> importedJobNumbers = [];
+    final List<DoorChangeItem> allDoorChanges = [];
 
     for (final dsInfo in workQueue) {
       final String sheetName = dsInfo['sheetName'] as String;
@@ -1103,7 +1196,9 @@ class ExcelDataImporter {
       final sheet = dsInfo['sheet'];
       final Map<String, String> meta =
           Map<String, String>.from(dsInfo['meta'] as Map);
-      meta['projectNumber'] = projectNumber;
+      final String sheetProjectNum = (meta['projectNumber'] ?? '').trim();
+      meta['projectNumber'] =
+          projectNumber.isNotEmpty ? projectNumber : sheetProjectNum;
       meta['assetType'] = 'door';
       if (meta['clientName'] != null && meta['clientName']!.isNotEmpty) {
         meta['clientName'] =
@@ -1215,20 +1310,11 @@ class ExcelDataImporter {
         }
       }
 
-      // 2. Fallback: If header cell is unnamed or blank, scan data rows for column >= 27 containing text notes
-      // Determine fixed column count for door specs (34 for new standard, 28 for legacy)
-      int fixedColumnCount = 28;
-      if (headerRow.length >= 34) {
-        final col1 = _toStr(_cell(headerRow, 1)).toLowerCase();
-        final col7 = _toStr(_cell(headerRow, 7)).toLowerCase();
-        final col21 = _toStr(_cell(headerRow, 21)).toLowerCase();
-        if (col1.contains('barcode') ||
-            col7.contains('zulassung') ||
-            col21.contains('sturzhöhe innen') ||
-            col21.contains('sturzhöhe auf bandseite innen')) {
-          fixedColumnCount = 34;
-        }
-      }
+      // 2. Fallback: If header cell is unnamed or blank, scan data rows for column >= fixedColumnCount containing text notes
+      // Determine fixed column count for door specs (34 for new standard, 28/27 for legacy)
+      final int fixedColumnCount = _detectDoorFixedColumnCount(headerRow);
+      final bool legacyHasOutsideLintel = fixedColumnCount == 28 &&
+          _toStr(_cell(headerRow, 16)).toLowerCase().contains('sturz');
 
       if (notesColumnIndex == -1) {
         final textCountPerCol = <int, int>{};
@@ -1395,27 +1481,18 @@ class ExcelDataImporter {
 
           final insideRaw = _toStr(_cell(row, 21));
           if (insideRaw.isNotEmpty) {
-            lintelInsideOver1m = _toBool(insideRaw) ||
-                insideRaw.contains('m') ||
-                insideRaw == 'X' ||
-                insideRaw == 'Ja' ||
-                insideRaw == 'J';
-            if (insideRaw.contains('m') || RegExp(r'\d').hasMatch(insideRaw)) {
-              lintelInsideValue = insideRaw;
-            }
+            lintelInsideOver1m = _parseLintelOver1m(insideRaw);
+            lintelInsideValue = lintelInsideOver1m
+                ? _extractLintelMeasurement(insideRaw)
+                : null;
           }
 
           final outsideRaw = _toStr(_cell(row, 22));
           if (outsideRaw.isNotEmpty) {
-            lintelOutsideOver1m = _toBool(outsideRaw) ||
-                outsideRaw.contains('m') ||
-                outsideRaw == 'X' ||
-                outsideRaw == 'Ja' ||
-                outsideRaw == 'J';
-            if (outsideRaw.contains('m') ||
-                RegExp(r'\d').hasMatch(outsideRaw)) {
-              lintelOutsideValue = outsideRaw;
-            }
+            lintelOutsideOver1m = _parseLintelOver1m(outsideRaw);
+            lintelOutsideValue = lintelOutsideOver1m
+                ? _extractLintelMeasurement(outsideRaw)
+                : null;
           }
 
           accessControl = _toStr(_cell(row, 23));
@@ -1430,7 +1507,7 @@ class ExcelDataImporter {
           fullPanicStandWing = _toBool(_cell(row, 32));
           doorFunctionOK = _toBool(_cell(row, 33));
         } else {
-          // Legacy 28-column layout
+          // Legacy 27-column (or 28-column with 2 lintel columns) layout
           doorType = _toStr(_cell(row, 5));
           wingCount = _toInt(_cell(row, 6), defaultValue: 1);
           material = _toStr(_cell(row, 7));
@@ -1444,35 +1521,40 @@ class ExcelDataImporter {
 
           final insideRaw = _toStr(_cell(row, 15));
           if (insideRaw.isNotEmpty) {
-            lintelInsideOver1m = _toBool(insideRaw) ||
-                insideRaw.contains('m') ||
-                insideRaw == 'X' ||
-                insideRaw == 'Ja' ||
-                insideRaw == 'J';
-            if (insideRaw.contains('m') || RegExp(r'\d').hasMatch(insideRaw)) {
-              lintelInsideValue = insideRaw;
+            lintelInsideOver1m = _parseLintelOver1m(insideRaw);
+            lintelInsideValue = lintelInsideOver1m
+                ? _extractLintelMeasurement(insideRaw)
+                : null;
+          }
+
+          final int shift = legacyHasOutsideLintel ? 1 : 0;
+          if (legacyHasOutsideLintel) {
+            final outsideRaw = _toStr(_cell(row, 16));
+            if (outsideRaw.isNotEmpty) {
+              lintelOutsideOver1m = _parseLintelOver1m(outsideRaw);
+              lintelOutsideValue = lintelOutsideOver1m
+                  ? _extractLintelMeasurement(outsideRaw)
+                  : null;
             }
           }
 
-          escapeDoorControl = _toEscapeDoorControl(_cell(row, 16));
-          accessControl = _toStr(_cell(row, 17));
-          escapeRouteSituation = _toBool(_cell(row, 18));
-          escapeRouteSignage = _toBool(_cell(row, 19));
-          blindCyl = _toBool(_cell(row, 20));
-          pzCyl = _toBool(_cell(row, 21));
-          fittingType = _toStr(_cell(row, 22));
-          panicFunc = _toStr(_cell(row, 23));
-          escapeDirectionRespected = _toBool(_cell(row, 24));
-          fullPanicStandWing = _toBool(_cell(row, 25));
-          doorFunctionOK = _toBool(_cell(row, 26));
+          escapeDoorControl = _toEscapeDoorControl(_cell(row, 16 + shift));
+          accessControl = _toStr(_cell(row, 17 + shift));
+          escapeRouteSituation = _toBool(_cell(row, 18 + shift));
+          escapeRouteSignage = _toBool(_cell(row, 19 + shift));
+          blindCyl = _toBool(_cell(row, 20 + shift));
+          pzCyl = _toBool(_cell(row, 21 + shift));
+          fittingType = _toStr(_cell(row, 22 + shift));
+          panicFunc = _toStr(_cell(row, 23 + shift));
+          escapeDirectionRespected = _toBool(_cell(row, 24 + shift));
+          fullPanicStandWing = _toBool(_cell(row, 25 + shift));
+          doorFunctionOK = _toBool(_cell(row, 26 + shift));
         }
 
         // Read & format notes from "Anmerkung" column for Door properties
         String rawNotes = '';
         if (notesColumnIndex >= 0 && notesColumnIndex < row.length) {
           rawNotes = _toStr(_cell(row, notesColumnIndex));
-        } else if (row.length > fixedColumnCount + 9) {
-          rawNotes = _toStr(_cell(row, fixedColumnCount + 9));
         }
         final notes = _formatNotes(rawNotes);
 
@@ -1632,9 +1714,21 @@ class ExcelDataImporter {
         });
         totalDoorsImported++;
         sheetDoorsCount++;
+        int doorErrorsCount = 0;
 
         // For Option 1.2 Wartung clone mode: do NOT copy historical defects (0 errors)
         if (cloneMode == NewInspectionCloneMode.wartung) {
+          allDoorChanges.add(DoorChangeItem(
+            doorAlias: alias,
+            doorNumber: door.doorNumber,
+            roomDesignation: door.roomDesignation,
+            floor: door.floor,
+            changeType: 'updated',
+            status: junctionStatus,
+            errorCount: 0,
+            pos: door.pos,
+            assetType: 'door',
+          ));
           continue;
         }
 
@@ -1676,16 +1770,19 @@ class ExcelDataImporter {
 
                 if (errorId != null) {
                   await DatabaseService.insertInspectionDoorError(
-                      InspectionDoorError(
-                    inspectionDoorId: junctionId,
-                    errorId: errorId,
-                    errorCode: catalogItem?.code ?? targetCode,
-                    quantity: qty,
-                    severity: catalogItem?.severity ?? 'medium',
-                    notes: 'Keine Notizen für Fehler',
-                  ));
+                    InspectionDoorError(
+                      inspectionDoorId: junctionId,
+                      errorId: errorId,
+                      errorCode: catalogItem?.code ?? targetCode,
+                      quantity: qty,
+                      severity: catalogItem?.severity ?? 'medium',
+                      notes: 'Keine Notizen für Fehler',
+                    ),
+                    preserveExistingDetails: true,
+                  );
                   totalErrorsLinked++;
                   sheetErrorsCount++;
+                  doorErrorsCount++;
                 } else {
                   // No auto-registration: unapproved errors are skipped until Manager resolves conflict
                   logs.add(
@@ -1718,37 +1815,55 @@ class ExcelDataImporter {
                   }
 
                   await DatabaseService.insertInspectionDoorError(
-                      InspectionDoorError(
-                    inspectionDoorId: junctionId,
-                    errorId: catalogItem.errorId!,
-                    errorCode: catalogItem.code,
-                    quantity: qty,
-                    severity: catalogItem.severity,
-                    notes: errorNote,
-                  ));
+                    InspectionDoorError(
+                      inspectionDoorId: junctionId,
+                      errorId: catalogItem.errorId!,
+                      errorCode: catalogItem.code,
+                      quantity: qty,
+                      severity: catalogItem.severity,
+                      notes: errorNote,
+                    ),
+                    preserveExistingDetails: true,
+                  );
                   totalErrorsLinked++;
                   sheetErrorsCount++;
+                  doorErrorsCount++;
                 } else {
                   // Fallback to continuous legacy error entry under category "Altdaten" (e.g. ALT-001, ALT-002, ...)
                   final legacyItem =
                       await DatabaseService.getOrCreateLegacyError(rawHeader);
 
                   await DatabaseService.insertInspectionDoorError(
-                      InspectionDoorError(
-                    inspectionDoorId: junctionId,
-                    errorId: legacyItem.errorId!,
-                    errorCode: legacyItem.code,
-                    quantity: qty,
-                    severity: legacyItem.severity,
-                    notes: 'Historischer Mangel: $rawHeader',
-                  ));
+                    InspectionDoorError(
+                      inspectionDoorId: junctionId,
+                      errorId: legacyItem.errorId!,
+                      errorCode: legacyItem.code,
+                      quantity: qty,
+                      severity: legacyItem.severity,
+                      notes: 'Historischer Mangel: $rawHeader',
+                    ),
+                    preserveExistingDetails: true,
+                  );
                   totalErrorsLinked++;
                   sheetErrorsCount++;
+                  doorErrorsCount++;
                 }
               }
             }
           }
         }
+
+        allDoorChanges.add(DoorChangeItem(
+          doorAlias: alias,
+          doorNumber: door.doorNumber,
+          roomDesignation: door.roomDesignation,
+          floor: door.floor,
+          changeType: 'updated',
+          status: junctionStatus,
+          errorCount: doorErrorsCount,
+          pos: door.pos,
+          assetType: 'door',
+        ));
       }
 
       if (cloneMode == null &&
@@ -1823,6 +1938,7 @@ class ExcelDataImporter {
       logs: logs,
       doorConflicts: allDoorConflicts,
       catalogConflicts: allCatalogConflicts,
+      doorChanges: allDoorChanges,
       clientName: primaryWorkItem?['meta']?['clientName'] ?? '',
       objectAddress: canonicalObjectAddress,
       buildingSection: effectiveBuildingSection,
@@ -1834,7 +1950,9 @@ class ExcelDataImporter {
 
   static Map<String, String> _parseMetadata(String text) {
     String extract(String label, List<String> nextLabels) {
-      final nextOrEnd = nextLabels.isNotEmpty ? nextLabels.join('|') : '\$';
+      final nextOrEnd = nextLabels.isNotEmpty
+          ? '(?:${nextLabels.join('|')}):'
+          : '\$';
       final pattern =
           RegExp('$label:\\s*(.*?)(?=$nextOrEnd|\\r|\\n|\\s+\\w+:\\s*|\\s*\$)');
       final match = pattern.firstMatch(text);
@@ -1849,8 +1967,10 @@ class ExcelDataImporter {
       'Monteur',
       'Service Techniker',
       'Auftragsnummer',
-      'Auftragsnr.',
-      'Projekt'
+      'Auftragsnr\\.?',
+      'Projektnummer',
+      'Projektnr\\.?',
+      'Projekt',
     ]);
     final object = extract('Objekt', [
       'Kunde',
@@ -1860,8 +1980,10 @@ class ExcelDataImporter {
       'Monteur',
       'Service Techniker',
       'Auftragsnummer',
-      'Auftragsnr.',
-      'Projekt'
+      'Auftragsnr\\.?',
+      'Projektnummer',
+      'Projektnr\\.?',
+      'Projekt',
     ]);
     final dateStr = extract('Datum', [
       'Kunde',
@@ -1871,8 +1993,10 @@ class ExcelDataImporter {
       'Monteur',
       'Service Techniker',
       'Auftragsnummer',
-      'Auftragsnr.',
-      'Projekt'
+      'Auftragsnr\\.?',
+      'Projektnummer',
+      'Projektnr\\.?',
+      'Projekt',
     ]);
     final contact = extract('(?:Ansprechpartner|Kontakt Person vor Ort)', [
       'Kunde',
@@ -1881,8 +2005,10 @@ class ExcelDataImporter {
       'Monteur',
       'Service Techniker',
       'Auftragsnummer',
-      'Auftragsnr.',
-      'Projekt'
+      'Auftragsnr\\.?',
+      'Projektnummer',
+      'Projektnr\\.?',
+      'Projekt',
     ]);
     final inspector = extract('(?:Monteur|Service Techniker)', [
       'Kunde',
@@ -1891,8 +2017,10 @@ class ExcelDataImporter {
       'Ansprechpartner',
       'Kontakt Person vor Ort',
       'Auftragsnummer',
-      'Auftragsnr.',
-      'Projekt'
+      'Auftragsnr\\.?',
+      'Projektnummer',
+      'Projektnr\\.?',
+      'Projekt',
     ]);
     final jobNum = extract('(?:Auftragsnummer|Auftragsnr\\.?)', [
       'Kunde',
@@ -1902,12 +2030,25 @@ class ExcelDataImporter {
       'Kontakt Person vor Ort',
       'Monteur',
       'Service Techniker',
-      'Projekt'
+      'Projektnummer',
+      'Projektnr\\.?',
+      'Projekt',
+    ]);
+    final projectNum = extract('(?:Projektnummer|Projektnr\\.?|Projekt)', [
+      'Kunde',
+      'Objekt',
+      'Datum',
+      'Ansprechpartner',
+      'Kontakt Person vor Ort',
+      'Monteur',
+      'Service Techniker',
+      'Auftragsnummer',
+      'Auftragsnr\\.?',
     ]);
     String formattedDate = '';
     if (dateStr.isNotEmpty) {
       final dateMatch =
-          RegExp(r'(\d{2})\.(\d{2})\.(\d{4})').firstMatch(dateStr);
+          RegExp(r'(\d{1,2})\.(\d{1,2})\.(\d{4})').firstMatch(dateStr);
       if (dateMatch != null) {
         formattedDate =
             '${dateMatch.group(3)}-${dateMatch.group(2)!.padLeft(2, '0')}-${dateMatch.group(1)!.padLeft(2, '0')}';
@@ -1926,6 +2067,7 @@ class ExcelDataImporter {
       'contactPerson': contact,
       'inspectorName': inspector,
       'jobNumber': normalizeJobNumber(jobNum),
+      'projectNumber': projectNum,
     };
   }
 

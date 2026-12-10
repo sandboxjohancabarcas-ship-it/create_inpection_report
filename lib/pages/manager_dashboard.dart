@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:wartungstool/models/error_catalog.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
+import '../services/catalog_integrity_service.dart';
 import '../models/models.dart';
 import 'error_consolidation_page.dart';
 import 'door_options_manager_page.dart';
@@ -368,28 +369,59 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
               ),
               ElevatedButton(
                 onPressed: () async {
-                  if (codeController.text.trim().isNotEmpty &&
-                      descriptionController.text.trim().isNotEmpty) {
-                    final newError = ErrorCatalog(
-                      errorId: error?.errorId,
-                      code: codeController.text.trim(),
-                      description: descriptionController.text.trim(),
-                      category: categoryController.text.trim().isNotEmpty
-                          ? categoryController.text.trim()
-                          : 'Allgemein',
-                      severity: severityController.text,
-                      recommendation: recommendationController.text.trim(),
-                      normReference: normReferenceController.text.trim(),
-                      assetType: dialogAssetType,
-                      status: error?.status ?? 'Approved',
+                  final trimmedCode = codeController.text.trim();
+                  final trimmedDesc = descriptionController.text.trim();
+                  if (trimmedCode.isEmpty || trimmedDesc.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                            'Bitte Fehlercode und Beschreibung eingeben.'),
+                        backgroundColor: Colors.orange,
+                      ),
                     );
-
-                    await DatabaseService.insertErrorCatalog(newError);
-                    if (context.mounted) {
-                      Navigator.pop(context);
-                    }
-                    _loadErrors();
+                    return;
                   }
+
+                  // Prevent accidentally overwriting an existing catalog entry on creation
+                  if (error == null) {
+                    final existingList = await DatabaseService.getAllErrorCatalog(
+                        assetType: dialogAssetType);
+                    final collision = CatalogIntegrityService.findCodeCollision(
+                        trimmedCode, existingList);
+                    if (collision != null) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Code "$trimmedCode" existiert bereits ("${collision.description}"). Bitte bearbeiten Sie den bestehenden Eintrag oder wählen Sie einen anderen Code.',
+                            ),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                  }
+
+                  final newError = ErrorCatalog(
+                    errorId: error?.errorId,
+                    code: trimmedCode,
+                    description: trimmedDesc,
+                    category: categoryController.text.trim().isNotEmpty
+                        ? categoryController.text.trim()
+                        : 'Allgemein',
+                    severity: severityController.text,
+                    recommendation: recommendationController.text.trim(),
+                    normReference: normReferenceController.text.trim(),
+                    assetType: dialogAssetType,
+                    status: error?.status ?? 'Approved',
+                  );
+
+                  await DatabaseService.insertErrorCatalog(newError);
+                  if (context.mounted) {
+                    Navigator.pop(context);
+                  }
+                  _loadErrors();
                 },
                 child: Text(error == null ? 'Erstellen' : 'Speichern'),
               ),

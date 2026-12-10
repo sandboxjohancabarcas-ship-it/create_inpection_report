@@ -80,17 +80,24 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
     }
   }
 
+  String _originalProjectNumber = '';
+
   void _populateFromMap(Map<String, dynamic> data) {
     _clientNameController.text = data['clientName']?.toString() ?? '';
     _objectAddressController.text = data['objectAddress']?.toString() ?? '';
     _buildingSectionController.text = data['buildingSection']?.toString() ?? '';
     _jobNumberController.text = data['jobNumber']?.toString() ?? '';
     _projectNumberController.text = data['projectNumber']?.toString() ?? '';
+    _originalProjectNumber = data['projectNumber']?.toString().trim() ?? '';
     _contactPersonController.text = data['contactPerson']?.toString() ?? '';
     _inspectorNameController.text = data['inspectorName']?.toString() ?? '';
     _rawIsLocked = data['isLocked'];
-    _isLocked = InspectionYearUtils.isInspectionLocked(data['isLocked']);
-    _orderType = data['orderType']?.toString() ?? 'Wartung';
+    _isLocked = InspectionYearUtils.isInspectionLocked(
+        data['isLocked'], data['date']);
+    const validOrderTypes = {'Wartung', 'Reparatur', 'Erledigt'};
+    final rawOrderType = data['orderType']?.toString().trim() ?? 'Wartung';
+    _orderType =
+        validOrderTypes.contains(rawOrderType) ? rawOrderType : 'Wartung';
     _assetType = data['assetType']?.toString() ?? 'door';
     
     final dateStr = data['date']?.toString();
@@ -147,7 +154,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked != null && picked != _selectedDate) {
+    if (picked != null && picked != _selectedDate && mounted) {
       setState(() {
         _selectedDate = picked;
       });
@@ -161,7 +168,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         _selectedRepairDate = picked;
       });
@@ -225,7 +232,10 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
           );
         }
         if (_syncBuildingData) {
-          final originalProj = widget.initialData?['projectNumber']?.toString().trim() ?? _projectNumberController.text.trim();
+          final originalProj = _originalProjectNumber.isNotEmpty
+              ? _originalProjectNumber
+              : (widget.initialData?['projectNumber']?.toString().trim() ??
+                  _projectNumberController.text.trim());
           if (originalProj.isNotEmpty || _projectNumberController.text.trim().isNotEmpty) {
             await DatabaseService.updateProjectBuildingData(
               currentProjectNumber: originalProj,
@@ -318,7 +328,10 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                         onSelectionChanged: (val) {
                           setState(() {
                             _orderType = val.first;
-                            if ((_orderType == 'Reparatur' || _orderType == 'Erledigt') && _selectedRepairDate == null) {
+                            // Only prefill repairDate when actively entering Reparatur phase;
+                            // a Wartung marked Erledigt without repair should keep repairDate null.
+                            if (_orderType == 'Reparatur' &&
+                                _selectedRepairDate == null) {
                               _selectedRepairDate = DateTime.now();
                             }
                           });
