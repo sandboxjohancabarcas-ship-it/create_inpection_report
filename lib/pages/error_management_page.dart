@@ -35,6 +35,7 @@ class ErrorManagementPage extends StatefulWidget {
 
 class _ErrorManagementPageState extends State<ErrorManagementPage> {
   List<ErrorCatalog> availableErrors = [];
+  List<ErrorCatalog> _allCatalogErrors = [];
   List<InspectionDoorError> doorErrors = [];
   List<ErrorCatalog> searchResults = [];
   ErrorCatalog? selectedError;
@@ -63,8 +64,11 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
             junctions.where((j) => j['doorId'] == widget.doorId).firstOrNull;
         _inspectionDoorId = junction?['id'] as int?;
 
-        final catalogSuggestions = await DatabaseService.getAllErrorCatalog(
-            status: 'Approved', assetType: 'door');
+        final allDoorCatalog =
+            await DatabaseService.getAllErrorCatalog(assetType: 'door');
+        final catalogSuggestions = allDoorCatalog
+            .where((e) => e.status.toLowerCase() == 'approved')
+            .toList();
         final inspectionErrors = _inspectionDoorId != null
             ? await DatabaseService.getErrorsForInspectionDoor(
                 _inspectionDoorId!)
@@ -81,8 +85,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
         print(
             '[Manager] Loaded ${inspectionErrors.length} inspection errors for door ${widget.doorId}');
 
+        if (!mounted) return;
         setState(() {
           availableErrors = catalogSuggestions;
+          _allCatalogErrors = allDoorCatalog;
           doorErrors = inspectionErrors;
           _doorAlias = resolvedAlias;
           isLoading = false;
@@ -121,8 +127,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                 ? door!.provisionalAlias!.trim()
                 : widget.doorNumber);
 
+        if (!mounted) return;
         setState(() {
           availableErrors = catalogSuggestions;
+          _allCatalogErrors = catalogSuggestions;
           doorErrors = inspectionErrors;
           _doorAlias = resolvedAlias;
           isLoading = false;
@@ -130,6 +138,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
       }
     } catch (e) {
       print('Error loading data: $e');
+      if (!mounted) return;
       setState(() => isLoading = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -273,11 +282,22 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(
-                      base64Decode(photoBase64),
-                      fit: BoxFit.cover,
-                      cacheWidth: 130,
-                    ),
+                    child: () {
+                      final bytes =
+                          ErrorStatusHelper.tryDecodePhotoBase64(photoBase64);
+                      if (bytes == null) {
+                        return Container(
+                          color: Colors.grey.shade200,
+                          child: const Icon(Icons.broken_image_outlined,
+                              color: Colors.grey),
+                        );
+                      }
+                      return Image.memory(
+                        bytes,
+                        fit: BoxFit.cover,
+                        cacheWidth: 130,
+                      );
+                    }(),
                   ),
                 ),
               ),
@@ -1668,8 +1688,29 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                       return;
                     }
 
+                    final requestedCode = codeController.text.trim();
+                    final collision = CatalogIntegrityService.findCodeCollision(
+                      requestedCode,
+                      _allCatalogErrors.isNotEmpty
+                          ? _allCatalogErrors
+                          : availableErrors,
+                    );
+                    if (collision != null) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Code "$requestedCode" existiert bereits im Katalog ("${collision.description}"). Bitte anderen Code wählen.',
+                            ),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+
                     final provisionalError = ErrorCatalog(
-                      code: codeController.text.trim(),
+                      code: requestedCode,
                       description: descriptionController.text.trim(),
                       category: categoryController.text.trim().isNotEmpty
                           ? categoryController.text.trim()
@@ -1727,6 +1768,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                       } else {
                         await LocalDatabaseService.insertInspectionDoorError(
                             inspectionError);
+                        await _markDoorAsInspectedIfInspector();
                       }
 
                       if (mounted) {
@@ -1846,7 +1888,8 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
           ),
         ),
         actions: [
-          if (!widget.isReadOnly && error.resolutionStatus != 'resolved') ...[
+          if (!widget.isReadOnly &&
+              !ErrorStatusHelper.isResolved(error.resolutionStatus)) ...[
             TextButton(
               onPressed: () async {
                 final updatedError =
@@ -1891,42 +1934,21 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
   }
 
   Color _getStatusColor(String status) {
-    switch (status) {
-      case 'open':
-        return Colors.red;
-      case 'in_progress':
-        return Colors.orange;
-      case 'resolved':
-        return Colors.green;
-      default:
-        return Colors.grey;
-    }
+    if (ErrorStatusHelper.isResolved(status)) return Colors.green;
+    if (ErrorStatusHelper.isInProgress(status)) return Colors.orange;
+    return Colors.red;
   }
 
   String _getStatusDisplay(String status) {
-    switch (status) {
-      case 'open':
-        return 'Offen';
-      case 'in_progress':
-        return 'In Bearbeitung';
-      case 'resolved':
-        return 'Gelöst';
-      default:
-        return status;
-    }
+    if (ErrorStatusHelper.isResolved(status)) return 'Gelöst';
+    if (ErrorStatusHelper.isInProgress(status)) return 'In Bearbeitung';
+    return 'Offen';
   }
 
   IconData _getStatusIcon(String status) {
-    switch (status) {
-      case 'open':
-        return Icons.error;
-      case 'in_progress':
-        return Icons.pending;
-      case 'resolved':
-        return Icons.check_circle;
-      default:
-        return Icons.help;
-    }
+    if (ErrorStatusHelper.isResolved(status)) return Icons.check_circle;
+    if (ErrorStatusHelper.isInProgress(status)) return Icons.pending;
+    return Icons.error;
   }
 
   Color _getSeverityColor(String severity) {
@@ -2018,7 +2040,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                           itemCount: doorErrors.length,
                           itemBuilder: (context, index) {
                             final error = doorErrors[index];
-                            final errorCatalog = availableErrors.firstWhere(
+                            final lookupPool = _allCatalogErrors.isNotEmpty
+                                ? _allCatalogErrors
+                                : availableErrors;
+                            final errorCatalog = lookupPool.firstWhere(
                               (e) =>
                                   e.errorId == error.errorId ||
                                   (error.errorCode.isNotEmpty &&
@@ -2038,16 +2063,15 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                               child: ListTile(
                                 leading: CircleAvatar(
                                   backgroundColor: errorCatalog.isNotice
-                                      ? (error.resolutionStatus.toLowerCase() ==
-                                              'resolved'
+                                      ? (ErrorStatusHelper.isResolved(
+                                              error.resolutionStatus)
                                           ? Colors.green
                                           : Colors.amber.shade700)
                                       : _getStatusColor(error.resolutionStatus),
                                   child: Icon(
                                     errorCatalog.isNotice
-                                        ? (error.resolutionStatus
-                                                    .toLowerCase() ==
-                                                'resolved'
+                                        ? (ErrorStatusHelper.isResolved(
+                                                error.resolutionStatus)
                                             ? Icons.check_circle
                                             : Icons.info_outline)
                                         : _getStatusIcon(
@@ -2193,8 +2217,9 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
   }
 
   void _showEditDialog(InspectionDoorError error) {
-    // Find the error catalog entry
-    final errorCatalog = availableErrors.firstWhere(
+    final lookupPool =
+        _allCatalogErrors.isNotEmpty ? _allCatalogErrors : availableErrors;
+    final errorCatalog = lookupPool.firstWhere(
       (e) =>
           e.errorId == error.errorId ||
           (error.errorCode.isNotEmpty && e.code == error.errorCode),
@@ -2207,9 +2232,11 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
 
     final notesController = TextEditingController(text: error.notes);
     final validStatuses = ['open', 'in_progress', 'resolved'];
-    String status = validStatuses.contains(error.resolutionStatus.toLowerCase())
-        ? error.resolutionStatus.toLowerCase()
-        : 'open';
+    String status = ErrorStatusHelper.isResolved(error.resolutionStatus)
+        ? 'resolved'
+        : ErrorStatusHelper.isInProgress(error.resolutionStatus)
+            ? 'in_progress'
+            : 'open';
 
     if (!mounted) return;
 
@@ -2360,7 +2387,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
             style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
             child: const Text('Trotzdem löschen (Fehleingabe)'),
           ),
-          if (error.resolutionStatus != 'resolved')
+          if (!ErrorStatusHelper.isResolved(error.resolutionStatus))
             ElevatedButton.icon(
               onPressed: () async {
                 final updatedError =
@@ -2420,10 +2447,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
         );
       }
     } catch (e) {
-      print('Error adding photo: \$e');
+      print('Error adding photo: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Fehler beim Hinzufügen des Fotos: \$e')),
+          SnackBar(content: Text('Fehler beim Hinzufügen des Fotos: $e')),
         );
       }
     }
@@ -2458,7 +2485,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
         );
       }
     } catch (e) {
-      print('Error deleting photo: \$e');
+      print('Error deleting photo: $e');
     }
   }
 

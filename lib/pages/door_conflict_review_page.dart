@@ -513,6 +513,10 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
                           groupValue: fieldAction,
                           onChanged: (val) {
                             setState(() {
+                              if (_doorLevelActions[key] ==
+                                  DoorResolutionAction.skip) {
+                                _doorLevelActions[key] = null;
+                              }
                               _fieldActions[conflict] = val!;
                             });
                           },
@@ -526,6 +530,10 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
                             groupValue: fieldAction,
                             onChanged: (val) {
                               setState(() {
+                                if (_doorLevelActions[key] ==
+                                    DoorResolutionAction.skip) {
+                                  _doorLevelActions[key] = null;
+                                }
                                 _fieldActions[conflict] = val!;
                               });
                             },
@@ -540,6 +548,10 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
                             groupValue: fieldAction,
                             onChanged: (val) {
                               setState(() {
+                                if (_doorLevelActions[key] ==
+                                    DoorResolutionAction.skip) {
+                                  _doorLevelActions[key] = null;
+                                }
                                 _fieldActions[conflict] = val!;
                               });
                             },
@@ -554,6 +566,10 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
                             groupValue: fieldAction,
                             onChanged: (val) {
                               setState(() {
+                                if (_doorLevelActions[key] ==
+                                    DoorResolutionAction.skip) {
+                                  _doorLevelActions[key] = null;
+                                }
                                 _fieldActions[conflict] = val!;
                               });
                             },

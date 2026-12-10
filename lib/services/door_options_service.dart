@@ -143,6 +143,10 @@ class DoorOptionsService {
     await load();
   }
 
+  static Map<String, dynamic> _deepCopyOptions(Map<String, dynamic> source) {
+    return json.decode(json.encode(source)) as Map<String, dynamic>;
+  }
+
   /// Loads options from dynamic temp file (in debug mode), external JSON file, or falls back to project/asset defaults.
   static Future<void> load() async {
     if (_isTestMode) return;
@@ -157,7 +161,7 @@ class DoorOptionsService {
           print('[DoorOptions] (Debug) Found dynamic temp JSON at ${tempFile.path}. Loading...');
           final content = await tempFile.readAsString();
           _options = json.decode(content) as Map<String, dynamic>;
-          _mergeFallbackDefaults();
+          _mergeFallbackDefaults(addMissingKeysOnly: true);
           _loaded = true;
           return;
         }
@@ -170,7 +174,7 @@ class DoorOptionsService {
           print('[DoorOptions] Found external JSON at ${externalFile.path}. Loading...');
           final content = await externalFile.readAsString();
           _options = json.decode(content) as Map<String, dynamic>;
-          _mergeFallbackDefaults();
+          _mergeFallbackDefaults(addMissingKeysOnly: true);
           _loaded = true;
           return;
         }
@@ -202,15 +206,15 @@ class DoorOptionsService {
     }
 
     print('[DoorOptions] Using hardcoded fallback options.');
-    _options = Map<String, dynamic>.from(_defaultFallbackOptions);
+    _options = _deepCopyOptions(_defaultFallbackOptions);
     _loaded = true;
   }
 
-  static void _mergeFallbackDefaults() {
+  static void _mergeFallbackDefaults({bool addMissingKeysOnly = false}) {
     _defaultFallbackOptions.forEach((key, defaultVal) {
       if (!_options.containsKey(key)) {
-        _options[key] = Map<String, dynamic>.from(defaultVal);
-      } else {
+        _options[key] = _deepCopyOptions({'v': defaultVal})['v'];
+      } else if (!addMissingKeysOnly) {
         final currentEntry = _options[key];
         if (currentEntry is Map && defaultVal is Map) {
           final defaultOpts = defaultVal['options'];
@@ -218,12 +222,18 @@ class DoorOptionsService {
           if (defaultOpts is List && currentOpts is List) {
             for (final opt in defaultOpts) {
               if (opt is String) {
-                if (!currentOpts.any((e) => e.toString().toLowerCase() == opt.toLowerCase())) {
+                if (!currentOpts.any((e) => e is Map
+                    ? (e['value']?.toString().trim().toLowerCase() == opt.toLowerCase())
+                    : (e.toString().trim().toLowerCase() == opt.toLowerCase()))) {
                   currentOpts.add(opt);
                 }
               } else if (opt is Map) {
-                if (!currentOpts.any((e) => e is Map && e['value'] == opt['value'])) {
-                  currentOpts.add(opt);
+                if (!currentOpts.any((e) => e is Map
+                    ? (e['value']?.toString().trim().toLowerCase() ==
+                        opt['value']?.toString().trim().toLowerCase())
+                    : (e.toString().trim().toLowerCase() ==
+                        opt['value']?.toString().trim().toLowerCase()))) {
+                  currentOpts.add(Map<String, dynamic>.from(opt));
                 }
               }
             }
@@ -310,7 +320,7 @@ class DoorOptionsService {
     if (val.isEmpty || val == '?') return;
 
     if (!_loaded || _options.isEmpty) {
-      _options = Map<String, dynamic>.from(_defaultFallbackOptions);
+      _options = _deepCopyOptions(_defaultFallbackOptions);
       _loaded = true;
     }
 
@@ -323,7 +333,9 @@ class DoorOptionsService {
     }
 
     final List<dynamic> currentList = List.from(_options[key]['options'] ?? []);
-    final exists = currentList.any((e) => e.toString().trim().toLowerCase() == val.toLowerCase());
+    final exists = currentList.any((e) => e is Map
+        ? (e['value']?.toString().trim().toLowerCase() == val.toLowerCase())
+        : (e.toString().trim().toLowerCase() == val.toLowerCase()));
     if (!exists) {
       currentList.add(val);
       if (key.startsWith('lintelHeight')) {
@@ -359,9 +371,15 @@ class DoorOptionsService {
     if (index != -1) {
       final existingItem = currentList[index];
       if (existingItem is Map) {
+        final existingLabel = existingItem['label']?.toString().trim() ?? '';
+        final existingValue = existingItem['value']?.toString().trim() ?? '';
+        final preservedLabel =
+            (existingLabel.isNotEmpty && existingLabel != existingValue)
+                ? existingLabel
+                : newVal;
         currentList[index] = {
           'value': newVal,
-          'label': newVal,
+          'label': preservedLabel,
         };
       } else {
         currentList[index] = newVal;

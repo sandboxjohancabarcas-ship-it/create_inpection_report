@@ -242,9 +242,14 @@ class Door {
     if (str.isEmpty ||
         str == '0' ||
         str.toLowerCase() == 'false' ||
-        str.toLowerCase() == 'nein') return 'Nein';
-    if (str == '1' || str.toLowerCase() == 'true' || str.toLowerCase() == 'ja')
+        str.toLowerCase() == 'nein') {
+      return 'Nein';
+    }
+    if (str == '1' ||
+        str.toLowerCase() == 'true' ||
+        str.toLowerCase() == 'ja') {
       return 'Ja ?';
+    }
     return str;
   }
 
