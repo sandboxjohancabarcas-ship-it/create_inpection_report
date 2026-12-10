@@ -66,6 +66,12 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
     _loadData(isInitial: true);
   }
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadData({bool isInitial = false}) async {
     if (isInitial || (_masterDoors.isEmpty && _inspections.isEmpty)) {
       setState(() => _isLoading = true);
@@ -657,6 +663,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
       setState(() => _isProcessing = true);
       try {
         await DatabaseService.purgeAllInspections();
+        _selectedDoorIds.clear();
+        _selectedInspectionIds.clear();
         await _loadData();
       } catch (e) {
         if (mounted) {
@@ -687,12 +695,38 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
     });
   }
 
+  List<Map<String, dynamic>> get _filteredMasterDoors {
+    List<Map<String, dynamic>> list = List.from(_masterDoors);
+    if (_errorFilter == ErrorFilterOption.withErrors) {
+      list = list.where((d) {
+        final count = (d['openErrorCount'] as num?)?.toInt() ??
+            (d['totalErrorCount'] as num?)?.toInt() ??
+            0;
+        return count > 0;
+      }).toList();
+    } else if (_errorFilter == ErrorFilterOption.errorFree) {
+      list = list.where((d) {
+        final count = (d['openErrorCount'] as num?)?.toInt() ??
+            (d['totalErrorCount'] as num?)?.toInt() ??
+            0;
+        return count == 0;
+      }).toList();
+    }
+    return list;
+  }
+
   void _selectAllDoors() {
     setState(() {
-      if (_selectedDoorIds.length == _masterDoors.length) {
-        _selectedDoorIds.clear();
+      final visibleIds =
+          _filteredMasterDoors.map((d) => d['id'] as int).toSet();
+      final allVisibleSelected = visibleIds.isNotEmpty &&
+          visibleIds.every((id) => _selectedDoorIds.contains(id));
+      if (allVisibleSelected) {
+        _selectedDoorIds.removeAll(visibleIds);
       } else {
-        _selectedDoorIds.addAll(_masterDoors.map((d) => d['id'] as int));
+        _selectedDoorIds
+          ..clear()
+          ..addAll(visibleIds);
       }
     });
   }
@@ -890,7 +924,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
             IconButton(
               icon: const Icon(Icons.upload_file),
               tooltip: 'Prüfpakete exportieren',
-              onPressed: _isProcessing ? null : _handleExportSelectedInspections,
+              onPressed:
+                  _isProcessing ? null : _handleExportSelectedInspections,
             ),
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert),
@@ -1135,7 +1170,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                     final bool isNarrow = constraints.maxWidth < 600;
                     final projectDropdown = _projects.length > 1
                         ? DropdownButtonFormField<String>(
-                            value: _projects.any((p) {
+                            initialValue: _projects.any((p) {
                               final projNum = p['projectNumber'] ?? '';
                               final objAddr = p['objectAddress'] ?? '';
                               final k = projNum.isNotEmpty ? projNum : objAddr;
@@ -1477,13 +1512,18 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           0,
           (sum, item) => sum + ((item['windowCount'] as num?)?.toInt() ?? 0),
         );
-        final totalRwa = projectInspections.where((item) => item['assetType']?.toString().toLowerCase() == 'rwa').length;
+        final totalRwa = projectInspections
+            .where(
+                (item) => item['assetType']?.toString().toLowerCase() == 'rwa')
+            .length;
 
         final List<String> countsSummary = [];
         if (totalDoors > 0) countsSummary.add('$totalDoors Tür(en)');
         if (totalWindows > 0) countsSummary.add('$totalWindows Fenster');
         if (totalRwa > 0) countsSummary.add('$totalRwa RWA');
-        final String countsStr = countsSummary.isNotEmpty ? ' • ${countsSummary.join(', ')} gesamt' : '';
+        final String countsStr = countsSummary.isNotEmpty
+            ? ' • ${countsSummary.join(', ')} gesamt'
+            : '';
 
         final clients = projectInspections
             .map((i) => i['clientName']?.toString().trim() ?? '')
@@ -1620,8 +1660,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
             children: projectInspections.map((job) {
               final id = job['inspectionId'] as int;
               final isSelected = _selectedInspectionIds.contains(id);
-              final bool locked =
-                  InspectionYearUtils.isInspectionLocked(job['isLocked']);
+              final bool locked = InspectionYearUtils.isInspectionLocked(
+                  job['isLocked'], job['date']);
               final orderType = job['orderType']?.toString() ?? 'Wartung';
               final isReparatur = orderType == 'Reparatur';
               final isErledigt = orderType == 'Erledigt';
@@ -1692,8 +1732,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                             decoration: BoxDecoration(
                               color: Colors.deepPurple.shade50,
                               borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                  color: Colors.deepPurple.shade200),
+                              border:
+                                  Border.all(color: Colors.deepPurple.shade200),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1840,7 +1880,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                             (job['assetType']?.toString().toLowerCase() ==
                                     'window')
                                 ? '${(job['windowCount'] as num?)?.toInt() ?? 0} Fenster erfasst'
-                                : (job['assetType']?.toString().toLowerCase() == 'rwa')
+                                : (job['assetType']?.toString().toLowerCase() ==
+                                        'rwa')
                                     ? 'RWA-System erfasst'
                                     : '${(job['doorCount'] as num?)?.toInt() ?? 0} Türen erfasst',
                             style: TextStyle(
@@ -1851,7 +1892,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                             .toLowerCase() ==
                                         'window')
                                     ? Colors.teal.shade800
-                                    : (job['assetType']?.toString().toLowerCase() == 'rwa')
+                                    : (job['assetType']
+                                                ?.toString()
+                                                .toLowerCase() ==
+                                            'rwa')
                                         ? Colors.deepOrange.shade800
                                         : Colors.blue.shade800),
                           ),
@@ -1903,7 +1947,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                                       Colors.green.shade700,
                                                   foregroundColor: Colors.white,
                                                 ),
-                                                child: const Text('Abschließen'),
+                                                child:
+                                                    const Text('Abschließen'),
                                               ),
                                             ],
                                           ),
@@ -1929,6 +1974,17 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                           ),
                                         );
                                         await _loadData();
+                                      }
+                                    } catch (e) {
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                                'Fehler beim Abschließen des Auftrags: $e'),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
                                       }
                                     } finally {
                                       if (mounted) {
@@ -1974,7 +2030,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                       if (_selectedInspectionIds.isNotEmpty) {
                         _toggleInspectionSelection(id);
                       } else {
-                        final aType = job['assetType']?.toString().toLowerCase();
+                        final aType =
+                            job['assetType']?.toString().toLowerCase();
                         final formattedJobTitle =
                             BuildingSectionHelper.formatJobDisplay(
                                 job['jobNumber']?.toString() ?? '',
@@ -1992,11 +2049,13 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                             ),
                           );
                         } else if (aType == 'rwa') {
-                          final titlePrefix =
-                              (job['projectNumber']?.toString().trim().isNotEmpty ??
-                                      false)
-                                  ? job['projectNumber'].toString().trim()
-                                  : (job['clientName']?.toString().trim() ?? '');
+                          final titlePrefix = (job['projectNumber']
+                                      ?.toString()
+                                      .trim()
+                                      .isNotEmpty ??
+                                  false)
+                              ? job['projectNumber'].toString().trim()
+                              : (job['clientName']?.toString().trim() ?? '');
                           final rwaTitle = titlePrefix.isNotEmpty &&
                                   formattedJobTitle.isNotEmpty
                               ? '$titlePrefix - $formattedJobTitle'
@@ -2111,23 +2170,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
   Widget _buildDoorInventoryView() {
     final isSelectionMode = _selectedDoorIds.isNotEmpty;
 
-    // Apply Error Status Filter
-    List<Map<String, dynamic>> displayDoors = List.from(_masterDoors);
-    if (_errorFilter == ErrorFilterOption.withErrors) {
-      displayDoors = displayDoors.where((d) {
-        final count = (d['openErrorCount'] as num?)?.toInt() ??
-            (d['totalErrorCount'] as num?)?.toInt() ??
-            0;
-        return count > 0;
-      }).toList();
-    } else if (_errorFilter == ErrorFilterOption.errorFree) {
-      displayDoors = displayDoors.where((d) {
-        final count = (d['openErrorCount'] as num?)?.toInt() ??
-            (d['totalErrorCount'] as num?)?.toInt() ??
-            0;
-        return count == 0;
-      }).toList();
-    }
+    // Apply Error Status Filter (shared with _selectAllDoors so hidden rows are never selected)
+    final List<Map<String, dynamic>> displayDoors = _filteredMasterDoors;
 
     // Apply Error Status Sorting
     if (_errorSort == ErrorSortOption.mostErrors) {

@@ -12,6 +12,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'dart:convert';
 import 'local_database_service.dart';
 import '../utils/building_section_helper.dart';
+import '../utils/error_status_helper.dart';
 import '../utils/file_export_helper.dart';
 
 /// Master Database Service (Manager Role)
@@ -1002,12 +1003,28 @@ class DatabaseService {
   // DOORS
   // ─────────────────────────────────────────────────────────────
 
-  /// Closes the database connection.
-  /// Used primarily in tests to allow for clean setup/teardown.
+  static Future<void> _deleteSqliteSidecars(String dbPath) async {
+    for (final suffix in const ['-wal', '-shm', '-journal']) {
+      try {
+        final sidecar = File('$dbPath$suffix');
+        if (await sidecar.exists()) {
+          await sidecar.delete();
+        }
+      } catch (_) {}
+    }
+  }
+
+  /// Closes the database connection and checkpoints any WAL frames.
   static Future<void> closeDb() async {
-    if (_db != null && _db!.isOpen) {
-      await _db!.close();
+    if (_db != null) {
+      final dbToClose = _db!;
       _db = null;
+      if (dbToClose.isOpen) {
+        try {
+          await dbToClose.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        } catch (_) {}
+        await dbToClose.close();
+      }
     }
   }
 
@@ -1021,12 +1038,16 @@ class DatabaseService {
       throw Exception(
           'Export fehlgeschlagen: Master-Datenbank existiert nicht.');
     }
+    await _deleteSqliteSidecars(destinationPath);
     await sourceFile.copy(destinationPath);
     print('[DatabaseService] Master DB exported to: $destinationPath');
   }
 
   /// Imports an external .db file to replace the Master DB (door_inspection.db).
-  static Future<void> importMasterDb(String sourcePath) async {
+  static Future<void> importMasterDb(
+    String sourcePath, {
+    bool createAutoBackup = false,
+  }) async {
     final sourceFile = File(sourcePath);
     if (!await sourceFile.exists()) {
       throw Exception('Import fehlgeschlagen: Quelldatei nicht gefunden.');
@@ -1046,6 +1067,14 @@ class DatabaseService {
         throw Exception(
             'Die ausgewählte Datei enthält keine gültigen Prüfungsdaten (Tabellen fehlen).');
       }
+      final integrityRows = await tempDb.rawQuery('PRAGMA integrity_check');
+      final integrityStatus = integrityRows.isNotEmpty
+          ? (integrityRows.first.values.first?.toString().toLowerCase() ?? '')
+          : '';
+      if (integrityStatus != 'ok') {
+        throw Exception(
+            'Die ausgewählte Datenbankdatei ist beschädigt (integrity_check: $integrityStatus).');
+      }
     } finally {
       await tempDb.close();
     }
@@ -1053,6 +1082,35 @@ class DatabaseService {
     await closeDb();
     final dbPath = await getDatabasesPath();
     final targetPath = join(dbPath, 'door_inspection.db');
+
+    if (createAutoBackup) {
+      try {
+        final currentFile = File(targetPath);
+        if (await currentFile.exists() && await currentFile.length() > 0) {
+          Directory backupDir;
+          try {
+            final appDir = await getApplicationDocumentsDirectory();
+            backupDir = Directory(join(appDir.path, 'WartungsTool', 'Backups'));
+          } catch (_) {
+            backupDir = Directory(join(dbPath, 'Backups'));
+          }
+          if (!await backupDir.exists()) {
+            await backupDir.create(recursive: true);
+          }
+          final ts = DateTime.now()
+              .toIso8601String()
+              .replaceAll(RegExp(r'[:.-]'), '')
+              .substring(0, 15);
+          await currentFile.copy(
+              join(backupDir.path, 'auto_backup_master_pre_restore_$ts.db'));
+        }
+      } catch (e) {
+        print('[DatabaseService] Master pre-restore backup warning: $e');
+      }
+    }
+
+    // Remove stale WAL/SHM/journal sidecars to prevent SQLITE_CORRUPT on reopen
+    await _deleteSqliteSidecars(targetPath);
     await sourceFile.copy(targetPath);
     _db = null;
     print('[DatabaseService] Master DB restored from: $sourcePath');
@@ -1671,7 +1729,8 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final matchingClients =
+          await _resolveMatchingClientNames(db, cleanClient);
       final placeholders = List.filled(matchingClients.length, '?').join(', ');
       whereClause += ' AND i.clientName IN ($placeholders)';
       whereArgs.addAll(matchingClients);
@@ -2128,7 +2187,8 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final matchingClients =
+          await _resolveMatchingClientNames(db, cleanClient);
       final placeholders = List.filled(matchingClients.length, '?').join(', ');
       whereClause += ' AND i.clientName IN ($placeholders)';
       whereArgs.addAll(matchingClients);
@@ -2301,7 +2361,9 @@ class DatabaseService {
         final provAlias = (doorRow['provisionalAlias'] as String? ?? '').trim();
 
         // Never overwrite a scanned physical barcode that differs from provisionalAlias
-        if (oldAlias.isNotEmpty && provAlias.isNotEmpty && oldAlias != provAlias) {
+        if (oldAlias.isNotEmpty &&
+            provAlias.isNotEmpty &&
+            oldAlias != provAlias) {
           continue;
         }
 
@@ -2870,14 +2932,8 @@ class DatabaseService {
         final prevErrors = await getErrorsForInspectionDoorIds(prevJunctionIds);
 
         bool isResolved(Map<String, dynamic> e) {
-          final res = (e['resolutionStatus']?.toString() ?? 'open')
-              .trim()
-              .toLowerCase();
-          return res == 'resolved' ||
-              res == 'gelöst' ||
-              res == 'geloest' ||
-              res == 'beholfen' ||
-              res == 'erledigt';
+          return ErrorStatusHelper.isResolved(
+              e['resolutionStatus']?.toString());
         }
 
         for (final j in prevJunctions) {
@@ -3005,8 +3061,10 @@ class DatabaseService {
         if (bestSection.isEmpty && sec.isNotEmpty) {
           bestSection = sec;
         }
-        final cnStatus = (insp['craftnoteSyncStatus'] ?? 'none').toString();
-        if (cnStatus == 'synced' && bestCraftnoteStatus != 'synced') {
+        final cnStatus =
+            (insp['craftnoteSyncStatus'] ?? 'none').toString().toLowerCase();
+        if ((cnStatus == 'synced' || cnStatus == 'uploaded') &&
+            bestCraftnoteStatus != 'synced') {
           bestCraftnoteStatus = 'synced';
           bestCraftnoteLastSync = insp['craftnoteLastSyncTime']?.toString() ??
               bestCraftnoteLastSync;
@@ -3265,10 +3323,10 @@ class DatabaseService {
     final id = inspectionData['inspectionId'];
     if (id == null) return;
 
-    // Fetch existing inspection data before updating to check if clientName or objectAddress changed
+    // Fetch existing inspection data before updating to check if alias-driving metadata changed
     final existingRows = await db.query(
       'inspections',
-      columns: ['clientName', 'objectAddress'],
+      columns: ['clientName', 'objectAddress', 'projectNumber', 'buildingSection'],
       where: 'inspectionId = ?',
       whereArgs: [id],
       limit: 1,
@@ -3280,8 +3338,18 @@ class DatabaseService {
     final String oldAddress = existingRows.isNotEmpty
         ? (existingRows.first['objectAddress'] as String? ?? '')
         : '';
+    final String oldProject = existingRows.isNotEmpty
+        ? (existingRows.first['projectNumber'] as String? ?? '').trim()
+        : '';
+    final String oldSection = existingRows.isNotEmpty
+        ? BuildingSectionHelper.normalize(
+            existingRows.first['buildingSection']?.toString())
+        : '';
 
     final data = Map<String, dynamic>.from(inspectionData);
+    data.remove('doorCount');
+    data.remove('windowCount');
+    data.remove('rwaCount');
     if (data.containsKey('date') && data['date'] != null) {
       data['date'] = _normalizeDate(data['date']);
     }
@@ -3300,9 +3368,18 @@ class DatabaseService {
         inspectionData['clientName']?.toString().trim() ?? oldClient;
     final String newAddress =
         inspectionData['objectAddress']?.toString().trim() ?? oldAddress;
+    final String newProject =
+        inspectionData['projectNumber']?.toString().trim() ?? oldProject;
+    final String newSection = inspectionData.containsKey('buildingSection')
+        ? BuildingSectionHelper.normalize(
+            inspectionData['buildingSection']?.toString())
+        : oldSection;
 
-    // If customer name or object address changed, update doorAliases and merge duplicate doors
-    if (newClient != oldClient || newAddress != oldAddress) {
+    // Refresh provisional/generated doorAliases whenever alias-driving metadata changes
+    if (newClient != oldClient ||
+        newAddress != oldAddress ||
+        newProject != oldProject ||
+        newSection != oldSection) {
       await updateDoorAliasesForInspection(
         inspectionId: (id is int) ? id : int.parse(id.toString()),
         newClientName: newClient,
@@ -3421,8 +3498,27 @@ class DatabaseService {
 
       if (newAlias.isEmpty) continue;
 
-      final String oldAlias = doorRow['doorAlias'] as String? ?? '';
-      if (newAlias == oldAlias) continue;
+      final String oldAlias = (doorRow['doorAlias'] as String? ?? '').trim();
+      final String oldProv =
+          (doorRow['provisionalAlias'] as String? ?? '').trim();
+
+      // Protect scanned physical barcodes: if doorAlias differs from provisionalAlias,
+      // preserve doorAlias and only refresh provisionalAlias.
+      final bool hasPhysicalBarcode =
+          oldAlias.isNotEmpty && oldProv.isNotEmpty && oldAlias != oldProv;
+      if (hasPhysicalBarcode) {
+        if (newAlias != oldProv) {
+          await db.update(
+            'doors',
+            {'provisionalAlias': newAlias},
+            where: 'id = ?',
+            whereArgs: [doorId],
+          );
+        }
+        continue;
+      }
+
+      if (newAlias == oldAlias && newAlias == oldProv) continue;
 
       // Check if another door already has this newAlias
       final existingWithAlias = await db.query(
@@ -3439,10 +3535,10 @@ class DatabaseService {
         await mergeDuplicateDoors(
             targetDoorId: targetExistingDoorId, duplicateDoorId: doorId);
       } else {
-        // Simple alias update
+        // Update both doorAlias and provisionalAlias together
         await db.update(
           'doors',
-          {'doorAlias': newAlias},
+          {'doorAlias': newAlias, 'provisionalAlias': newAlias},
           where: 'id = ?',
           whereArgs: [doorId],
         );
@@ -3526,7 +3622,8 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final matchingClients =
+          await _resolveMatchingClientNames(db, cleanClient);
       final placeholders = List.filled(matchingClients.length, '?').join(', ');
       where += ' AND i.clientName IN ($placeholders)';
       whereArgs.addAll(matchingClients);
@@ -3573,8 +3670,8 @@ class DatabaseService {
 
     return await db.rawQuery('''
       SELECT i.*, 
-        COUNT(DISTINCT id.doorId) as doorCount,
-        COUNT(DISTINCT iw.windowId) as windowCount
+        (SELECT COUNT(DISTINCT id2.doorId) FROM inspection_doors id2 WHERE id2.inspectionId = i.inspectionId) as doorCount,
+        (SELECT COUNT(DISTINCT iw2.windowId) FROM inspection_windows iw2 WHERE iw2.inspectionId = i.inspectionId) as windowCount
       FROM inspections i
       LEFT JOIN inspection_doors id ON i.inspectionId = id.inspectionId
       LEFT JOIN doors d ON id.doorId = d.id
@@ -3583,7 +3680,7 @@ class DatabaseService {
       WHERE $where
       GROUP BY i.inspectionId
       ORDER BY i.date DESC
-      LIMIT 100
+      LIMIT 5000
     ''', whereArgs);
   }
 
@@ -3876,14 +3973,17 @@ class DatabaseService {
       totalLifetimeErrors += rowErrorCount;
 
       for (var e in errors) {
-        final status =
-            (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
-        if (status == 'resolved' ||
-            status == 'behoben' ||
-            status == 'beholfen' ||
-            status == 'gelöst') {
+        final status = e['resolutionStatus']?.toString();
+        final isNotice = ErrorStatusHelper.isNotice(
+          errorCode: e['errorCode']?.toString(),
+          severity: e['severity']?.toString(),
+          category: e['catalogCategory']?.toString(),
+          description: e['catalogDescription']?.toString(),
+          notes: e['notes']?.toString(),
+        );
+        if (ErrorStatusHelper.isResolved(status)) {
           resolvedErrors++;
-        } else {
+        } else if (!isNotice) {
           currentOpenErrors++;
         }
       }
@@ -3895,27 +3995,28 @@ class DatabaseService {
       });
     }
 
-    // 4. Compute Health Status
-    // Green: 0 open errors
-    // Yellow: open errors with medium/low severity
-    // Red: open errors with critical/high severity
+    // 4. Compute Health Status (excluding informational Hinweis entries)
     String healthStatus = 'green';
     if (currentOpenErrors > 0) {
       bool hasHighSeverity = historyItems.any((item) {
         final errors = item['errors'] as List<Map<String, dynamic>>;
         return errors.any((e) {
           final sev = (e['severity']?.toString() ?? 'medium').toLowerCase();
-          final status =
-              (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
-          final isResolved = (status == 'resolved' ||
-              status == 'behoben' ||
-              status == 'beholfen' ||
-              status == 'gelöst');
-          return (sev == 'high' ||
+          final isResolved =
+              ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString());
+          final isNotice = ErrorStatusHelper.isNotice(
+            errorCode: e['errorCode']?.toString(),
+            severity: e['severity']?.toString(),
+            category: e['catalogCategory']?.toString(),
+            description: e['catalogDescription']?.toString(),
+            notes: e['notes']?.toString(),
+          );
+          return !isNotice &&
+              !isResolved &&
+              (sev == 'high' ||
                   sev == 'critical' ||
                   sev == 'hoch' ||
-                  sev == 'kritisch') &&
-              !isResolved;
+                  sev == 'kritisch');
         });
       });
       healthStatus = hasHighSeverity ? 'red' : 'yellow';
@@ -4392,7 +4493,8 @@ class DatabaseService {
     }
 
     if (cleanClient.isNotEmpty && cleanClient != 'Alle') {
-      final matchingClients = await _resolveMatchingClientNames(db, cleanClient);
+      final matchingClients =
+          await _resolveMatchingClientNames(db, cleanClient);
       final placeholders = List.filled(matchingClients.length, '?').join(', ');
       whereClause += ' AND i.clientName IN ($placeholders)';
       whereArgs.addAll(matchingClients);
@@ -4441,8 +4543,21 @@ class DatabaseService {
           SELECT COUNT(*) 
           FROM inspection_door_errors ide
           INNER JOIN inspection_doors id2 ON ide.inspectionDoorId = id2.id
+          LEFT JOIN error_catalog ec2 ON ec2.errorId = COALESCE(
+            (SELECT c.errorId FROM error_catalog c WHERE c.errorId = ide.errorId AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1),
+            (SELECT c.errorId FROM error_catalog c WHERE ide.errorCode IS NOT NULL AND ide.errorCode != '' AND c.code = ide.errorCode AND LOWER(COALESCE(c.assetType, 'door')) = 'door' LIMIT 1)
+          )
           WHERE id2.doorId = d.id
             AND LOWER(COALESCE(ide.resolutionStatus, 'open')) NOT IN ('resolved', 'gelöst', 'geloest', 'behoben', 'beholfen', 'erledigt')
+            AND NOT (
+              LOWER(COALESCE(ide.severity, '')) = 'hinweis'
+              OR LOWER(COALESCE(ec2.category, '')) LIKE '%hinweis%'
+              OR LOWER(COALESCE(ec2.category, '')) LIKE '%anmerkung%'
+              OR LOWER(COALESCE(ec2.description, '')) LIKE 'hinweis%'
+              OR LOWER(COALESCE(ec2.code, ide.errorCode, '')) LIKE 'hinweis%'
+              OR COALESCE(ec2.code, ide.errorCode, '') LIKE '0.%'
+              OR LOWER(COALESCE(ec2.code, ide.errorCode, '')) LIKE 'h-%'
+            )
         ) AS openErrorCount,
         (
           SELECT COUNT(*) 
@@ -4487,8 +4602,10 @@ class DatabaseService {
       exportPath = join(downloadPath, defaultFileName);
     }
 
-    await LocalDatabaseService.downloadJobPackage(inspectionIds: inspectionIds);
-    await LocalDatabaseService.exportWorkingDb(exportPath);
+    await LocalDatabaseService.exportJobPackageFromMasterToPath(
+      inspectionIds: inspectionIds,
+      destinationPath: exportPath,
+    );
     return exportPath;
   }
 
@@ -4523,8 +4640,7 @@ class DatabaseService {
   }
 
   static Future<void> deleteDoor(int id) async {
-    final db = await getDb();
-    await db.delete('doors', where: 'id = ?', whereArgs: [id]);
+    await deleteDoors([id]);
   }
 
   static Future<void> deleteDoors(List<int> ids) async {
@@ -4582,7 +4698,9 @@ class DatabaseService {
 
   /// Save an error found on a door during an inspection.
   static Future<int> insertInspectionDoorError(
-      InspectionDoorError error) async {
+    InspectionDoorError error, {
+    bool preserveExistingDetails = false,
+  }) async {
     final db = await getDb();
 
     if (error.id != null) {
@@ -4608,7 +4726,6 @@ class DatabaseService {
       if (error.errorId != null) {
         existing = await db.query(
           'inspection_door_errors',
-          columns: ['id'],
           where: 'inspectionDoorId = ? AND errorId = ?',
           whereArgs: [error.inspectionDoorId, error.errorId],
           limit: 1,
@@ -4616,15 +4733,50 @@ class DatabaseService {
       } else if (error.errorCode.isNotEmpty) {
         existing = await db.query(
           'inspection_door_errors',
-          columns: ['id'],
           where: 'inspectionDoorId = ? AND errorCode = ?',
           whereArgs: [error.inspectionDoorId, error.errorCode],
           limit: 1,
         );
       }
       if (existing.isNotEmpty) {
-        final existingId = existing.first['id'] as int;
-        final updateError = error.copyWith(id: existingId);
+        final existingRow = existing.first;
+        final existingId = existingRow['id'] as int;
+        InspectionDoorError updateError = error.copyWith(id: existingId);
+
+        if (preserveExistingDetails) {
+          final existingAttachments =
+              (existingRow['attachments'] ?? '').toString().trim();
+          final existingNotes = (existingRow['notes'] ?? '').toString().trim();
+          final existingResStatus =
+              (existingRow['resolutionStatus'] ?? '').toString().trim();
+
+          final incomingAttachments = updateError.attachments.trim();
+          final incomingNotes = updateError.notes.trim();
+          final incomingResStatus = updateError.resolutionStatus.trim();
+
+          final bool isPlaceholderNote = incomingNotes.isEmpty ||
+              incomingNotes == 'Keine Notizen für Fehler';
+          final bool existingHasRealNote = existingNotes.isNotEmpty &&
+              existingNotes != 'Keine Notizen für Fehler';
+          final bool keepExistingStatus =
+              incomingResStatus.toLowerCase() == 'open' &&
+                  existingResStatus.isNotEmpty &&
+                  existingResStatus.toLowerCase() != 'open';
+
+          updateError = updateError.copyWith(
+            attachments: incomingAttachments.isEmpty &&
+                    existingAttachments.isNotEmpty
+                ? existingAttachments
+                : updateError.attachments,
+            notes: isPlaceholderNote && existingHasRealNote
+                ? existingNotes
+                : updateError.notes,
+            resolutionStatus: keepExistingStatus
+                ? existingResStatus
+                : updateError.resolutionStatus,
+          );
+        }
+
         await db.update(
           'inspection_door_errors',
           updateError.toMap(),
@@ -4804,13 +4956,22 @@ class DatabaseService {
 
     final existingByCodeAndAsset = await db.query(
       'error_catalog',
-      columns: ['errorId'],
+      columns: ['errorId', 'status'],
       where: "code = ? AND LOWER(COALESCE(assetType, 'door')) = ?",
       whereArgs: [error.code, assetType],
       limit: 1,
     );
     if (existingByCodeAndAsset.isNotEmpty) {
       final existingId = existingByCodeAndAsset.first['errorId'] as int;
+      final existingStatus =
+          (existingByCodeAndAsset.first['status']?.toString() ?? '')
+              .trim()
+              .toLowerCase();
+      final incomingStatus = error.status.trim().toLowerCase();
+      if (existingStatus == 'approved' && incomingStatus == 'pending') {
+        throw StateError(
+            'Katalog-Code "${error.code}" ist bereits offiziell freigegeben und kann nicht als provisorisch überschrieben werden.');
+      }
       final updateData = Map<String, dynamic>.from(data)..remove('errorId');
       await db.update(
         'error_catalog',
@@ -4895,7 +5056,7 @@ class DatabaseService {
           packageVersion = (verResult.first.values.first as num?)?.toInt() ?? 0;
         }
       } catch (_) {}
-      const int targetVersion = currentDatabaseVersion;
+      const int targetVersion = LocalDatabaseService.currentDatabaseVersion;
 
       final Set<String> packageDoorCols =
           await _getTableColumns(packageDb, 'doors');
@@ -5071,9 +5232,8 @@ class DatabaseService {
               placeholderSmokeProtCount;
         }
 
-        final bool isLegacy = packageVersion < targetVersion ||
-            convertedProperties.isNotEmpty ||
-            placeholderDoorProperties.isNotEmpty;
+        final bool isLegacy =
+            packageVersion < targetVersion || convertedProperties.isNotEmpty;
         if (isLegacy) {
           final firstInsp = pInspections.isNotEmpty
               ? pInspections.first
@@ -5348,6 +5508,9 @@ class DatabaseService {
           final data = Map<String, dynamic>.from(row)
             ..remove('inspectionId')
             ..remove('doorCount');
+          if (jobNum.isNotEmpty) {
+            data['jobNumber'] = jobNum;
+          }
           data['orderType'] = incomingOrderType;
           data['buildingSection'] = incomingSection;
           data.removeWhere((key, _) => !masterInspectionColumns.contains(key));
@@ -5385,7 +5548,9 @@ class DatabaseService {
 
           if (mDoorId == null ||
               mInspId == null ||
-              lockedMasterInspectionIds.contains(mInspId)) continue;
+              lockedMasterInspectionIds.contains(mInspId)) {
+            continue;
+          }
 
           final data = Map<String, dynamic>.from(row)
             ..['doorId'] = mDoorId
@@ -5679,7 +5844,9 @@ class DatabaseService {
             final mInspId = inspectionIdMap[row['inspectionId']];
             if (mRwaId == null ||
                 mInspId == null ||
-                lockedMasterInspectionIds.contains(mInspId)) continue;
+                lockedMasterInspectionIds.contains(mInspId)) {
+              continue;
+            }
 
             final data = Map<String, dynamic>.from(row)
               ..['rwaSystemId'] = mRwaId
@@ -5898,7 +6065,9 @@ class DatabaseService {
             final mInspId = inspectionIdMap[row['inspectionId']];
             if (mWinId == null ||
                 mInspId == null ||
-                lockedMasterInspectionIds.contains(mInspId)) continue;
+                lockedMasterInspectionIds.contains(mInspId)) {
+              continue;
+            }
 
             final data = Map<String, dynamic>.from(row)
               ..['windowId'] = mWinId
@@ -6253,10 +6422,9 @@ class DatabaseService {
           case ResolutionAction.replaceExisting:
             final targetAssetType = _normalizeCatalogAssetType(
                 resolution.conflict.incoming.assetType);
-            final targetCode =
-                (resolution.newCode?.trim().isNotEmpty == true)
-                    ? resolution.newCode!.trim()
-                    : resolution.conflict.code;
+            final targetCode = (resolution.newCode?.trim().isNotEmpty == true)
+                ? resolution.newCode!.trim()
+                : resolution.conflict.code;
             final replaceData = resolution.conflict.incoming
                 .copyWith(code: targetCode, assetType: targetAssetType)
                 .toMap()
@@ -7696,8 +7864,9 @@ class DatabaseService {
           }
         }
 
-        // Notes / Anmerkung are always simply copied from incoming door
-        if (doorConflicts.isNotEmpty) {
+        // Notes / Anmerkung: only update when explicit non-keepExisting updates exist
+        // so selecting "keepExisting" on all conflicts never silently overwrites Master notes.
+        if (propertyUpdates.isNotEmpty && doorConflicts.isNotEmpty) {
           final incomingNotes = doorConflicts.first.incomingDoor.notes;
           if (incomingNotes.isNotEmpty) {
             propertyUpdates['notes'] = incomingNotes;
@@ -7873,7 +8042,13 @@ class DatabaseService {
     for (final d in doorRows) {
       final junctionId = d['junctionId'] as int;
       final errors = await db.rawQuery('''
-        SELECT ide.*,
+        SELECT ide.id,
+               ide.inspectionDoorId,
+               ide.errorId,
+               ide.quantity,
+               ide.severity,
+               ide.notes,
+               ide.resolutionStatus,
                COALESCE(NULLIF(ide.errorCode, ''), ec.code, '') as errorCode,
                ec.description as errorDesc,
                ec.category as errorCat
@@ -7898,16 +8073,29 @@ class DatabaseService {
   }
 
   /// Returns complete historical audit data for a single customer across all inspections
+  /// (supports canonical normalized client names returned by [getAllMasterClients]).
   static Future<Map<String, dynamic>> getClientAuditExportData(
       String clientName) async {
     final db = await getDb();
 
-    final inspRows = await db.query(
-      'inspections',
-      where: 'clientName = ?',
-      whereArgs: [clientName],
-      orderBy: 'date DESC',
-    );
+    final matchingNames = await _resolveMatchingClientNames(db, clientName);
+    final List<Map<String, dynamic>> inspRows;
+    if (matchingNames.isNotEmpty) {
+      final placeholders = List.filled(matchingNames.length, '?').join(',');
+      inspRows = await db.query(
+        'inspections',
+        where: 'clientName IN ($placeholders)',
+        whereArgs: matchingNames,
+        orderBy: 'date DESC',
+      );
+    } else {
+      inspRows = await db.query(
+        'inspections',
+        where: 'clientName = ?',
+        whereArgs: [clientName],
+        orderBy: 'date DESC',
+      );
+    }
 
     final List<Map<String, dynamic>> inspectionsWithDoors = [];
 

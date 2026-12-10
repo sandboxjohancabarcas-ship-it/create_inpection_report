@@ -12,6 +12,7 @@ import '../services/app_version_service.dart';
 import '../widgets/app_version_dialog.dart';
 import '../utils/file_export_helper.dart';
 import '../utils/error_log_export_helper.dart';
+import '../utils/inspection_year_utils.dart';
 import '../widgets/create_project_dialog.dart';
 import '../widgets/craftnote_job_picker_modal.dart';
 import '../widgets/app_log_dialog.dart';
@@ -88,12 +89,14 @@ class _DoorListPageState extends State<DoorListPage> {
   /// Automatically processes pending offline uploads in the background when an active internet connection is present
   Future<void> _autoProcessOfflineQueue() async {
     if (_isSyncing || _isAutoSyncing) return;
-    final isOnline = await _craftnoteSyncService.hasInternetConnection();
-    if (!isOnline) return;
-
     _isAutoSyncing = true;
     try {
-      final report = await _craftnoteSyncService.processPendingUploadQueue();
+      final isOnline = await _craftnoteSyncService.hasInternetConnection();
+      if (!isOnline) return;
+
+      final report = await _craftnoteSyncService.processPendingUploadQueue(
+        isBackgroundAutoSync: true,
+      );
       if (report.hasChanges && mounted) {
         if (report.succeeded > 0) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -141,6 +144,7 @@ class _DoorListPageState extends State<DoorListPage> {
   }
 
   Future<void> _handleProcessOfflineQueue() async {
+    if (_isSyncing || _isAutoSyncing) return;
     setState(() => _isSyncing = true);
     try {
       final report = await _craftnoteSyncService.processPendingUploadQueue();
@@ -290,7 +294,7 @@ class _DoorListPageState extends State<DoorListPage> {
           builder: (context) => AlertDialog(
             title: const Text('Löschen bestätigen'),
             content: Text(
-                '$count Tür(en) und zugehörige Prüfungsdaten unwiderruflich löschen?'),
+                '$count Auftrag/Aufträge und zugehörige Prüfungsdaten unwiderruflich löschen?'),
             actions: [
               TextButton(
                   onPressed: () => Navigator.pop(context, false),
@@ -306,24 +310,65 @@ class _DoorListPageState extends State<DoorListPage> {
         false;
   }
 
-  /// Handles both single and bulk deletion of doors.
+  /// Handles both single and bulk deletion of local inspections, blocking locked ones.
   Future<void> _handleDeleteDoors(List<int> ids) async {
     if (ids.isEmpty) return;
 
-    final confirmed = await _confirmDeletion(ids.length);
+    final lockedIds = <int>[];
+    final deletableIds = <int>[];
+    for (final id in ids) {
+      final insp = inspections.firstWhere(
+        (i) => i['inspectionId'] == id,
+        orElse: () => <String, dynamic>{},
+      );
+      if (insp.isNotEmpty &&
+          !InspectionYearUtils.isEditable(
+            isManagerMode: false,
+            dateValue: insp['date'],
+            isLocked: insp['isLocked'],
+          )) {
+        lockedIds.add(id);
+      } else {
+        deletableIds.add(id);
+      }
+    }
+
+    if (deletableIds.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Gesperrte oder Vorjahres-Aufträge können vom Techniker nicht gelöscht werden.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (lockedIds.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              '${lockedIds.length} gesperrte(r) Auftrag/Aufträge wurden vom Löschen ausgeschlossen.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
+
+    final confirmed = await _confirmDeletion(deletableIds.length);
     if (!confirmed) return;
 
     try {
       setState(() => _isSyncing = true);
-      // Since ids are inspectionIds at this level, use purgeExportedData
-      await LocalDatabaseService.purgeExportedData(ids);
+      await LocalDatabaseService.purgeExportedData(deletableIds);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Ausgewählte Türen gelöscht.')),
+          const SnackBar(content: Text('Ausgewählte Aufträge gelöscht.')),
         );
         setState(() {
-          _selectedIds.clear();
+          _selectedIds.removeAll(deletableIds);
         });
         await loadInspections();
       }
@@ -1082,10 +1127,36 @@ class _DoorListPageState extends State<DoorListPage> {
           int? targetInspId;
           if (_selectedIds.length == 1) {
             targetInspId = _selectedIds.first;
-          } else if (_selectedClient != 'Alle' && inspections.isNotEmpty) {
-            targetInspId = inspections.first['inspectionId'] as int?;
           } else if (inspections.isNotEmpty) {
-            targetInspId = inspections.first['inspectionId'] as int?;
+            final choice = await showDialog<String>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Neuen Auftrag anlegen'),
+                content: const Text(
+                  'Möchten Sie einen neuen Auftrag für ein neues Objekt/einen neuen Kunden anlegen oder einen Folgeauftrag auf Basis eines bestehenden Auftrags erstellen?',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, null),
+                    child: const Text('Abbrechen'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx, 'followup'),
+                    child: const Text('Folgeauftrag (bestehendes Objekt)'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(ctx, 'new_client'),
+                    child: const Text('Neues Objekt / Neuer Kunde'),
+                  ),
+                ],
+              ),
+            );
+            if (choice == null || !mounted) return;
+            if (choice == 'followup') {
+              targetInspId = inspections.first['inspectionId'] as int?;
+            } else {
+              targetInspId = null;
+            }
           }
 
           final created = await CreateProjectDialog.show(
@@ -1094,7 +1165,7 @@ class _DoorListPageState extends State<DoorListPage> {
             sourceInspectionId: targetInspId,
           );
 
-          if (created == true) {
+          if (created == true && mounted) {
             loadInspections();
           }
         },

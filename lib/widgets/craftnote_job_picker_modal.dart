@@ -4,6 +4,7 @@ import 'package:wartungstool/services/craftnote_api_service.dart';
 import 'package:wartungstool/services/craftnote_credentials_service.dart';
 import 'package:wartungstool/services/craftnote_sync_service.dart';
 import 'package:wartungstool/services/craftnote_project_cache_service.dart';
+import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/widgets/craftnote_settings_dialog.dart';
 
 /// Modal dialog allowing inspectors and managers to input an Auftragsnummer (OrderNumber),
@@ -255,7 +256,59 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
     }
   }
 
+  Future<bool> _confirmOverwriteIfLocalInspectionExists(
+      CraftnoteProject project) async {
+    if (widget.isManagerMode) return true;
+    try {
+      final localInspections = await LocalDatabaseService.getAllInspections();
+      final ordLower = project.orderNumber.trim().toLowerCase();
+      final hasLocalMatch = localInspections.any((insp) {
+        final jobNum = (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
+        final linkedProj =
+            (insp['craftnoteProjectId'] ?? '').toString().trim();
+        return (ordLower.isNotEmpty && jobNum == ordLower) ||
+            (project.id.isNotEmpty && linkedProj == project.id);
+      });
+      if (!hasLocalMatch || !mounted) return true;
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Auftrag bereits lokal vorhanden'),
+          content: Text(
+            'Der Auftrag "${project.name}" (#${project.orderNumber.isNotEmpty ? project.orderNumber : project.id}) ist bereits in Ihrer lokalen Datenbank gespeichert.\n\n'
+            'Beim erneuten Import werden lokale Prüfstatus möglicherweise aktualisiert. Vor dem Import wird automatisch eine Sicherheitskopie erstellt.\n\n'
+            'Möchten Sie trotzdem fortfahren?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Abbrechen'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange.shade700,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Trotzdem importieren'),
+            ),
+          ],
+        ),
+      );
+      return confirmed == true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<void> _executeImport(CraftnoteProject project, CraftnoteFile file) async {
+    final proceed = await _confirmOverwriteIfLocalInspectionExists(project);
+    if (!proceed || !mounted) return;
+
     setState(() {
       _isImporting = true;
       _statusMessage = widget.isManagerMode

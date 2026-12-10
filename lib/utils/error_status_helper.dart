@@ -53,12 +53,12 @@ class ErrorStatusHelper {
     return s == 'hinweis' ||
         s == 'notice' ||
         cat == 'hinweis' ||
+        cat.contains('hinweis') ||
         cat == 'empfehlung' ||
         c.startsWith('hinweis') ||
         c.startsWith('0.') ||
         c.startsWith('h-') ||
         d.startsWith('hinweis') ||
-        n.startsWith('hinweis') ||
         n.contains('[hinweis]');
   }
 
@@ -85,7 +85,8 @@ class ErrorStatusHelper {
 
     if (cleaned.isEmpty) return null;
     try {
-      return base64Decode(cleaned);
+      final compact = cleaned.replaceAll(RegExp(r'\s+'), '');
+      return base64Decode(base64.normalize(compact));
     } catch (_) {
       return null;
     }

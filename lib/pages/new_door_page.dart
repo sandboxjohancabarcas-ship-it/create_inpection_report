@@ -101,6 +101,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
   DateTime inspectionDate = DateTime.now();
   DateTime? repairDate;
   String orderType = 'Wartung';
+  String _buildingSection = '';
   int? currentInspectionId;
   bool _isLoadingOptions = true;
   int _errorCount = 0;
@@ -124,6 +125,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
     if (_activeDoor == null && !isAliasManuallyEdited) {
       final gen = Door.generateAlias(
         projectNumber: projectNumberController.text,
+        buildingSection: _buildingSection,
         pos: pos,
         floor: floorController.text,
         doorNumber: doorNumberController.text,
@@ -280,13 +282,10 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
         limit: 1,
       );
     } else {
-      // If creating a new door without explicit inspectionId:
-      // Load the most recent inspection available in the database
-      results = await db.query(
-        'inspections',
-        orderBy: 'inspectionId DESC',
-        limit: 1,
-      );
+      // Never silently hijack an arbitrary latest inspection (which may belong to
+      // Windows, RWA, or a completed/different client job). Leave results empty so
+      // a dedicated Door inspection is created intentionally on save.
+      results = [];
     }
 
     if (!mounted) return;
@@ -297,6 +296,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
         currentInspectionId = widget.inspectionId ?? insp['inspectionId'];
         _isLocked = InspectionYearUtils.isInspectionLocked(
             insp['isLocked'], insp['date']);
+        _buildingSection = (insp['buildingSection'] ?? '').toString().trim();
         customerNameController.text = insp['clientName'] ?? '';
         customerAddressController.text = insp['objectAddress'] ?? '';
         contactPersonController.text = insp['contactPerson'] ?? '';
@@ -342,12 +342,13 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
     }
 
     if (!mounted) return;
-    await _syncErrorNotes();
+    await _syncErrorNotes(persistToDb: false);
   }
 
-  Future<void> syncErrorNotes() => _syncErrorNotes();
+  Future<void> syncErrorNotes({bool persistToDb = true}) =>
+      _syncErrorNotes(persistToDb: persistToDb);
 
-  Future<void> _syncErrorNotes() async {
+  Future<void> _syncErrorNotes({bool persistToDb = true}) async {
     final doorId = _activeDoor?.id ?? widget.door?.id;
     if (doorId == null || currentInspectionId == null) {
       if (mounted) {
@@ -400,11 +401,8 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
               .toString()
               .trim();
           final note = (e['notes'] ?? '').toString().trim();
-          final status =
-              (e['resolutionStatus']?.toString() ?? 'open').toLowerCase();
-          final isResolved = (status == 'resolved' ||
-              status == 'gelöst' ||
-              status == 'beholfen');
+          final status = (e['resolutionStatus']?.toString() ?? 'open');
+          final isResolved = ErrorStatusHelper.isResolved(status);
           final statusSuffix = isResolved ? ' [Gelöst]' : '';
 
           if (desc.isNotEmpty && note.isNotEmpty) {
@@ -467,20 +465,22 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
           });
         }
 
-        // Keep database in sync (never mutate DB in read-only mode, and never
-        // downgrade an already-inspected door back to 'Pending')
-        if (!_isFormReadOnly && _activeDoor != null && _activeDoor!.id != null) {
+        // Keep database in sync ONLY when explicitly triggered by defect edits
+        // (never mutate DB or auto-mark 'Pending' doors as 'Inspected' merely on page open).
+        if (persistToDb &&
+            !_isFormReadOnly &&
+            _activeDoor != null &&
+            _activeDoor!.id != null) {
           final updatedDoor = _activeDoor!.copyWith(notes: newNotesText);
           _activeDoor = updatedDoor;
           if (widget.isManagerMode) {
             final statuses = await DatabaseService.getDoorInspectionStatuses(
                 currentInspectionId!);
-            final existingStatus = statuses[updatedDoor.id!];
+            final existingStatus = statuses[updatedDoor.id!]?.trim();
             final preservedStatus = (existingStatus != null &&
-                    existingStatus.trim().isNotEmpty &&
-                    existingStatus.trim().toLowerCase() != 'pending')
+                    existingStatus.isNotEmpty)
                 ? existingStatus
-                : (properFunction ? 'Inspected' : 'Pending');
+                : 'Pending';
             await DatabaseService.updateDoor(updatedDoor);
             await DatabaseService.updateInspectionDoorStatus(
               inspectionId: currentInspectionId!,
@@ -492,12 +492,11 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
             final statuses =
                 await LocalDatabaseService.getDoorInspectionStatuses(
                     currentInspectionId!);
-            final existingStatus = statuses[updatedDoor.id!];
+            final existingStatus = statuses[updatedDoor.id!]?.trim();
             final preservedStatus = (existingStatus != null &&
-                    existingStatus.trim().isNotEmpty &&
-                    existingStatus.trim().toLowerCase() != 'pending')
+                    existingStatus.isNotEmpty)
                 ? existingStatus
-                : (properFunction ? 'Inspected' : 'Pending');
+                : 'Pending';
             await LocalDatabaseService.updateDoor(updatedDoor);
             await LocalDatabaseService.updateInspectionDoorStatus(
               inspectionId: currentInspectionId!,
@@ -524,8 +523,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       List<String> currentFormattedEntries) {
     if (line.isEmpty) return false;
     // Direct match with any currently active error note entry
-    if (currentFormattedEntries.any((entry) =>
-        entry == line || entry.startsWith(line) || line.startsWith(entry))) {
+    // (avoid `entry.startsWith(line)` which deletes short manual notes that are prefixes of errors)
+    if (currentFormattedEntries
+        .any((entry) => entry == line || line.startsWith(entry))) {
       return true;
     }
     // Legacy error prefixes
@@ -701,6 +701,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
     } else if (prov.isEmpty) {
       prov = Door.generateAlias(
         projectNumber: projectNumberController.text,
+        buildingSection: _buildingSection,
         pos: pos,
         floor: floorController.text,
         doorNumber: doorNumberController.text,
@@ -878,20 +879,24 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
     };
 
     final isNew = (_activeDoor == null);
+    int? effectiveInspectionId = currentInspectionId;
     if (widget.isManagerMode) {
-      if (currentInspectionId != null) {
-        inspectionData['inspectionId'] = currentInspectionId;
+      if (effectiveInspectionId != null) {
+        inspectionData['inspectionId'] = effectiveInspectionId;
         await DatabaseService.updateInspection(inspectionData);
       } else {
-        final id = await DatabaseService.insertInspection(inspectionData);
-        if (mounted) setState(() => currentInspectionId = id);
+        inspectionData['assetType'] = 'door';
+        effectiveInspectionId =
+            await DatabaseService.insertInspection(inspectionData);
+        currentInspectionId = effectiveInspectionId;
+        if (mounted) setState(() => currentInspectionId = effectiveInspectionId);
       }
 
       if (isNew) {
         final insertedDoorId = await DatabaseService.insertDoor(door);
         _activeDoor = door.copyWith(id: insertedDoorId);
         await DatabaseService.insertInspectionDoor({
-          'inspectionId': currentInspectionId,
+          'inspectionId': effectiveInspectionId,
           'doorId': insertedDoorId,
           'status': 'Inspected',
           'notes': notesController.text,
@@ -900,9 +905,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       } else {
         final updatedDoor = door.copyWith(id: _activeDoor!.id);
         await DatabaseService.updateDoor(updatedDoor);
-        if (currentInspectionId != null && updatedDoor.id != null) {
+        if (effectiveInspectionId != null && updatedDoor.id != null) {
           await DatabaseService.updateInspectionDoorStatus(
-            inspectionId: currentInspectionId!,
+            inspectionId: effectiveInspectionId,
             doorId: updatedDoor.id!,
             status: 'Inspected',
             notes: notesController.text,
@@ -911,19 +916,21 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
         }
       }
     } else {
-      if (currentInspectionId != null) {
-        inspectionData['inspectionId'] = currentInspectionId;
-        await LocalDatabaseService.updateInspection(inspectionData);
-      } else {
-        final id = await LocalDatabaseService.insertInspection(inspectionData);
-        if (mounted) setState(() => currentInspectionId = id);
+      // Inspection metadata is read-only for inspectors; only create a new local
+      // inspection if none is bound yet.
+      if (effectiveInspectionId == null) {
+        inspectionData['assetType'] = 'door';
+        effectiveInspectionId =
+            await LocalDatabaseService.insertInspection(inspectionData);
+        currentInspectionId = effectiveInspectionId;
+        if (mounted) setState(() => currentInspectionId = effectiveInspectionId);
       }
 
       if (isNew) {
         final insertedDoorId = await LocalDatabaseService.insertDoor(door);
         _activeDoor = door.copyWith(id: insertedDoorId);
         await LocalDatabaseService.insertInspectionDoor({
-          'inspectionId': currentInspectionId,
+          'inspectionId': effectiveInspectionId,
           'doorId': insertedDoorId,
           'status': 'Inspected',
           'notes': notesController.text,
@@ -932,9 +939,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       } else {
         final updatedDoor = door.copyWith(id: _activeDoor!.id);
         await LocalDatabaseService.updateDoor(updatedDoor);
-        if (currentInspectionId != null && updatedDoor.id != null) {
+        if (effectiveInspectionId != null && updatedDoor.id != null) {
           await LocalDatabaseService.updateInspectionDoorStatus(
-            inspectionId: currentInspectionId!,
+            inspectionId: effectiveInspectionId,
             doorId: updatedDoor.id!,
             status: 'Inspected',
             notes: notesController.text,
@@ -1069,6 +1076,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
   }
 
   Future<void> _deleteDoorPhoto(int index) async {
+    if (_isFormReadOnly) return;
     if (index >= 0 && index < _doorPhotos.length) {
       setState(() {
         _doorPhotos.removeAt(index);
@@ -1444,7 +1452,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                             ),
                           ),
                         );
-                        await _syncErrorNotes();
+                        await _syncErrorNotes(persistToDb: true);
                       }
                     },
                     style: ElevatedButton.styleFrom(
@@ -1455,7 +1463,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                 ),
               ],
             ),
-            if (!_isFormReadOnly && !properFunction && _errorCount == 0) ...[
+            if (!_isFormReadOnly && !properFunction && _openErrorCount == 0) ...[
               const SizedBox(height: 10),
               Container(
                 padding:
@@ -1594,7 +1602,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                             firstDate: DateTime(2000),
                             lastDate: DateTime(2100),
                           );
-                          if (date != null) {
+                          if (date != null && mounted) {
                             setState(() => repairDate = date);
                           }
                         },
@@ -1617,9 +1625,9 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                             context: context,
                             initialDate: inspectionDate,
                             firstDate: DateTime(2000),
-                            lastDate: DateTime.now(),
+                            lastDate: DateTime(2100),
                           );
-                          if (date != null) {
+                          if (date != null && mounted) {
                             setState(() => inspectionDate = date);
                           }
                         }

@@ -78,8 +78,13 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
     return cats.isNotEmpty ? cats : _categories;
   }
 
-  Future<void> _processApproval(ErrorCatalog error, bool approved,
-      {String? oldCode, int? oldErrorId}) async {
+  Future<void> _processApproval(
+    ErrorCatalog error,
+    bool approved, {
+    String? oldCode,
+    int? oldErrorId,
+    bool allowSimilarOverride = false,
+  }) async {
     if (!approved) {
       try {
         final rejectedError = error.copyWith(status: 'Rejected');
@@ -115,7 +120,7 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
       ignoreErrorId: error.errorId,
     );
 
-    if (collision != null || similar != null) {
+    if (collision != null || (similar != null && !allowSimilarOverride)) {
       // Prompt manager to resolve conflict
       if (mounted) {
         showDialog(
@@ -152,8 +157,10 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                       '• ${similar.existing.code} - ${similar.existing.description}'),
                   const SizedBox(height: 12),
                 ],
-                const Text(
-                  'Ein direktes Genehmigen würde den bestehenden Katalog überschreiben oder duplizieren. Bitte prüfen und anpassen.',
+                Text(
+                  collision != null
+                      ? 'Ein direktes Genehmigen würde den bestehenden Katalog-Code überschreiben. Bitte Code anpassen.'
+                      : 'Ein sehr ähnlicher Fehler existiert bereits. Sie können ihn prüfen/zusammenführen oder bewusst als eigenständigen Mangel genehmigen.',
                 ),
               ],
             ),
@@ -162,6 +169,20 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('Abbrechen'),
               ),
+              if (collision == null && similar != null)
+                OutlinedButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _processApproval(
+                      error,
+                      true,
+                      oldCode: oldCode,
+                      oldErrorId: oldErrorId,
+                      allowSimilarOverride: true,
+                    );
+                  },
+                  child: const Text('Trotzdem genehmigen'),
+                ),
               ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pop(ctx);

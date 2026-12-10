@@ -1,21 +1,23 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/local_database_service.dart';
+import 'package:wartungstool/utils/error_status_helper.dart';
 import 'package:wartungstool/utils/photo_name_helper.dart';
 
 class PhotoExportResult {
   final int totalPhotos;
   final String outputDirectory;
   final List<String> exportedFileNames;
+  final int failedCount;
 
   const PhotoExportResult({
     required this.totalPhotos,
     required this.outputDirectory,
     required this.exportedFileNames,
+    this.failedCount = 0,
   });
 }
 
@@ -113,18 +115,23 @@ class PhotoExportService {
     }
 
     final List<String> exportedFiles = [];
+    final Set<String> exportedFilesLower = {};
     int photoCounter = 0;
+    int failedCount = 0;
 
     Future<void> savePhotoBytes({
       required String rawData,
       required String baseFileName,
     }) async {
-      String uniqueFileName = baseFileName;
+      final safeBase = PhotoNameHelper.sanitizeForFilename(baseFileName);
+      String uniqueFileName = safeBase.isNotEmpty ? safeBase : 'photo.jpg';
       int duplicateCounter = 1;
-      while (exportedFiles.contains(uniqueFileName)) {
-        final baseNameNoExt = baseFileName.endsWith('.jpg')
-            ? baseFileName.substring(0, baseFileName.length - 4)
-            : baseFileName;
+      while (exportedFilesLower.contains(uniqueFileName.toLowerCase()) ||
+          File(p.join(targetDir, uniqueFileName)).existsSync()) {
+        final lowerBase = safeBase.toLowerCase();
+        final baseNameNoExt = lowerBase.endsWith('.jpg')
+            ? safeBase.substring(0, safeBase.length - 4)
+            : safeBase;
         uniqueFileName = '${baseNameNoExt}_$duplicateCounter.jpg';
         duplicateCounter++;
       }
@@ -134,26 +141,27 @@ class PhotoExportService {
         final trimmed = rawData.trim();
         final bool looksLikeFilePath =
             !trimmed.toLowerCase().startsWith('data:') &&
+                !trimmed.contains('#') &&
                 trimmed.length < 512 &&
                 !trimmed.contains('\n');
         if (looksLikeFilePath && await File(trimmed).exists()) {
           bytes = await File(trimmed).readAsBytes();
         } else {
-          String cleanBase64 = trimmed;
-          if (cleanBase64.contains(',')) {
-            cleanBase64 = cleanBase64.split(',').last.trim();
-          }
-          bytes = base64Decode(cleanBase64);
+          bytes = ErrorStatusHelper.tryDecodePhotoBase64(trimmed);
         }
 
-        if (bytes.isNotEmpty) {
+        if (bytes != null && bytes.isNotEmpty) {
           final filePath = p.join(targetDir, uniqueFileName);
           final file = File(filePath);
           await file.writeAsBytes(bytes);
           exportedFiles.add(uniqueFileName);
+          exportedFilesLower.add(uniqueFileName.toLowerCase());
           photoCounter++;
+        } else {
+          failedCount++;
         }
       } catch (e) {
+        failedCount++;
         print('[PhotoExportService] Error saving photo "$uniqueFileName": $e');
       }
     }
@@ -236,6 +244,7 @@ class PhotoExportService {
         totalPhotos: photoCounter,
         outputDirectory: targetDir,
         exportedFileNames: exportedFiles,
+        failedCount: failedCount,
       );
     }
 
@@ -358,6 +367,7 @@ class PhotoExportService {
         totalPhotos: photoCounter,
         outputDirectory: targetDir,
         exportedFileNames: exportedFiles,
+        failedCount: failedCount,
       );
     }
 
@@ -478,6 +488,7 @@ class PhotoExportService {
       totalPhotos: photoCounter,
       outputDirectory: targetDir,
       exportedFileNames: exportedFiles,
+      failedCount: failedCount,
     );
   }
 }

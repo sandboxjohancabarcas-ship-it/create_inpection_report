@@ -1,13 +1,74 @@
 import 'dart:io';
 import 'dart:math';
-import 'dart:ui' show Rect;
+import 'dart:ui' show Rect, Size;
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/utils/date_format_helper.dart';
+import 'package:wartungstool/utils/error_status_helper.dart';
 
 class PdfExportService {
+  static String _resolveNotes(dynamic primary, dynamic fallback) {
+    final pStr = primary?.toString().trim() ?? '';
+    if (pStr.isNotEmpty) return pStr;
+    return fallback?.toString().trim() ?? '';
+  }
+
+  static bool _isBillableOpenDefect(Map<String, dynamic> e) {
+    if (ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+      return false;
+    }
+    final code = (e['errorCode'] ?? e['code'] ?? '').toString().trim();
+    final desc = (e['errorDesc'] ??
+            e['description'] ??
+            e['catalogDescription'] ??
+            '')
+        .toString()
+        .trim();
+    final cat = (e['errorCat'] ?? e['category'] ?? '').toString().trim();
+    final notes = (e['notes'] ?? '').toString().trim();
+    if (ErrorStatusHelper.isNotice(
+      errorCode: code,
+      severity: (e['severity'] ?? '').toString().trim(),
+      description: desc,
+      category: cat,
+      notes: notes,
+    )) {
+      return false;
+    }
+    return true;
+  }
+
+  static String _formatAccessControl(dynamic val) {
+    if (val == null) return 'Nein';
+    if (val is bool) return val ? 'Ja' : 'Nein';
+    if (val is num) return val == 1 ? 'Ja' : 'Nein';
+    final s = val.toString().trim();
+    final lower = s.toLowerCase();
+    if (s.isEmpty || lower == '0' || lower == 'false' || lower == 'nein') {
+      return 'Nein';
+    }
+    if (lower == '1' || lower == 'true' || lower == 'ja') {
+      return 'Ja';
+    }
+    return s;
+  }
+
+  static String _formatEscapeDoorControl(dynamic val) {
+    if (val == null) return 'Nein';
+    if (val is bool) return val ? 'Ja' : 'Nein';
+    if (val is num) return val == 1 ? 'Ja' : 'Nein';
+    final s = val.toString().trim();
+    final lower = s.toLowerCase();
+    if (s.isEmpty || lower == '0' || lower == 'false' || lower == 'nein') {
+      return 'Nein';
+    }
+    if (lower == '1' || lower == 'true' || lower == 'ja') {
+      return 'Ja';
+    }
+    return s;
+  }
   static String _boolToStr(dynamic val) {
     if (val == null) return 'Nein';
     if (val is bool) return val ? 'Ja' : 'Nein';
@@ -158,11 +219,12 @@ class PdfExportService {
       return numA.compareTo(numB);
     });
 
-    // Collect all distinct error codes & descriptions across doors in this inspection
+    // Collect all distinct open (non-resolved, non-Hinweis) error codes & descriptions across doors
     final Map<String, String> defectMap = {};
     for (final d in doors) {
       final errors = d['errors'] as List<Map<String, dynamic>>? ?? [];
       for (final e in errors) {
+        if (!_isBillableOpenDefect(e)) continue;
         final code = (e['errorCode'] ?? e['code'] ?? '').toString();
         final desc = (e['errorDesc'] ?? e['description'] ?? '').toString();
         final key = code.isNotEmpty ? code : desc;
@@ -257,9 +319,9 @@ class PdfExportService {
       'Sturzhöhe innen über 1m',
       'Sturzhöhe außen über 1m',
       'Zutrittskontrolle',
-      'Fluchtürsteuerung / Türwächter',
+      'Fluchttürsteuerung / Türwächter',
       'Fluchtwegsituation',
-      'Fluchwegbeschilderung',
+      'Fluchtwegbeschilderung',
       'Blindzylinder',
       'PZ-Zylinder',
       'Garnitur',
@@ -280,8 +342,9 @@ class PdfExportService {
       final wrapped = _wrapText(label, 26);
       wrappedDefectHeaders.add(wrapped);
       for (final line in wrapped.split('\n')) {
-        if (line.trim().length > maxHeaderChars)
+        if (line.trim().length > maxHeaderChars) {
           maxHeaderChars = line.trim().length;
+        }
       }
     }
 
@@ -341,9 +404,11 @@ class PdfExportService {
       grid.columns[c].width = (baseColWidths[c] ?? 16.0) * scale;
     }
 
-    // ── 2 HEADER ROWS (Matching Excel Structure, rendered once on Page 1) ──────
-    final PdfGridRow categoryRow = grid.rows.add();
-    final PdfGridRow colHeaderRow = grid.rows.add();
+    // ── 2 HEADER ROWS (Matching Excel Structure, repeated across pages) ──────
+    grid.headers.add(2);
+    grid.repeatHeader = true;
+    final PdfGridRow categoryRow = grid.headers[0];
+    final PdfGridRow colHeaderRow = grid.headers[1];
 
     final catBg = PdfSolidBrush(PdfColor(31, 73, 125)); // #1F497D Dark Blue
     final catFont =
@@ -422,12 +487,12 @@ class PdfExportService {
 
     // Register custom drawing for 90-degree rotated headers on endCellLayout (drawn on top of cell backgrounds)
     grid.endCellLayout = (Object sender, PdfGridEndCellLayoutArgs args) {
+      if (!args.isHeaderRow) return;
       final bounds = args.bounds;
       final cellIdx = args.cellIndex;
-      final rowIdx = args.rowIndex;
 
-      // Category Header Row (Row 0)
-      if (rowIdx == 0) {
+      // Category Header Row (height ~16pt) vs Rotated Column Header Row (height >= 75pt)
+      if (bounds.height <= 25.0) {
         if (cellIdx == 33) {
           final g = args.graphics;
           g.save();
@@ -455,9 +520,7 @@ class PdfExportService {
           );
           g.restore();
         }
-      }
-      // Column Header Row (Row 1)
-      else if (rowIdx == 1) {
+      } else {
         if (cellIdx < allColumnHeaders.length) {
           final text = allColumnHeaders[cellIdx];
           final lines = text.split('\n');
@@ -520,9 +583,30 @@ class PdfExportService {
 
       final errors = d['errors'] as List<Map<String, dynamic>>? ?? [];
       final Map<String, int> doorDefectQtyMap = {};
+      final List<String> noticeParts = [];
       for (final e in errors) {
-        final code = (e['errorCode'] ?? e['code'] ?? '').toString();
-        final desc = (e['errorDesc'] ?? e['description'] ?? '').toString();
+        final code = (e['errorCode'] ?? e['code'] ?? '').toString().trim();
+        final desc = (e['errorDesc'] ?? e['description'] ?? '').toString().trim();
+        final cat = (e['errorCat'] ?? e['category'] ?? '').toString().trim();
+        final errNotes = (e['notes'] ?? '').toString().trim();
+        if (ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+          continue;
+        }
+        if (ErrorStatusHelper.isNotice(
+          errorCode: code,
+          severity: (e['severity'] ?? '').toString().trim(),
+          description: desc,
+          category: cat,
+          notes: errNotes,
+        )) {
+          final noticeText = desc.isNotEmpty
+              ? (code.isNotEmpty ? 'Hinweis ($code): $desc' : 'Hinweis: $desc')
+              : (errNotes.isNotEmpty ? 'Hinweis: $errNotes' : '');
+          if (noticeText.isNotEmpty) {
+            noticeParts.add(noticeText);
+          }
+          continue;
+        }
         final key = code.isNotEmpty ? code : desc;
         final qty = (e['quantity'] as num?)?.toInt() ?? 1;
         if (key.isNotEmpty) {
@@ -617,7 +701,17 @@ class PdfExportService {
         row.cells[colIdx].style.borders.all = rowBorderPen;
       }
 
-      final doorNotes = (d['notes'] ?? d['junctionNotes'] ?? '').toString();
+      final List<String> noteParts = [];
+      final primaryNote = _resolveNotes(d['junctionNotes'], d['notes']);
+      if (primaryNote.isNotEmpty) {
+        noteParts.add(primaryNote);
+      }
+      for (final notice in noticeParts) {
+        if (!primaryNote.toLowerCase().contains(notice.toLowerCase())) {
+          noteParts.add(notice);
+        }
+      }
+      final doorNotes = noteParts.join('; ');
       row.cells[notesColIdx].value = doorNotes;
       row.cells[notesColIdx].style.font = bodyFont;
       row.cells[notesColIdx].style.stringFormat = leftFormat;
@@ -712,23 +806,32 @@ class PdfExportService {
         'Türart: ${door['doorType'] ?? ''}  |  Flügelanzahl: ${door['wingCount'] ?? 1}  |  Material: ${door['material'] ?? ''}  |  Hersteller: ${door['manufacturer'] ?? ''}\n'
         'Zulassungs-Nr.: ${door['approvalNumber'] ?? ''}  |  Hersteller-Nr.: ${door['manufacturerNumber'] ?? ''}  |  DoP-Nr.: ${door['dopNumber'] ?? ''}  |  Baujahr: ${door['manufactureYear'] ?? ''}\n'
         'DIN-Richtung: ${door['dinConfiguration'] ?? ''}  |  Schließertyp: ${door['closerType'] ?? ''}  |  Schließfolgeregler: ${door['closingSequenceSystem'] ?? ''}\n'
-        'Schlossmaße: ${door['lockDimensions'] ?? ''}  |  Beschlagart: ${door['fittingType'] ?? ''}  |  Panikfunktion: ${door['panicFunction'] ?? ''}  |  Zutrittskontrolle: ${door['accessControl'] ?? ''}\n'
+        'Schlossmaße: ${door['lockDimensions'] ?? ''}  |  Beschlagart: ${door['fittingType'] ?? ''}  |  Panikfunktion: ${door['panicFunction'] ?? ''}  |  Zutrittskontrolle: ${_formatAccessControl(door['accessControl'])}\n'
         'Türschließer auf Bandseite: ${_boolToStr(door['closerOnHingeSide'])}  |  Türschließer auf Bandgegenseite: ${_boolToStr(door['closerOnOppositeSide'])}  |  Sturzhöhe innen > 1m: ${_formatLintelHeight(door['lintelHeightInsideOver1m'], door['lintelHeightInsideValue'])}  |  Sturzhöhe außen > 1m: ${_formatLintelHeight(door['lintelHeightOutsideOver1m'], door['lintelHeightOutsideValue'])}\n'
-        'Abnahme FSA / Antrieb: ${door['fsaDriveAcceptanceDate'] ?? '?'}  |  Fluchttürsteuerung: ${door['escapeDoorControl'] ?? 'Nein'}  |  Fluchtwegsituation: ${_boolToStr(door['escapeRouteSituation'])}  |  Beschilderung: ${_boolToStr(door['escapeRouteSignage'])}\n'
+        'Abnahme FSA / Antrieb: ${door['fsaDriveAcceptanceDate'] ?? '?'}  |  Fluchttürsteuerung: ${_formatEscapeDoorControl(door['escapeDoorControl'])}  |  Fluchtwegsituation: ${_boolToStr(door['escapeRouteSituation'])}  |  Beschilderung: ${_boolToStr(door['escapeRouteSignage'])}\n'
         'Blindzylinder: ${_boolToStr(door['blindCylinder'])}  |  PZ-Zylinder: ${_boolToStr(door['pzCylinder'])}  |  Fluchtrichtung beachtet: ${_boolToStr(door['escapeDirectionRespected'])}\n'
         'Vollpanik Standflügel: ${_boolToStr(door['fullPanicStandWing'])}  |  Türfunktion OK: ${_boolToStr(door['doorFunctionOK'])}';
+
+    final double pageWidth = page.getClientSize().width;
+    final Size measuredSpecs = bodyFont.measureString(
+      doorSpecsText,
+      layoutArea: Size(pageWidth, 0),
+    );
+    final double specsHeight = max(125.0, measuredSpecs.height + 12.0);
+    final double historyHeadingTop = 30.0 + specsHeight + 8.0;
+    final double gridTop = historyHeadingTop + 25.0;
 
     page.graphics.drawString(
       doorSpecsText,
       bodyFont,
-      bounds: Rect.fromLTWH(0, 30, page.getClientSize().width, 125),
+      bounds: Rect.fromLTWH(0, 30, pageWidth, specsHeight),
     );
 
     page.graphics.drawString(
       'INSPEKTIONSHISTORIE & VERLAUF',
       subTitleFont,
       brush: PdfSolidBrush(PdfColor(27, 94, 32)),
-      bounds: Rect.fromLTWH(0, 160, page.getClientSize().width, 20),
+      bounds: Rect.fromLTWH(0, historyHeadingTop, pageWidth, 20),
     );
 
     final PdfGrid grid = PdfGrid();
@@ -759,9 +862,32 @@ class PdfExportService {
       final errorSummary = errors
           .map((e) {
             if (e is Map) {
-              final code = e['errorCode'] ?? e['code'] ?? '';
-              final desc = e['catalogDescription'] ?? e['description'] ?? '';
-              return '$code: $desc';
+              final code = (e['errorCode'] ?? e['code'] ?? '').toString().trim();
+              final desc = (e['catalogDescription'] ??
+                      e['errorDesc'] ??
+                      e['description'] ??
+                      '')
+                  .toString()
+                  .trim();
+              final cat = (e['errorCat'] ?? e['category'] ?? '').toString().trim();
+              final notes = (e['notes'] ?? '').toString().trim();
+              if (ErrorStatusHelper.isNotice(
+                errorCode: code,
+                severity: (e['severity'] ?? '').toString().trim(),
+                description: desc,
+                category: cat,
+                notes: notes,
+              )) {
+                return '';
+              }
+              final base = code.isNotEmpty
+                  ? (desc.isNotEmpty ? '$code: $desc' : code)
+                  : desc;
+              if (base.isEmpty) return '';
+              return ErrorStatusHelper.isResolved(
+                      e['resolutionStatus']?.toString())
+                  ? '$base [Behoben]'
+                  : base;
             }
             return '';
           })
@@ -772,22 +898,200 @@ class PdfExportService {
       row.cells[1].value = (insp['clientName'] ?? '').toString();
       row.cells[2].value = (insp['jobNumber'] ?? '').toString();
       row.cells[3].value =
-          (insp['junctionStatus'] ?? insp['status'] ?? '').toString();
+          _resolveNotes(insp['junctionStatus'], insp['status']);
       row.cells[4].value =
           errorSummary.isEmpty ? 'Mängelfrei (Grün)' : errorSummary;
       row.cells[5].value =
-          (insp['junctionNotes'] ?? insp['notes'] ?? '').toString();
+          _resolveNotes(insp['junctionNotes'], insp['notes']);
 
       for (int i = 0; i < row.cells.count; i++) {
         row.cells[i].style.font = bodyFont;
       }
     }
 
+    grid.repeatHeader = true;
     grid.draw(
       page: page,
-      bounds: Rect.fromLTWH(0, 185, page.getClientSize().width,
-          page.getClientSize().height - 195),
+      bounds: Rect.fromLTWH(
+        0,
+        gridTop,
+        pageWidth,
+        max(100.0, page.getClientSize().height - gridTop - 10),
+      ),
     );
+
+    final file = File(outputPath);
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
+    final List<int> bytes = await document.save();
+    document.dispose();
+    await file.writeAsBytes(bytes);
+    return file;
+  }
+
+  /// Exports a complete multi-inspection Client Audit report to PDF across all
+  /// inspections of [clientName] (instead of only the first inspection).
+  static Future<File> exportClientAuditPdf(
+    String clientName,
+    String outputPath, {
+    bool isManagerMode = true,
+  }) async {
+    final clientData = isManagerMode
+        ? await DatabaseService.getClientAuditExportData(clientName)
+        : await LocalDatabaseService.getClientAuditExportData(clientName);
+    final inspections =
+        clientData['inspections'] as List<Map<String, dynamic>>? ?? [];
+    if (inspections.isEmpty) {
+      throw Exception('Keine Inspektionen für diesen Kunden vorhanden.');
+    }
+
+    final document = PdfDocument();
+    document.pageSettings.orientation = PdfPageOrientation.landscape;
+    document.pageSettings.margins.all = 18;
+    final page = document.pages.add();
+    final pageWidth = page.getClientSize().width;
+
+    final titleFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 14, style: PdfFontStyle.bold);
+    final sectionFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 10, style: PdfFontStyle.bold);
+    final headerFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 8, style: PdfFontStyle.bold);
+    final bodyFont = PdfStandardFont(PdfFontFamily.helvetica, 7.5);
+
+    page.graphics.drawString(
+      'KUNDEN-AUDIT BERICHT: $clientName',
+      titleFont,
+      brush: PdfSolidBrush(PdfColor(13, 71, 161)),
+      bounds: Rect.fromLTWH(0, 0, pageWidth, 20),
+    );
+    page.graphics.drawString(
+      'Inspektionen gesamt: ${inspections.length}  |  Erstellt am: ${DateFormatHelper.formatDate(DateTime.now())}',
+      bodyFont,
+      bounds: Rect.fromLTWH(0, 22, pageWidth, 14),
+    );
+
+    // 1. Overview table of ALL client inspections
+    final overviewGrid = PdfGrid();
+    overviewGrid.columns.add(count: 6);
+    overviewGrid.headers.add(1);
+    overviewGrid.repeatHeader = true;
+    final ovHeaders = [
+      'Auftragsnr.',
+      'Datum',
+      'Objektadresse',
+      'Projekt',
+      'Türen',
+      'Offene Mängel',
+    ];
+    for (int i = 0; i < ovHeaders.length; i++) {
+      overviewGrid.headers[0].cells[i].value = ovHeaders[i];
+      overviewGrid.headers[0].cells[i].style.font = headerFont;
+      overviewGrid.headers[0].cells[i].style.backgroundBrush =
+          PdfSolidBrush(PdfColor(217, 225, 242));
+    }
+
+    final List<List<String>> openDefectRows = [];
+    for (final inspData in inspections) {
+      final insp = inspData['inspection'] as Map<String, dynamic>;
+      final doors = inspData['doors'] as List<Map<String, dynamic>>? ?? [];
+      int openDefects = 0;
+      final dateStr = DateFormatHelper.formatDate(insp['date']);
+      final jobStr = (insp['jobNumber'] ?? '').toString();
+
+      for (final d in doors) {
+        final errors = d['errors'] as List<Map<String, dynamic>>? ?? [];
+        for (final e in errors) {
+          if (!_isBillableOpenDefect(e)) continue;
+          final qty = (e['quantity'] as num?)?.toInt() ?? 1;
+          openDefects += qty;
+          openDefectRows.add([
+            dateStr,
+            jobStr,
+            (d['doorNumber'] ?? d['doorAlias'] ?? '').toString(),
+            _formatFloor(d['floor']),
+            (e['errorCode'] ?? e['code'] ?? '').toString(),
+            (e['errorDesc'] ?? e['description'] ?? '').toString(),
+            '$qty',
+            _resolveNotes(
+              e['notes'],
+              _resolveNotes(d['junctionNotes'], d['notes']),
+            ),
+          ]);
+        }
+      }
+
+      final row = overviewGrid.rows.add();
+      row.cells[0].value = jobStr;
+      row.cells[1].value = dateStr;
+      row.cells[2].value = (insp['objectAddress'] ?? '').toString();
+      row.cells[3].value = (insp['projectNumber'] ?? '').toString();
+      row.cells[4].value = '${doors.length}';
+      row.cells[5].value = '$openDefects';
+      for (int i = 0; i < 6; i++) {
+        row.cells[i].style.font = bodyFont;
+      }
+    }
+
+    final overviewLayout = overviewGrid.draw(
+      page: page,
+      bounds: Rect.fromLTWH(0, 42, pageWidth, page.getClientSize().height - 50),
+    );
+
+    // 2. Open Door Defect Ledger across all inspections
+    if (openDefectRows.isNotEmpty) {
+      PdfPage defectPage = overviewLayout?.page ?? page;
+      double startY = (overviewLayout?.bounds.bottom ?? 160) + 18;
+      if (startY > defectPage.getClientSize().height - 90) {
+        defectPage = document.pages.add();
+        startY = 10;
+      }
+
+      defectPage.graphics.drawString(
+        'OFFENE MÄNGEL (ALLE INSPEKTIONEN)',
+        sectionFont,
+        brush: PdfSolidBrush(PdfColor(183, 28, 28)),
+        bounds: Rect.fromLTWH(0, startY, pageWidth, 16),
+      );
+
+      final defectGrid = PdfGrid();
+      defectGrid.columns.add(count: 8);
+      defectGrid.headers.add(1);
+      defectGrid.repeatHeader = true;
+      final dHeaders = [
+        'Datum',
+        'Auftrag',
+        'Tür-Nr.',
+        'Etage',
+        'Code',
+        'Mangelbeschreibung',
+        'Anz.',
+        'Notizen',
+      ];
+      for (int i = 0; i < dHeaders.length; i++) {
+        defectGrid.headers[0].cells[i].value = dHeaders[i];
+        defectGrid.headers[0].cells[i].style.font = headerFont;
+        defectGrid.headers[0].cells[i].style.backgroundBrush =
+            PdfSolidBrush(PdfColor(252, 228, 214));
+      }
+      for (final vals in openDefectRows) {
+        final row = defectGrid.rows.add();
+        for (int i = 0; i < vals.length; i++) {
+          row.cells[i].value = vals[i];
+          row.cells[i].style.font = bodyFont;
+        }
+      }
+      defectGrid.draw(
+        page: defectPage,
+        bounds: Rect.fromLTWH(
+          0,
+          startY + 20,
+          pageWidth,
+          defectPage.getClientSize().height - startY - 26,
+        ),
+      );
+    }
 
     final file = File(outputPath);
     if (!await file.parent.exists()) {
@@ -883,7 +1187,8 @@ class PdfExportService {
       final row = grid.rows.add();
       final errs = w.id != null ? (errorsByWindowId[w.id] ?? []) : [];
       final errSummary = errs
-          .map((e) => '${e.errorCode}${e.notes.isNotEmpty ? ': ${e.notes}' : ''}')
+          .map((e) =>
+              '${e.errorCode}${e.notes.isNotEmpty ? ': ${e.notes}' : ''}')
           .join('; ');
       final status = (w.id != null ? statuses[w.id] : null) ?? '';
 
@@ -898,7 +1203,9 @@ class PdfExportService {
       row.cells[8].value = w.windowFunctionOK ? 'Ja' : 'Nein';
       row.cells[9].value = errSummary.isNotEmpty
           ? '$status — $errSummary'
-          : (status.isNotEmpty ? status : (w.windowFunctionOK ? 'In Ordnung' : 'Mängel'));
+          : (status.isNotEmpty
+              ? status
+              : (w.windowFunctionOK ? 'In Ordnung' : 'Mängel'));
       for (int i = 0; i < row.cells.count; i++) {
         row.cells[i].style.font = bodyFont;
       }
@@ -1019,7 +1326,9 @@ class PdfExportService {
       row.cells[7].value = r.systemFunctionOK ? 'Ja' : 'Nein';
       row.cells[8].value = errSummary.isNotEmpty
           ? '$status — $errSummary'
-          : (status.isNotEmpty ? status : (r.systemFunctionOK ? 'In Ordnung' : 'Mängel'));
+          : (status.isNotEmpty
+              ? status
+              : (r.systemFunctionOK ? 'In Ordnung' : 'Mängel'));
       for (int i = 0; i < row.cells.count; i++) {
         row.cells[i].style.font = bodyFont;
       }

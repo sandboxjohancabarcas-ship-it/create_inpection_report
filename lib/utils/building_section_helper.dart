@@ -10,49 +10,49 @@ class BuildingSectionHelper {
   /// Ordered patterns for structured German building/section labels.
   /// Word boundaries prevent false matches inside street names (e.g. Rathausmarkt).
   static final List<RegExp> _sectionPatterns = [
-    // "Halle B-E", "Halle 1", "Halle A1", "Halle Nord"
+    // "Halle B-E", "Halle 1", "Halle A1", "Halle Nord", "Halle Süd"
     RegExp(
-      r'\b(Halle\s+[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])(Halle\s+[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
     // "Block 2", "Block A", "Block 2-3", "Block B1"
     RegExp(
-      r'\b(Block\s+[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])(Block\s+[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
     // "Gebäude F", "Gebäude A-C", "Geb. 3", "Geb. B"
     RegExp(
-      r'\b(Geb(?:äude|\.)\s*[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])(Geb(?:äude|\.)\s*[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
     // "Bauteil A", "Bauteil 2", "BT 2"
     RegExp(
-      r'\b(Bauteil\s+[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])((?:Bauteil|BT)\s+[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
     // "Bauabschnitt 2", "Bauabschnitt A"
     RegExp(
-      r'\b(Bauabschnitt\s+[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])(Bauabschnitt\s+[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
     // "Haus 1", "Haus A", "Haus B-C" (standalone word "Haus" followed by id)
     RegExp(
-      r'\b(Haus\s+[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])(Haus\s+[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
-    // "Trakt Nord", "Trakt A", "Trakt 2"
+    // "Trakt Nord", "Trakt Süd", "Trakt A", "Trakt 2"
     RegExp(
-      r'\b(Trakt\s+[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])(Trakt\s+[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
     // "Parkhaus 1", "Parkhaus Nord" (only when followed by an explicit qualifier)
     RegExp(
-      r'\b(Parkhaus\s+[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])(Parkhaus\s+[A-Za-zÄÖÜäöüß0-9]+(?:-[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
     // Standalone "Nebengebäude" or "Anbau" with optional identifier
     RegExp(
-      r'\b((?:Nebengebäude|Anbau)(?:\s+[A-Za-z0-9]+)?)\b',
+      r'(?:^|[^A-Za-zÄÖÜäöüß0-9])((?:Nebengebäude|Anbau)(?:\s+[A-Za-zÄÖÜäöüß0-9]+)?)(?=$|[^A-Za-zÄÖÜäöüß0-9])',
       caseSensitive: false,
     ),
   ];

@@ -87,10 +87,12 @@ class PhotoNameHelper {
     final cleanJob = sanitizeForFilename(jobNumber.trim().isNotEmpty ? jobNumber.trim() : 'Auftrag');
     final cleanExt = extension.startsWith('.') ? extension.substring(1) : extension;
 
-    final timeFormatted = timestampStr ??
-        (timestamp != null
+    final rawTime = (timestampStr != null && timestampStr.trim().isNotEmpty)
+        ? timestampStr.trim()
+        : (timestamp != null
             ? DateFormat('yyyyMMdd_HHmmss').format(timestamp)
             : DateFormat('yyyyMMdd_HHmmss').format(DateTime.now()));
+    final timeFormatted = sanitizeForFilename(rawTime);
 
     final baseName = '${cleanAlias}_${cleanJob}_allgemein_$timeFormatted';
     final suffix = (photoIndex != null && photoIndex > 1) ? '_$photoIndex' : '';
@@ -125,9 +127,11 @@ class PhotoNameHelper {
     );
   }
 
-  /// Sanitizes invalid filesystem characters (: * ? " < > | \ /) to prevent file write issues.
+  /// Sanitizes invalid filesystem characters (: * ? " < > | \ / and control chars) to prevent file write issues.
   static String sanitizeForFilename(String input) {
-    return input.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-').trim();
+    return input
+        .replaceAll(RegExp(r'[\x00-\x1F\\/:*?"<>|]'), '-')
+        .trim();
   }
 
   /// Splits a comma-separated attachment string into individual entries

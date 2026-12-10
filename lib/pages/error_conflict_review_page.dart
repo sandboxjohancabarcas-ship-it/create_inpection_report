@@ -119,27 +119,42 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
         _categories = filteredCats;
       }
 
-      // Propose category-fitting codes for conflicts if they don't have a clean numeric code
+      // Propose category-fitting codes for conflicts scoped by assetType,
+      // tracking already-proposed codes across the batch so siblings never collide.
+      final workingCatalog = List<ErrorCatalog>.from(catalog);
       for (final c in _uniqueConflicts) {
         final key = '${c.code}_${c.description}';
         final currentCat = _categorySelections[key] ?? _categories.first;
+        final conflictAsset = c.incoming.assetType.trim().toLowerCase().isEmpty
+            ? 'door'
+            : c.incoming.assetType.trim().toLowerCase();
+        final scopedCatalog = workingCatalog
+            .where((e) =>
+                (e.assetType.trim().toLowerCase().isEmpty
+                    ? 'door'
+                    : e.assetType.trim().toLowerCase()) ==
+                conflictAsset)
+            .toList();
         final proposed = CatalogIntegrityService.proposeNextCodeForCategory(
           currentCat,
-          catalog,
+          scopedCatalog,
           incomingCode: c.code,
         );
         _codeControllers[key]?.text = proposed;
+        workingCatalog.add(c.incoming.copyWith(code: proposed));
       }
 
       // Sort catalog in natural numerical/code order (e.g., 0.1, 0.2, 0.10, 1.1, 1.2, etc.)
       catalog
           .sort((a, b) => CatalogIntegrityService.compareCodes(a.code, b.code));
 
+      if (!mounted) return;
       setState(() {
         _existingCatalog = catalog;
         _isLoading = false;
       });
     } catch (_) {
+      if (!mounted) return;
       setState(() => _isLoading = false);
     }
   }
@@ -185,6 +200,16 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
     for (final c in _uniqueConflicts) {
       final key = '${c.code}_${c.description}';
       final action = _actions[key] ?? ResolutionAction.addAsNew;
+      final conflictAsset = c.incoming.assetType.trim().toLowerCase().isEmpty
+          ? 'door'
+          : c.incoming.assetType.trim().toLowerCase();
+      final scopedCatalog = _existingCatalog
+          .where((e) =>
+              (e.assetType.trim().toLowerCase().isEmpty
+                  ? 'door'
+                  : e.assetType.trim().toLowerCase()) ==
+              conflictAsset)
+          .toList();
 
       if (action == ResolutionAction.addAsNew) {
         final newCode = _codeControllers[key]?.text.trim() ?? '';
@@ -201,19 +226,19 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
           return;
         }
 
-        // 1. Identical code collision against existing official catalog
+        // 1. Identical code collision against existing official catalog (scoped by assetType)
         final collision = CatalogIntegrityService.findCodeCollision(
-            newCode, _existingCatalog);
+            newCode, scopedCatalog);
         if (collision != null) {
           collisions.add(
               'Code "$newCode" (Bereits im Katalog für: "${collision.description}" [${collision.category}])');
         }
 
-        duplicateNewCodes.putIfAbsent(newCode, () => []).add(newDesc);
+        duplicateNewCodes.putIfAbsent('$conflictAsset|$newCode', () => []).add(newDesc);
 
         // 2. High similarity check with existing catalog description
         final similar = CatalogIntegrityService.findSimilarDescription(
-            newDesc, _existingCatalog,
+            newDesc, scopedCatalog,
             threshold: 0.78);
         if (similar != null) {
           similarWarnings.add({
@@ -223,6 +248,18 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
             'existingDesc': similar.existing.description,
             'similarity': similar.similarityPercentage,
           });
+        }
+      } else if (action == ResolutionAction.replaceExisting) {
+        final mappedCode = _mappedCodeSelections[key]?.trim() ?? '';
+        if (mappedCode.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                  'Bitte wählen Sie für "${c.description}" einen bestehenden Katalog-Fehler zum Zuordnen aus.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
         }
       }
     }
@@ -401,10 +438,12 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
           newCode: newCode,
         ));
       } else if (action == ResolutionAction.replaceExisting) {
-        final mappedCode = _mappedCodeSelections[key];
+        // "Zuordnen": map imported defects to the selected existing catalog code
+        // WITHOUT overwriting the official error_catalog entry (keepExisting).
+        final mappedCode = _mappedCodeSelections[key]!.trim();
         resolutions.add(ConflictResolution(
           conflict: c,
-          action: ResolutionAction.replaceExisting,
+          action: ResolutionAction.keepExisting,
           newCode: mappedCode,
         ));
       } else if (action == ResolutionAction.skip) {

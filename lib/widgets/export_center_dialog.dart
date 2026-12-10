@@ -109,8 +109,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
           (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '').toString().trim();
       if (job.isNotEmpty) return job;
     }
-    // Default test fallback when no job number or inspection selected
-    return '26-00251-AN';
+    return '';
   }
 
   List<Map<String, dynamic>> get _filteredInspections {
@@ -520,6 +519,8 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                 )
               : await syncService.completeAndUploadFromLocalDb(
                   inspectionId: _selectedInspectionId!,
+                  craftnoteProjectId: _selectedCraftnoteProject!.id,
+                  postChatMessage: _postChatMessage,
                 );
           if (!syncResult.success) {
             throw Exception(syncResult.message);
@@ -533,7 +534,10 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
               ? '\n• Modus: 🛡️ Test-Modus aktiv (Gespeichert im Sandbox-Testprojekt #${CraftnoteCredentialsService.testProjectOrderNumber})'
               : '\n• Modus: ⚠️ Produktiv-Modus (Gespeichert in ${_selectedCraftnoteProject!.name})';
 
-          final formattedSummary = 'Erfolgreich nach Craftnote übertragen:\n'
+          final headerText = syncResult.isQueuedOffline
+              ? 'In Offline-Warteschlange eingereiht:'
+              : 'Erfolgreich nach Craftnote übertragen:';
+          final formattedSummary = '$headerText\n'
               '• Zielprojekt: ${_selectedCraftnoteProject!.name} (#${_selectedCraftnoteProject!.orderNumber})'
               '$modeNote\n'
               '• Wartungsliste (.db): Gespeichert in Ordner "Wartungslisten"$photoSummary\n\n'
@@ -589,23 +593,18 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
           targetPath =
               p.join(exportDir, 'Kunden_Audit_${safeClient}_$timestamp.xlsx');
           await ExcelExportService.exportClientAudit(
-              _selectedClient!, targetPath);
+            _selectedClient!,
+            targetPath,
+            isManagerMode: widget.isManagerMode,
+          );
         } else if (_selectedFormat == ExportFormat.pdf) {
           targetPath =
               p.join(exportDir, 'Kunden_Audit_${safeClient}_$timestamp.pdf');
-          // Export first inspection or full audit payload to PDF
-          final inspList = _inspections
-              .where((i) => i['clientName'] == _selectedClient)
-              .toList();
-          if (inspList.isNotEmpty) {
-            await PdfExportService.exportSingleInspectionPdf(
-              inspList.first['inspectionId'] as int,
-              targetPath,
-              isManagerMode: widget.isManagerMode,
-            );
-          } else {
-            throw Exception('Keine Inspektionen für diesen Kunden vorhanden.');
-          }
+          await PdfExportService.exportClientAuditPdf(
+            _selectedClient!,
+            targetPath,
+            isManagerMode: widget.isManagerMode,
+          );
         } else if (_selectedFormat == ExportFormat.dbPackage) {
           targetPath =
               p.join(exportDir, 'Kunden_Audit_${safeClient}_$timestamp.db');
@@ -679,22 +678,30 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         throw Exception('Kein Export erzeugt. Bitte Auswahl prüfen.');
       }
 
+      // Only lock a technician inspection upon final job handoff (.db package or Craftnote),
+      // never when exporting draft PDF, Excel, or Photo copies mid-job.
       if (!widget.isManagerMode &&
           _selectedScope == ExportScope.singleInspection &&
-          _selectedInspectionId != null) {
+          _selectedInspectionId != null &&
+          (_selectedFormat == ExportFormat.craftnote ||
+              _selectedFormat == ExportFormat.dbPackage)) {
         await LocalDatabaseService.setInspectionLockStatus(
             _selectedInspectionId!, true);
       }
 
-      setState(() {
-        _exportSuccessPath = targetPath.isNotEmpty ? targetPath : null;
-        _exportSuccessMessage = customSuccessMessage ?? targetPath;
-      });
+      if (mounted) {
+        setState(() {
+          _exportSuccessPath = targetPath.isNotEmpty ? targetPath : null;
+          _exportSuccessMessage = customSuccessMessage ?? targetPath;
+        });
+      }
     } catch (e) {
       final errorMsg = e.toString().replaceFirst('Exception: ', '');
-      setState(() {
-        _errorMessage = 'Export fehlgeschlagen: $errorMsg';
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Export fehlgeschlagen: $errorMsg';
+        });
+      }
       if (_selectedFormat == ExportFormat.craftnote && mounted) {
         await showDialog<void>(
           context: context,
@@ -1220,10 +1227,61 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                                               .isTestMode,
                                           activeThumbColor:
                                               Colors.blue.shade700,
-                                          onChanged: (val) {
+                                          onChanged: (val) async {
+                                            if (!val &&
+                                                CraftnoteCredentialsService
+                                                    .isTestMode) {
+                                              final confirmed =
+                                                  await showDialog<bool>(
+                                                        context: context,
+                                                        builder: (ctx) =>
+                                                            AlertDialog(
+                                                          title: const Text(
+                                                              'In Produktiv-Modus wechseln?'),
+                                                          content: const Text(
+                                                            'Im Produktiv-Modus werden Dateien direkt in echte Kundenprojekte in Craftnote hochgeladen.\n\nMöchten Sie den Testmodus wirklich deaktivieren?',
+                                                          ),
+                                                          actions: [
+                                                            TextButton(
+                                                              onPressed: () =>
+                                                                  Navigator.pop(
+                                                                      ctx,
+                                                                      false),
+                                                              child: const Text(
+                                                                  'Abbrechen'),
+                                                            ),
+                                                            ElevatedButton(
+                                                              onPressed: () =>
+                                                                  Navigator.pop(
+                                                                      ctx,
+                                                                      true),
+                                                              style:
+                                                                  ElevatedButton
+                                                                      .styleFrom(
+                                                                backgroundColor:
+                                                                    Colors.red
+                                                                        .shade700,
+                                                                foregroundColor:
+                                                                    Colors
+                                                                        .white,
+                                                              ),
+                                                              child: const Text(
+                                                                  'Produktiv-Modus aktivieren'),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ) ??
+                                                      false;
+                                              if (!confirmed || !mounted) {
+                                                return;
+                                              }
+                                            }
+                                            await CraftnoteCredentialsService
+                                                .saveCredentials(
+                                              isTestMode: val,
+                                            );
+                                            if (!mounted) return;
                                             setState(() {
-                                              CraftnoteCredentialsService
-                                                  .setTestMode(val);
                                               _loadCraftnoteProjects();
                                             });
                                           },
