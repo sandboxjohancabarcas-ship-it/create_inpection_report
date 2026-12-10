@@ -147,6 +147,12 @@ class CraftnoteSyncService {
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
 
+  /// In-flight mutex preventing concurrent offline-queue uploads across
+  /// overlapping timers, screen reloads, and manual triggers.
+  static Future<SyncQueueReport>? _inFlightQueueProcess;
+
+  static const int _maxBackgroundAutoSyncAttempts = 5;
+
   final CraftnoteApiService apiService;
 
   /// Optional override for testing online/offline state transitions.
@@ -225,9 +231,14 @@ class CraftnoteSyncService {
   }) async {
     // Safety Sandbox Guard: Redirect to testProjectId if test mode is active
     String targetProjectId = craftnoteProjectId;
+    String? effectiveFolderId = fotomaterialFolderId;
     if (CraftnoteCredentialsService.isTestMode &&
         craftnoteProjectId != CraftnoteCredentialsService.testProjectId) {
       targetProjectId = CraftnoteCredentialsService.testProjectId;
+      // Never reuse a production project's folder ID inside the sandbox project
+      final sandboxFolders =
+          await resolveProjectStandardFolders(targetProjectId);
+      effectiveFolderId = sandboxFolders.fotomaterialFolderId;
     }
 
     final tempDir = await Directory.systemTemp.createTemp('craftnote_photos_');
@@ -247,30 +258,36 @@ class CraftnoteSyncService {
         );
       }
 
-      // Query existing files in Craftnote project
+      // Query existing files in Craftnote project, tracking file sizes so retaken
+      // photos with the same deterministic filename but different byte size are uploaded.
       final projectFiles = await apiService.getProjectFiles(targetProjectId);
-      final existingNames = projectFiles
-          .where((f) =>
-              !f.isFolder &&
-              (fotomaterialFolderId == null ||
-                  f.folderId == fotomaterialFolderId))
-          .map((f) => f.name.toLowerCase().trim())
-          .toSet();
+      final Map<String, Set<int?>> existingSizesByName = {};
+      for (final f in projectFiles) {
+        if (!f.isFolder &&
+            (effectiveFolderId == null || f.folderId == effectiveFolderId)) {
+          final key = f.name.toLowerCase().trim();
+          existingSizesByName.putIfAbsent(key, () => <int?>{}).add(f.size);
+        }
+      }
 
       final List<String> uploaded = [];
       final List<String> skipped = [];
 
       for (final fileName in photoResult.exportedFileNames) {
+        final photoFile = File(p.join(tempDir.path, fileName));
+        if (!await photoFile.exists()) continue;
+
         final lowerName = fileName.toLowerCase().trim();
-        if (existingNames.contains(lowerName)) {
+        final localSize = await photoFile.length();
+        final existingSizes = existingSizesByName[lowerName];
+        if (existingSizes != null &&
+            (existingSizes.contains(localSize) ||
+                existingSizes.contains(null))) {
           print(
               '[CraftnoteSyncService] ⏩ Photo "$fileName" already exists in Fotomaterial, skipping upload.');
           skipped.add(fileName);
           continue;
         }
-
-        final photoFile = File(p.join(tempDir.path, fileName));
-        if (!await photoFile.exists()) continue;
 
         print(
             '[CraftnoteSyncService] ⬆️ Uploading photo "$fileName" to Fotomaterial...');
@@ -278,11 +295,12 @@ class CraftnoteSyncService {
           projectId: targetProjectId,
           file: photoFile,
           fileName: fileName,
-          folderId: fotomaterialFolderId,
+          folderId: effectiveFolderId,
         );
         uploaded.add(fileName);
-        existingNames
-            .add(lowerName); // prevent double upload if same filename in batch
+        existingSizesByName
+            .putIfAbsent(lowerName, () => <int?>{})
+            .add(localSize);
       }
 
       return CraftnotePhotoSyncResult(
@@ -292,13 +310,14 @@ class CraftnoteSyncService {
         uploadedFiles: uploaded,
         skippedFiles: skipped,
       );
-    } catch (e) {
-      print('[CraftnoteSyncService] ⚠️ Error syncing inspection photos: $e');
-      return const CraftnotePhotoSyncResult(
-        totalFound: 0,
-        uploadedCount: 0,
-        skippedCount: 0,
+    } catch (e, stack) {
+      AppLogger.error(
+        'CraftnoteSync',
+        'Fehler beim Synchronisieren der Inspektionsfotos für Auftrag #$inspectionId: $e',
+        e,
+        stack,
       );
+      rethrow;
     } finally {
       try {
         if (await tempDir.exists()) {
@@ -404,12 +423,15 @@ class CraftnoteSyncService {
       // 1. Resolve standard project target folders ("Wartungslisten" and "Fotomaterial")
       final standardFolders =
           await resolveProjectStandardFolders(targetProjectId);
-      final effectiveWartungslistenId =
-          targetFolderId ?? standardFolders.wartungslistenFolderId;
+      // Never forward a caller-supplied production folderId into the sandbox test project
+      final effectiveWartungslistenId = wasRedirected
+          ? standardFolders.wartungslistenFolderId
+          : (targetFolderId ?? standardFolders.wartungslistenFolderId);
 
       // 2. Persist Craftnote project linkage prior to generating the .db package
-      // so exported packages already carry the resolved Craftnote project UUID.
-      if (targetProjectId.isNotEmpty) {
+      // ONLY in Production Mode so Test Mode never corrupts Master DB project bindings.
+      if (!CraftnoteCredentialsService.isTestMode &&
+          targetProjectId.isNotEmpty) {
         await DatabaseService.setInspectionCraftnoteProjectId(
           inspectionId,
           targetProjectId,
@@ -492,14 +514,17 @@ class CraftnoteSyncService {
         }
       }
 
-      // 7. Update Master DB inspection linkage & status
-      await DatabaseService.updateInspectionCraftnoteStatus(
-        inspectionId,
-        projectId: targetProjectId,
-        fileId: dbUpload.id,
-        syncStatus: 'synced',
-        lastSyncTime: DateTime.now().toIso8601String(),
-      );
+      // 7. Update Master DB inspection linkage & status (Production Mode only;
+      // Test Mode sandbox uploads must never overwrite real production sync state)
+      if (!CraftnoteCredentialsService.isTestMode) {
+        await DatabaseService.updateInspectionCraftnoteStatus(
+          inspectionId,
+          projectId: targetProjectId,
+          fileId: dbUpload.id,
+          syncStatus: 'synced',
+          lastSyncTime: DateTime.now().toIso8601String(),
+        );
+      }
 
       final buffer =
           StringBuffer('Auftrag erfolgreich nach Craftnote exportiert.\n');
@@ -573,8 +598,7 @@ class CraftnoteSyncService {
       final safeName = rawBase
           .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
           .replaceAll(RegExp(r'^\.+'), '');
-      final effectiveName =
-          safeName.isEmpty ? 'package.db' : safeName;
+      final effectiveName = safeName.isEmpty ? 'package.db' : safeName;
       final tempPath = p.join(
         tempDir.path,
         'cn_import_${DateTime.now().millisecondsSinceEpoch}_$effectiveName',
@@ -644,9 +668,11 @@ class CraftnoteSyncService {
           report: report,
         );
       } else {
-        // Merge into local working database
-        final report =
-            await LocalDatabaseService.importAndMergePackage(tempPath);
+        // Merge into local working database with automatic pre-merge safety backup
+        final report = await LocalDatabaseService.importAndMergePackage(
+          tempPath,
+          createAutoBackup: true,
+        );
 
         // Link ONLY the newly imported inspection(s) to this Craftnote project
         // so pre-existing local jobs retain their own Craftnote project bindings & statuses.
@@ -843,7 +869,9 @@ class CraftnoteSyncService {
   /// are securely redirected to the sandbox test project to safeguard production.
   Future<CraftnoteSyncResult> completeAndUploadFromLocalDb({
     required int inspectionId,
+    String? craftnoteProjectId,
     String? pdfReportPath,
+    bool postChatMessage = true,
   }) async {
     try {
       final insp = await LocalDatabaseService.getInspectionById(inspectionId);
@@ -861,6 +889,7 @@ class CraftnoteSyncService {
               : (insp['auftragsnummer']?.toString().trim() ?? '');
 
       if (jobNumber.isEmpty &&
+          (craftnoteProjectId == null || craftnoteProjectId.trim().isEmpty) &&
           (insp['craftnoteProjectId'] == null ||
               insp['craftnoteProjectId'].toString().trim().isEmpty)) {
         return const CraftnoteSyncResult(
@@ -888,8 +917,8 @@ class CraftnoteSyncService {
         assetCount = windows.length;
         assetLabel = 'Fenster';
       } else if (assetType == 'rwa') {
-        final rwas =
-            await LocalDatabaseService.getRwaSystemsByInspectionId(inspectionId);
+        final rwas = await LocalDatabaseService.getRwaSystemsByInspectionId(
+            inspectionId);
         if (rwas.isEmpty) {
           return const CraftnoteSyncResult(
             success: false,
@@ -902,7 +931,7 @@ class CraftnoteSyncService {
       } else {
         final doors =
             await LocalDatabaseService.getDoorsByInspectionId(inspectionId);
-        final doorIds = doors.map((d) => d.id!).whereType<int>().toList();
+        final doorIds = doors.map((d) => d.id).whereType<int>().toList();
         if (doorIds.isEmpty) {
           return const CraftnoteSyncResult(
             success: false,
@@ -937,12 +966,20 @@ class CraftnoteSyncService {
       // OFFLINE HANDLING: Enqueue in SQLite offline queue
       // ─────────────────────────────────────────────────────────────
       if (!isOnline) {
-        final targetProj =
-            (insp['craftnoteProjectId']?.toString().isNotEmpty == true)
-                ? insp['craftnoteProjectId']!.toString()
-                : (CraftnoteCredentialsService.isTestMode
-                    ? CraftnoteCredentialsService.testProjectId
-                    : jobNumber);
+        final bool isTest = CraftnoteCredentialsService.isTestMode;
+        final explicitProjId = (craftnoteProjectId ?? '').trim();
+        final existingLinkedId =
+            insp['craftnoteProjectId']?.toString().trim() ?? '';
+        final targetProj = isTest
+            ? CraftnoteCredentialsService.testProjectId
+            : (explicitProjId.isNotEmpty &&
+                    explicitProjId != CraftnoteCredentialsService.testProjectId
+                ? explicitProjId
+                : ((existingLinkedId.isNotEmpty &&
+                        existingLinkedId !=
+                            CraftnoteCredentialsService.testProjectId)
+                    ? existingLinkedId
+                    : jobNumber));
 
         final queueItem = CraftnoteUploadQueueItem(
           inspectionId: inspectionId,
@@ -953,13 +990,16 @@ class CraftnoteSyncService {
                   ? pdfReportPath
                   : null,
           queuedAt: DateTime.now().toIso8601String(),
+          isTestMode: isTest,
         );
         final queueId =
             await LocalDatabaseService.enqueueCraftnoteUpload(queueItem);
-        await LocalDatabaseService.updateInspectionCraftnoteStatus(
-          inspectionId,
-          syncStatus: 'queued',
-        );
+        if (!isTest) {
+          await LocalDatabaseService.updateInspectionCraftnoteStatus(
+            inspectionId,
+            syncStatus: 'queued',
+          );
+        }
 
         AppLogger.info('CraftnoteSync',
             'Offline-Modus: Auftrag $jobNumber (#$inspectionId) in Offline-Warteschlange eingereiht.');
@@ -978,7 +1018,17 @@ class CraftnoteSyncService {
       CraftnoteProject? matchedProject;
       bool projectFoundInSearch = false;
 
-      if (jobNumber.isNotEmpty) {
+      final explicitProjId = (craftnoteProjectId ?? '').trim();
+      if (explicitProjId.isNotEmpty &&
+          (!CraftnoteCredentialsService.isTestMode ||
+              explicitProjId == CraftnoteCredentialsService.testProjectId)) {
+        try {
+          matchedProject = await apiService.getProjectById(explicitProjId);
+          projectFoundInSearch = true;
+        } catch (_) {}
+      }
+
+      if (matchedProject == null && jobNumber.isNotEmpty) {
         try {
           final searchResult = await apiService.findProjectWithArchiveCheck(
               orderNumber: jobNumber);
@@ -1094,40 +1144,55 @@ class CraftnoteSyncService {
         }
 
         // 4. Optionally post chat message
-        try {
-          final inspector = insp['inspectorName'] ?? 'Techniker';
-          final buffer = StringBuffer(
-              '✅ [WartungsTool] Wartungsergebnis hochgeladen von $inspector:\n');
-          buffer.writeln(
-              '• Auftrag: #${matchedProject.orderNumber.isNotEmpty ? matchedProject.orderNumber : jobNumber}');
-          buffer.writeln('• $assetCount $assetLabel geprüft');
-          buffer.writeln(
-              '• Ergebnis-Paket: ${p.basename(exportPackagePath)} (${standardFolders.wartungslistenPath ?? "Wartungslisten"})');
-          if (pdfUpload != null) buffer.writeln('• PDF-Prüfbericht angehängt');
-          if (photoSync.totalFound > 0) {
+        if (postChatMessage) {
+          try {
+            final inspector = insp['inspectorName'] ?? 'Techniker';
+            final buffer = StringBuffer(
+                '✅ [WartungsTool] Wartungsergebnis hochgeladen von $inspector:\n');
             buffer.writeln(
-                '• Mängelfotos: ${photoSync.uploadedCount} neu übertragen, ${photoSync.skippedCount} übersprungen (${standardFolders.fotomaterialPath ?? "Fotomaterial"})');
-          }
+                '• Auftrag: #${matchedProject.orderNumber.isNotEmpty ? matchedProject.orderNumber : jobNumber}');
+            buffer.writeln('• $assetCount $assetLabel geprüft');
+            buffer.writeln(
+                '• Ergebnis-Paket: ${p.basename(exportPackagePath)} (${standardFolders.wartungslistenPath ?? "Wartungslisten"})');
+            if (pdfUpload != null) buffer.writeln('• PDF-Prüfbericht angehängt');
+            if (photoSync.totalFound > 0) {
+              buffer.writeln(
+                  '• Mängelfotos: ${photoSync.uploadedCount} neu übertragen, ${photoSync.skippedCount} übersprungen (${standardFolders.fotomaterialPath ?? "Fotomaterial"})');
+            }
 
-          await apiService.postMessage(
-            targetProjectId,
-            buffer.toString().trim(),
+            await apiService.postMessage(
+              targetProjectId,
+              buffer.toString().trim(),
+            );
+          } catch (_) {}
+        }
+
+        // 5. Update local database sync status and clear obsolete offline queue entries
+        // ONLY in Production Mode so sandbox Test Mode uploads never overwrite real
+        // project bindings or delete pending production uploads.
+        if (!CraftnoteCredentialsService.isTestMode) {
+          await LocalDatabaseService.updateInspectionCraftnoteStatus(
+            inspectionId,
+            projectId: targetProjectId,
+            fileId: dbUpload.id,
+            syncStatus: 'synced',
+            lastSyncTime: DateTime.now().toIso8601String(),
           );
-        } catch (_) {}
-
-        // 5. Update local database sync status and clear any obsolete offline queue entries
-        await LocalDatabaseService.updateInspectionCraftnoteStatus(
-          inspectionId,
-          projectId: targetProjectId,
-          fileId: dbUpload.id,
-          syncStatus: 'synced',
-          lastSyncTime: DateTime.now().toIso8601String(),
-        );
-        final clearedQueueItems = await LocalDatabaseService
-            .deleteCraftnoteUploadQueueItemsByInspectionId(inspectionId);
-        if (clearedQueueItems > 0) {
-          AppLogger.info('CraftnoteSync',
-              'Offline-Warteschlange: $clearedQueueItems veraltete(r) Eintrag/Einträge für Auftrag $jobNumber (#$inspectionId) nach erfolgreichem Direkt-Upload entfernt.');
+          final clearedQueueItems = await LocalDatabaseService
+              .deleteCraftnoteUploadQueueItemsByInspectionId(
+            inspectionId,
+            isTestMode: false,
+          );
+          if (clearedQueueItems > 0) {
+            AppLogger.info('CraftnoteSync',
+                'Offline-Warteschlange: $clearedQueueItems veraltete(r) Eintrag/Einträge für Auftrag $jobNumber (#$inspectionId) nach erfolgreichem Direkt-Upload entfernt.');
+          }
+        } else {
+          await LocalDatabaseService
+              .deleteCraftnoteUploadQueueItemsByInspectionId(
+            inspectionId,
+            isTestMode: true,
+          );
         }
 
         // 6. Build inspector feedback confirmation message
@@ -1168,6 +1233,7 @@ class CraftnoteSyncService {
           message: buffer.toString().trim(),
         );
       } catch (uploadError) {
+        final bool isTest = CraftnoteCredentialsService.isTestMode;
         AppLogger.warn('CraftnoteSync',
             'Techniker: Upload-Verbindung unterbrochen ($uploadError), Auftrag $jobNumber (#$inspectionId) wird in Offline-Queue gespeichert.');
         // Fallback to offline queue if upload fails unexpectedly
@@ -1181,13 +1247,16 @@ class CraftnoteSyncService {
                   : null,
           queuedAt: DateTime.now().toIso8601String(),
           lastError: uploadError.toString(),
+          isTestMode: isTest,
         );
         final queueId =
             await LocalDatabaseService.enqueueCraftnoteUpload(queueItem);
-        await LocalDatabaseService.updateInspectionCraftnoteStatus(
-          inspectionId,
-          syncStatus: 'queued',
-        );
+        if (!isTest) {
+          await LocalDatabaseService.updateInspectionCraftnoteStatus(
+            inspectionId,
+            syncStatus: 'queued',
+          );
+        }
 
         return CraftnoteSyncResult(
           success: true,
@@ -1218,7 +1287,27 @@ class CraftnoteSyncService {
 
   /// Processes all pending upload tasks currently in the SQLite offline queue.
   /// Automatically called on app start, reconnect, or manual trigger.
-  Future<SyncQueueReport> processPendingUploadQueue() async {
+  /// Uses a static in-flight mutex to guarantee single-flight execution.
+  Future<SyncQueueReport> processPendingUploadQueue({
+    bool isBackgroundAutoSync = false,
+  }) {
+    if (_inFlightQueueProcess != null) {
+      return _inFlightQueueProcess!;
+    }
+    final future = _processPendingUploadQueueInternal(
+      isBackgroundAutoSync: isBackgroundAutoSync,
+    );
+    _inFlightQueueProcess = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightQueueProcess, future)) {
+        _inFlightQueueProcess = null;
+      }
+    });
+  }
+
+  Future<SyncQueueReport> _processPendingUploadQueueInternal({
+    bool isBackgroundAutoSync = false,
+  }) async {
     final isOnline = await hasInternetConnection();
     if (!isOnline) {
       return const SyncQueueReport(
@@ -1244,15 +1333,37 @@ class CraftnoteSyncService {
     int failed = 0;
     int cleanedUp = 0;
     final errorMessages = <String>[];
+    final bool activeIsTestMode = CraftnoteCredentialsService.isTestMode;
 
     for (final item in pendingItems) {
+      final bool itemIsTestMode = item.isTestMode ||
+          item.craftnoteProjectId.trim() ==
+              CraftnoteCredentialsService.testProjectId;
+
+      // Strict Test/Production Isolation: never redirect a Production-queued job
+      // into the Sandbox or upload a Test-queued job while in Production Mode.
+      if (itemIsTestMode != activeIsTestMode) {
+        AppLogger.info(
+          'CraftnoteSync',
+          'Offline-Warteschlange: Eintrag #${item.id} (${itemIsTestMode ? "Testmodus" : "Produktivmodus"}) übersprungen, da aktuell ${activeIsTestMode ? "Testmodus" : "Produktivmodus"} aktiv ist.',
+        );
+        continue;
+      }
+
+      // Stop background 30s auto-sync from retrying permanently failing entries forever
+      if (isBackgroundAutoSync &&
+          item.attempts >= _maxBackgroundAutoSyncAttempts) {
+        continue;
+      }
+
       Map<String, dynamic>? localInsp;
       if (item.inspectionId != null) {
         localInsp =
             await LocalDatabaseService.getInspectionById(item.inspectionId!);
         // Self-healing cleanup: If the inspection was already synced online
         // at or after the time this queue entry was created, remove the stale entry.
-        if (localInsp != null &&
+        if (!itemIsTestMode &&
+            localInsp != null &&
             localInsp['craftnoteSyncStatus']?.toString() == 'synced') {
           final lastSyncRaw =
               localInsp['craftnoteLastSyncTime']?.toString().trim() ?? '';
@@ -1266,6 +1377,20 @@ class CraftnoteSyncService {
                 'Offline-Warteschlange: Veralteter Eintrag #${item.id} für Auftrag #${item.inspectionId} (${item.craftnoteProjectId}) bereinigt, da bereits am $lastSyncRaw erfolgreich übertragen.');
             continue;
           }
+        }
+      }
+
+      // Refresh the .db snapshot from current Local DB before uploading so any
+      // edits made while offline after queueing stay in sync with live photos.
+      if (item.inspectionId != null && localInsp != null) {
+        try {
+          await LocalDatabaseService.exportSelectiveInspectionsPackage(
+            [item.inspectionId!],
+            item.packageFilePath,
+          );
+        } catch (refreshErr) {
+          AppLogger.warn('CraftnoteSync',
+              'Offline-Warteschlange: Konnte Paket-Snapshot für Auftrag #${item.inspectionId} nicht aktualisieren ($refreshErr), verwende bestehenden Snapshot.');
         }
       }
 
@@ -1283,16 +1408,15 @@ class CraftnoteSyncService {
       }
 
       try {
-        // Determine target project UUID, resolving orderNumber if needed, and enforce Test Mode guard
+        // Determine target project UUID, resolving orderNumber if needed
         String targetProjectId = item.craftnoteProjectId.trim();
-        if (CraftnoteCredentialsService.isTestMode) {
-          if (targetProjectId != CraftnoteCredentialsService.testProjectId) {
-            targetProjectId = CraftnoteCredentialsService.testProjectId;
-          }
+        if (itemIsTestMode) {
+          targetProjectId = CraftnoteCredentialsService.testProjectId;
         } else if (!_uuidRegex.hasMatch(targetProjectId)) {
           final linkedId =
               localInsp?['craftnoteProjectId']?.toString().trim() ?? '';
-          if (_uuidRegex.hasMatch(linkedId)) {
+          if (_uuidRegex.hasMatch(linkedId) &&
+              linkedId != CraftnoteCredentialsService.testProjectId) {
             targetProjectId = linkedId;
           } else {
             final lookupOrderNumber = targetProjectId.isNotEmpty
@@ -1327,6 +1451,15 @@ class CraftnoteSyncService {
               throw Exception(
                   'Kein passendes aktives Projekt in Craftnote für Auftragsnummer "$lookupOrderNumber" gefunden.');
             }
+          }
+        }
+
+        // Production Mode archive check even for pre-linked UUID project targets
+        if (!itemIsTestMode && _uuidRegex.hasMatch(targetProjectId)) {
+          final targetProj = await apiService.getProjectById(targetProjectId);
+          if (targetProj.archived) {
+            throw Exception(
+                'Das Craftnote-Projekt "${targetProj.name}" (#${targetProj.orderNumber}) ist bereits archiviert und kann nicht mehr aktualisiert werden.');
           }
         }
 
@@ -1372,7 +1505,7 @@ class CraftnoteSyncService {
 
         await LocalDatabaseService.deleteCraftnoteUploadQueueItem(item.id!);
 
-        if (item.inspectionId != null) {
+        if (!itemIsTestMode && item.inspectionId != null) {
           await LocalDatabaseService.updateInspectionCraftnoteStatus(
             item.inspectionId!,
             fileId: dbUpload.id,

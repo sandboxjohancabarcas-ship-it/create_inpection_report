@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 import '../models/craftnote_models.dart';
@@ -57,12 +58,13 @@ class CraftnoteApiService {
     final trimmed = value.trim();
     if (trimmed.isEmpty) return '';
     if (trimmed.length <= 8) return '***';
-    return '${trimmed.substring(0, 4)}...${trimmed.substring(trimmed.length - 4)}';
+    return '***${trimmed.substring(trimmed.length - 4)}';
   }
 
-  /// Logs outgoing API request with masked API key and client ID for security
+  /// Logs outgoing API request with masked API key and client ID (debug builds only)
   void _logRequest(String method, Uri uri,
       {Map<String, String>? headers, String? body}) {
+    if (!kDebugMode) return;
     final effectiveHeaders = headers != null
         ? Map<String, String>.from(headers)
         : Map<String, String>.from(_headers);
@@ -84,22 +86,22 @@ class CraftnoteApiService {
     }
   }
 
-  /// Logs incoming API response status and body
+  /// Logs incoming API response status and bounded body (debug builds only)
   void _logResponse(String method, Uri uri, int statusCode,
       {String? body, int? elapsedMs}) {
+    if (!kDebugMode) return;
     final elapsedStr = elapsedMs != null ? ' in ${elapsedMs}ms' : '';
     final symbol = (statusCode >= 200 && statusCode < 300) ? '✅' : '❌';
     print(
         '[CraftnoteApi] <<< RESPONSE: $symbol [$statusCode] $method ${uri.toString()}$elapsedStr');
     if (body != null && body.isNotEmpty) {
+      final preview = body.length > 250
+          ? '${body.substring(0, 250)}... (${body.length} bytes)'
+          : body;
       if (statusCode >= 200 && statusCode < 300) {
-        final preview = body.length > 250
-            ? '${body.substring(0, 250)}... (${body.length} bytes)'
-            : body;
         print('[CraftnoteApi]     Response: $preview');
       } else {
-        // Log full response body on error
-        print('[CraftnoteApi]     Error Body: $body');
+        print('[CraftnoteApi]     Error Body: $preview');
       }
     }
   }
@@ -704,28 +706,87 @@ class CraftnoteApiService {
     final sw = Stopwatch()..start();
 
     try {
-      final request = http.Request('GET', uri)
-        ..headers.addAll(_headers)
-        ..followRedirects = true;
+      Uri currentUri = uri;
+      http.StreamedResponse? streamedResponse;
+      const int maxRedirects = 5;
 
-      final streamedResponse =
-          await _client.send(request).timeout(const Duration(seconds: 60));
+      for (int redirectCount = 0;
+          redirectCount <= maxRedirects;
+          redirectCount++) {
+        final isSameOrigin = currentUri.scheme == uri.scheme &&
+            currentUri.host == uri.host &&
+            currentUri.port == uri.port;
+        final request = http.Request('GET', currentUri)
+          ..followRedirects = false;
+        if (isSameOrigin) {
+          request.headers.addAll(_headers);
+        }
+
+        final resp =
+            await _client.send(request).timeout(const Duration(seconds: 60));
+        final code = resp.statusCode;
+        final location = resp.headers['location'];
+        if ((code == 301 ||
+                code == 302 ||
+                code == 303 ||
+                code == 307 ||
+                code == 308) &&
+            location != null &&
+            location.trim().isNotEmpty &&
+            redirectCount < maxRedirects) {
+          try {
+            await resp.stream
+                .drain<void>()
+                .timeout(const Duration(seconds: 15));
+          } catch (_) {}
+          currentUri = currentUri.resolve(location.trim());
+          continue;
+        }
+        streamedResponse = resp;
+        break;
+      }
+
       sw.stop();
+      if (streamedResponse == null) {
+        throw CraftnoteApiException(
+          'Zu viele Weiterleitungen beim Dateidownload für $fileId.',
+        );
+      }
 
       if (streamedResponse.statusCode == 200) {
         final sink = targetFile.openWrite();
-        await streamedResponse.stream.pipe(sink);
-        await sink.flush();
-        await sink.close();
+        bool piped = false;
+        try {
+          await streamedResponse.stream
+              .pipe(sink)
+              .timeout(const Duration(seconds: 120));
+          piped = true;
+        } catch (e) {
+          if (!piped) {
+            try {
+              await sink.close();
+            } catch (_) {}
+          }
+          try {
+            if (await targetFile.exists()) {
+              await targetFile.delete();
+            }
+          } catch (_) {}
+          rethrow;
+        }
         final bytesCount = await targetFile.length();
         _logResponse('GET', uri, streamedResponse.statusCode,
             body: '<Binary data: $bytesCount bytes>',
             elapsedMs: sw.elapsedMilliseconds);
-        print(
-            '[CraftnoteApi] 📥 Downloaded $fileId ($bytesCount bytes) to $targetFilePath');
+        if (kDebugMode) {
+          print(
+              '[CraftnoteApi] 📥 Downloaded $fileId ($bytesCount bytes) to $targetFilePath');
+        }
         return targetFile;
       } else {
-        final responseBody = await streamedResponse.stream.bytesToString();
+        final responseBody = await streamedResponse.stream
+            .bytesToString()
+            .timeout(const Duration(seconds: 30));
         _logResponse('GET', uri, streamedResponse.statusCode,
             body: responseBody, elapsedMs: sw.elapsedMilliseconds);
         throw CraftnoteApiException(
@@ -735,7 +796,7 @@ class CraftnoteApiService {
         );
       }
     } catch (e) {
-      if (e is! CraftnoteApiException) {
+      if (e is! CraftnoteApiException && kDebugMode) {
         print('[CraftnoteApi] ❌ Connection error on GET $uri: $e');
       }
       rethrow;
@@ -794,7 +855,9 @@ class CraftnoteApiService {
       final streamedResponse =
           await _client.send(request).timeout(const Duration(seconds: 90));
       sw.stop();
-      final responseBody = await streamedResponse.stream.bytesToString();
+      final responseBody = await streamedResponse.stream
+          .bytesToString()
+          .timeout(const Duration(seconds: 60));
       _logResponse('POST', uri, streamedResponse.statusCode,
           body: responseBody, elapsedMs: sw.elapsedMilliseconds);
 
