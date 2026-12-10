@@ -215,18 +215,29 @@ class CraftnoteProjectCacheService {
       );
     }
 
+    // In Mock Mode, never consult or mutate the production SQLite cache
+    if (CraftnoteCredentialsService.isMockMode) {
+      final service = apiService ?? CraftnoteApiService();
+      return await service.findProjectWithArchiveCheck(orderNumber: cleanInput);
+    }
+
     // Ensure database exists and is pre-seeded
     await ensureSeeded(onProgress: onProgress);
 
     final db = await getDb();
 
-    // 1. Direct query on exact orderNumber (fastest, indexed)
+    // 1. Direct query on exact orderNumber (fastest, indexed; active projects first)
     List<Map<String, dynamic>> results = await db.rawQuery(
-      'SELECT * FROM craftnote_projects WHERE orderNumber = ? COLLATE NOCASE LIMIT 1',
+      '''
+      SELECT * FROM craftnote_projects
+      WHERE orderNumber = ? COLLATE NOCASE
+      ORDER BY archived ASC
+      LIMIT 1
+      ''',
       [cleanInput],
     );
 
-    // 2. Fallback query on project UUID or name / partial order
+    // 2. Fallback query on project UUID, partial order, or name (active & exact matches first)
     if (results.isEmpty) {
       results = await db.rawQuery(
         '''
@@ -234,9 +245,24 @@ class CraftnoteProjectCacheService {
         WHERE id = ? 
            OR orderNumber LIKE ? 
            OR name LIKE ?
+        ORDER BY
+          archived ASC,
+          CASE
+            WHEN id = ? THEN 0
+            WHEN orderNumber = ? COLLATE NOCASE THEN 1
+            WHEN orderNumber LIKE ? THEN 2
+            ELSE 3
+          END
         LIMIT 1
         ''',
-        [cleanInput, '%$cleanInput%', '%$cleanInput%'],
+        [
+          cleanInput,
+          '%$cleanInput%',
+          '%$cleanInput%',
+          cleanInput,
+          cleanInput,
+          '%$cleanInput%',
+        ],
       );
     }
 
@@ -336,8 +362,9 @@ class CraftnoteProjectCacheService {
   }
 
   /// Bulk upserts fetched projects into the local SQLite cache table.
+  /// Never writes mock projects into the production cache when Mock Mode is active.
   static Future<void> upsertProjects(List<CraftnoteProject> projects) async {
-    if (projects.isEmpty) return;
+    if (projects.isEmpty || CraftnoteCredentialsService.isMockMode) return;
     final db = await getDb();
     final now = DateTime.now().millisecondsSinceEpoch;
 
@@ -376,11 +403,15 @@ class CraftnoteProjectCacheService {
     CraftnoteApiService? apiService,
     void Function(String message)? onProgress,
   }) async {
+    if (CraftnoteCredentialsService.isMockMode) {
+      onProgress?.call('Mock-Modus aktiv: Produktions-Cache bleibt unverändert.');
+      return 0;
+    }
     final service = apiService ?? CraftnoteApiService();
     int totalSynced = 0;
     String? cursorId;
     const pageSize = 100;
-    const maxPages = 15; // Safeguard (520 active projects take ~6 pages)
+    const maxPages = 50; // Safeguard up to 5,000 active projects
 
     onProgress?.call('Starte Synchronisation aktiver Projekte...');
 

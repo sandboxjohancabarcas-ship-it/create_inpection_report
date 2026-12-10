@@ -267,6 +267,7 @@ class CraftnoteUploadQueueItem {
   final String queuedAt;
   final int attempts;
   final String? lastError;
+  final bool isTestMode;
 
   const CraftnoteUploadQueueItem({
     this.id,
@@ -277,9 +278,12 @@ class CraftnoteUploadQueueItem {
     required this.queuedAt,
     this.attempts = 0,
     this.lastError,
+    this.isTestMode = false,
   });
 
   factory CraftnoteUploadQueueItem.fromMap(Map<String, dynamic> map) {
+    final rawTestMode = map['isTestMode'];
+    final parsedTestMode = rawTestMode == 1 || rawTestMode == true;
     return CraftnoteUploadQueueItem(
       id: (map['id'] as num?)?.toInt(),
       inspectionId: (map['inspectionId'] as num?)?.toInt(),
@@ -289,6 +293,7 @@ class CraftnoteUploadQueueItem {
       queuedAt: map['queuedAt']?.toString() ?? DateTime.now().toIso8601String(),
       attempts: (map['attempts'] as num?)?.toInt() ?? 0,
       lastError: map['lastError']?.toString(),
+      isTestMode: parsedTestMode,
     );
   }
 
@@ -302,6 +307,7 @@ class CraftnoteUploadQueueItem {
       'queuedAt': queuedAt,
       'attempts': attempts,
       'lastError': lastError,
+      'isTestMode': isTestMode ? 1 : 0,
     };
   }
 
@@ -314,6 +320,7 @@ class CraftnoteUploadQueueItem {
     String? queuedAt,
     int? attempts,
     String? lastError,
+    bool? isTestMode,
   }) {
     return CraftnoteUploadQueueItem(
       id: id ?? this.id,
@@ -324,6 +331,7 @@ class CraftnoteUploadQueueItem {
       queuedAt: queuedAt ?? this.queuedAt,
       attempts: attempts ?? this.attempts,
       lastError: lastError ?? this.lastError,
+      isTestMode: isTestMode ?? this.isTestMode,
     );
   }
 }

@@ -49,9 +49,11 @@ class _CraftnoteTestModeSwitchState extends State<CraftnoteTestModeSwitch> {
       if (!confirmed || !mounted) return;
     }
 
-    setState(() {
-      CraftnoteCredentialsService.setTestMode(nextTestMode);
-    });
+    await CraftnoteCredentialsService.saveCredentials(
+      isTestMode: nextTestMode,
+    );
+    if (!mounted) return;
+    setState(() {});
     widget.onChanged?.call(nextTestMode);
   }
 
