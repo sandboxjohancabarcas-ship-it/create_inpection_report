@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -106,6 +109,7 @@ void main() {
     });
 
     test('upsertProjects updates existing records and inserts new ones', () async {
+      CraftnoteCredentialsService.setMockMode(false);
       const newProj = CraftnoteProject(
         id: 'CN-TEST-LIVE-001',
         name: 'Brandneues Projekt 2026',
@@ -125,7 +129,27 @@ void main() {
     });
 
     test('syncActiveProjects synchronizes projects and records sync timestamp', () async {
-      final mockApi = CraftnoteApiService();
+      CraftnoteCredentialsService.setMockMode(false);
+      final mockClient = MockClient((_) async => http.Response(
+            jsonEncode({
+              'projects': [
+                {
+                  'id': 'CN-SYNC-01',
+                  'name': 'Synced Project',
+                  'orderNumber': '26-55555-AB',
+                  'archived': false,
+                }
+              ],
+            }),
+            200,
+          ));
+      final mockApi = CraftnoteApiService(
+        client: mockClient,
+        apiKey: 'k',
+        clientId: 'c',
+        baseUrl: 'https://example.test/api/v1',
+        mockMode: false,
+      );
       final count = await CraftnoteProjectCacheService.syncActiveProjects(apiService: mockApi);
       expect(count, greaterThan(0));
 

@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kReleaseMode, ValueNotifier;
 import 'package:path_provider/path_provider.dart';
 
 /// Service responsible for managing, persisting, and providing Craftnote API credentials.
@@ -46,6 +46,11 @@ class CraftnoteCredentialsService {
   static bool _isTestMode = defaultTestMode;
   static bool _isLoaded = false;
 
+  /// Reactive notifier kept in sync whenever [isTestMode] changes so all mounted
+  /// UI controls (e.g. [CraftnoteTestModeSwitch], [MasterDoorsPage]) stay aligned.
+  static final ValueNotifier<bool> testModeNotifier =
+      ValueNotifier<bool>(defaultTestMode);
+
   static String get apiKey => _apiKey;
   static String get clientId => _clientId;
   static String get baseUrl => _baseUrl;
@@ -69,6 +74,7 @@ class CraftnoteCredentialsService {
   /// Toggle between Test Mode (Sandbox safety guard) and Production Mode
   static void setTestMode(bool enabled) {
     _isTestMode = enabled;
+    testModeNotifier.value = enabled;
   }
 
   /// In-memory override for testing or session
@@ -85,23 +91,30 @@ class CraftnoteCredentialsService {
     if (baseUrl != null && baseUrl.trim().isNotEmpty) _baseUrl = baseUrl.trim();
     if (folder != null && folder.trim().isNotEmpty) _folder = folder.trim();
     if (mockMode != null) _mockMode = mockMode;
-    if (isTestMode != null) _isTestMode = isTestMode;
+    if (isTestMode != null) {
+      _isTestMode = isTestMode;
+      testModeNotifier.value = isTestMode;
+    }
     _isLoaded = true;
   }
 
-  /// Resolves the non-secret runtime preferences configuration file path
+  /// Resolves the non-secret runtime preferences configuration file path.
+  /// Debug and Release settings are stored under separate keys inside this file
+  /// so debug Test/Mock flags never leak into Release runs (and vice versa).
   static Future<File> _getConfigFile() async {
     try {
       final dir = await getApplicationSupportDirectory();
       final configDir = Directory('${dir.path}/WartungsTool');
-      if (!await configDir.exists()) {
-        await configDir.create(recursive: true);
+      if (!configDir.existsSync()) {
+        configDir.createSync(recursive: true);
       }
       return File('${configDir.path}/craftnote_config.json');
     } catch (_) {
       return File('craftnote_config.json');
     }
   }
+
+  static String get _modeBucketKey => kDebugMode ? 'debug' : 'release';
 
   /// In non-release developer sessions (e.g., plain `flutter run` without
   /// `--dart-define-from-file`), loads local gitignored `craftnote_secrets.json`
@@ -165,12 +178,20 @@ class CraftnoteCredentialsService {
         _folder = map['folder']?.toString().trim().isNotEmpty == true
             ? map['folder'].toString().trim()
             : defaultFolder;
-        _mockMode = map['mockMode'] == true;
-        _isTestMode = map['isTestMode'] as bool? ?? defaultTestMode;
+        final modeSection = map[_modeBucketKey];
+        if (modeSection is Map<String, dynamic>) {
+          _mockMode = kDebugMode && modeSection['mockMode'] == true;
+          _isTestMode = modeSection['isTestMode'] as bool? ?? defaultTestMode;
+        } else {
+          // Legacy flat format fallback (never enable mockMode in Release)
+          _mockMode = kDebugMode && map['mockMode'] == true;
+          _isTestMode = map['isTestMode'] as bool? ?? defaultTestMode;
+        }
       }
     } catch (_) {
       // Keep initialized defaults
     }
+    testModeNotifier.value = _isTestMode;
     _isLoaded = true;
   }
 
@@ -192,19 +213,37 @@ class CraftnoteCredentialsService {
     }
     if (baseUrl != null && baseUrl.trim().isNotEmpty) _baseUrl = baseUrl.trim();
     if (folder != null && folder.trim().isNotEmpty) _folder = folder.trim();
-    if (mockMode != null) _mockMode = mockMode;
-    if (isTestMode != null) _isTestMode = isTestMode;
+    if (mockMode != null) _mockMode = kDebugMode ? mockMode : false;
+    if (isTestMode != null) {
+      _isTestMode = isTestMode;
+      testModeNotifier.value = isTestMode;
+    }
 
     try {
       final file = await _getConfigFile();
+      Map<String, dynamic> existing = {};
+      if (file.existsSync()) {
+        try {
+          final decoded = jsonDecode(file.readAsStringSync());
+          if (decoded is Map<String, dynamic>) existing = decoded;
+        } catch (_) {}
+      }
       final map = <String, dynamic>{
+        ...existing,
         'baseUrl': _baseUrl,
         'folder': _folder,
-        'mockMode': _mockMode,
-        'isTestMode': _isTestMode,
+        _modeBucketKey: {
+          'mockMode': _mockMode,
+          'isTestMode': _isTestMode,
+        },
         'updatedAt': DateTime.now().toIso8601String(),
       };
-      await file.writeAsString(jsonEncode(map), flush: true);
+      // Strip any legacy flat mode keys so debug/release stay strictly isolated
+      map.remove('mockMode');
+      map.remove('isTestMode');
+      map.remove('apiKey');
+      map.remove('clientId');
+      file.writeAsStringSync(jsonEncode(map), flush: true);
     } catch (_) {
       // Log or ignore on constrained test filesystems
     }
@@ -218,6 +257,7 @@ class CraftnoteCredentialsService {
     _folder = defaultFolder;
     _mockMode = false;
     _isTestMode = defaultTestMode;
+    testModeNotifier.value = _isTestMode;
     _isLoaded = false;
 
     try {

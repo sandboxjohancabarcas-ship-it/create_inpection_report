@@ -2,14 +2,46 @@ import 'dart:convert';
 import 'dart:io';
 
 Future<void> main(List<String> rawArgs) async {
-  // Credentials (defaults configured for WartungsTool)
-  final apiKey = Platform.environment['CRAFTNOTE_API_KEY'] ??
-      '64045d24-397a-407b-b4ae-2ceef59018dd';
-  final clientId = Platform.environment['CRAFTNOTE_CLIENT_ID'] ??
-      'd04f732b-6c89-4804-97d8-63a0ea7c1199';
+  String apiKey = (Platform.environment['CRAFTNOTE_API_KEY'] ?? '').trim();
+  String clientId = (Platform.environment['CRAFTNOTE_CLIENT_ID'] ?? '').trim();
+
+  if (apiKey.isEmpty || clientId.isEmpty) {
+    final secretsFile = File('craftnote_secrets.json');
+    if (secretsFile.existsSync()) {
+      try {
+        final decoded =
+            jsonDecode(await secretsFile.readAsString()) as Map<String, dynamic>;
+        if (apiKey.isEmpty) {
+          apiKey = (decoded['CRAFTNOTE_API_KEY'] ?? '').toString().trim();
+        }
+        if (clientId.isEmpty) {
+          clientId = (decoded['CRAFTNOTE_CLIENT_ID'] ?? '').toString().trim();
+        }
+      } catch (e) {
+        stderr.writeln('Warnung: craftnote_secrets.json konnte nicht gelesen werden: $e');
+      }
+    }
+  }
+
+  if (apiKey.isEmpty ||
+      clientId.isEmpty ||
+      apiKey.startsWith('REPLACE_WITH_') ||
+      clientId.startsWith('REPLACE_WITH_')) {
+    stderr.writeln(
+      'FEHLER: CRAFTNOTE_API_KEY und CRAFTNOTE_CLIENT_ID sind nicht gesetzt.\n'
+      'Bitte als Umgebungsvariablen setzen oder in lokaler (gitignored) craftnote_secrets.json hinterlegen.',
+    );
+    exitCode = 1;
+    return;
+  }
+
   final baseUrl = (Platform.environment['CRAFTNOTE_BASE_URL'] ??
           'https://europe-west1-craftnote-live.cloudfunctions.net/api/v1')
       .replaceAll(RegExp(r'/+$'), '');
+
+  final maskedKey = apiKey.length > 8
+      ? '${apiKey.substring(0, 4)}...${apiKey.substring(apiKey.length - 4)}'
+      : '***';
 
   stdout.writeln(
       '========================================================================================================');
@@ -18,8 +50,7 @@ Future<void> main(List<String> rawArgs) async {
       '========================================================================================================');
   stdout.writeln('API Base URL:  $baseUrl');
   stdout.writeln('Client-ID:     $clientId');
-  stdout.writeln(
-      'API-Key:       ${apiKey.substring(0, 4)}...${apiKey.substring(apiKey.length - 4)}');
+  stdout.writeln('API-Key:       $maskedKey');
   stdout.writeln(
       '--------------------------------------------------------------------------------------------------------\n');
 
@@ -308,7 +339,7 @@ Future<void> main(List<String> rawArgs) async {
       displayProjects.length > (limitDetailCount ?? 10) &&
       !forceDetails) {
     stdout.writeln(
-        '💡 Hinweis: $displayProjects.length Projekte gefunden. Um alle Parameter-Antworten anzuzeigen, füge "--details" oder z. B. "--limit=5" hinzu.');
+        '💡 Hinweis: ${displayProjects.length} Projekte gefunden. Um alle Parameter-Antworten anzuzeigen, füge "--details" oder z. B. "--limit=5" hinzu.');
     stdout.writeln(
         '   Beispiel: dart run tool/list_craftnote_projects.dart "$filterQuery" --details\n');
   } else if (!forceDetails && !showFirstOnly) {

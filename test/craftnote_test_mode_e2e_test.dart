@@ -123,9 +123,9 @@ void main() {
       expect(res.message, contains(CraftnoteCredentialsService.testProjectOrderNumber));
 
       final updated = await DatabaseService.getInspectionById(10);
-      expect(updated?['craftnoteProjectId'],
-          equals(CraftnoteCredentialsService.testProjectId));
-      expect(updated?['craftnoteSyncStatus'], equals('synced'));
+      // Test Mode sandbox upload must never overwrite Master DB production bindings
+      expect(updated?['craftnoteProjectId'], isNull);
+      expect(updated?['craftnoteSyncStatus'], equals('none'));
     });
 
     test(
@@ -186,10 +186,10 @@ void main() {
       expect(directRes.message, contains('Testmodus aktiv'));
 
       expect(await LocalDatabaseService.getPendingCraftnoteUploads(), isEmpty);
+      // Test Mode sandbox upload must never overwrite Local DB production sync status/projectId
       final synced = await LocalDatabaseService.getInspectionById(20);
-      expect(synced?['craftnoteSyncStatus'], equals('synced'));
-      expect(synced?['craftnoteProjectId'],
-          equals(CraftnoteCredentialsService.testProjectId));
+      expect(synced?['craftnoteSyncStatus'], equals('downloaded'));
+      expect(synced?['craftnoteProjectId'], isNull);
     });
 
     test(

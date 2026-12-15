@@ -27,19 +27,34 @@ class CraftnoteApiException implements Exception {
 /// Service implementing the Craftnote REST API client (v1 OpenAPI specification).
 class CraftnoteApiService {
   final http.Client _client;
+  final bool _ownsClient;
   final String? _explicitApiKey;
   final String? _explicitClientId;
   final String? _explicitBaseUrl;
+  final bool? _explicitMockMode;
 
   CraftnoteApiService({
     http.Client? client,
     String? apiKey,
     String? clientId,
     String? baseUrl,
+    bool? mockMode,
   })  : _client = client ?? http.Client(),
+        _ownsClient = client == null,
         _explicitApiKey = apiKey,
         _explicitClientId = clientId,
-        _explicitBaseUrl = baseUrl;
+        _explicitBaseUrl = baseUrl,
+        _explicitMockMode = mockMode;
+
+  bool get _isMockMode =>
+      _explicitMockMode ?? CraftnoteCredentialsService.isMockMode;
+
+  /// Releases the underlying HTTP client if owned by this instance.
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
 
   String get _apiKey => _explicitApiKey ?? CraftnoteCredentialsService.apiKey;
   String get _clientId =>
@@ -106,10 +121,12 @@ class CraftnoteApiService {
     }
   }
 
-  /// Validates whether device currently has general Internet access
+  /// Validates whether device currently has general Internet access to the configured host
   Future<bool> checkInternetConnection() async {
     try {
-      final res = await InternetAddress.lookup('craftnote.de')
+      final parsedHost = Uri.tryParse(_baseUrl)?.host.trim() ?? '';
+      final lookupHost = parsedHost.isNotEmpty ? parsedHost : 'craftnote.de';
+      final res = await InternetAddress.lookup(lookupHost)
           .timeout(const Duration(seconds: 4));
       return res.isNotEmpty && res[0].rawAddress.isNotEmpty;
     } catch (_) {
@@ -120,8 +137,8 @@ class CraftnoteApiService {
   /// Verifies API Key authentication and returns the current user profile.
   /// Calls GET /company/members/me
   Future<CraftnoteMember> getMe() async {
-    if (CraftnoteCredentialsService.isMockMode) {
-      print('[CraftnoteApi] (Mock) GET /company/members/me');
+    if (_isMockMode) {
+      if (kDebugMode) print('[CraftnoteApi] (Mock) GET /company/members/me');
       return const CraftnoteMember(
         id: 'MOCK-USER-001',
         name: 'Max',
@@ -161,7 +178,7 @@ class CraftnoteApiService {
         );
       }
     } catch (e) {
-      if (e is! CraftnoteApiException) {
+      if (e is! CraftnoteApiException && kDebugMode) {
         print('[CraftnoteApi] ❌ Connection error on GET $uri: $e');
       }
       rethrow;
@@ -179,7 +196,7 @@ class CraftnoteApiService {
     String? status,
     String? startAfter,
   }) async {
-    if (CraftnoteCredentialsService.isMockMode) {
+    if (_isMockMode) {
       final mockProjects = [
         const CraftnoteProject(
           id: CraftnoteCredentialsService.testProjectId,
@@ -322,7 +339,7 @@ class CraftnoteApiService {
         );
       }
     } catch (e) {
-      if (e is! CraftnoteApiException) {
+      if (e is! CraftnoteApiException && kDebugMode) {
         print('[CraftnoteApi] ❌ Connection error on GET $uri: $e');
       }
       rethrow;
@@ -347,6 +364,21 @@ class CraftnoteApiService {
 
     final isArchiveStatus = status == 'archived' || status == 'archive';
 
+    void sortExactFirst(List<CraftnoteProject> list) {
+      final ordLow = cleanOrder.toLowerCase();
+      final qLow = cleanQuery.toLowerCase();
+      int rank(CraftnoteProject p) {
+        final pOrd = p.orderNumber.trim().toLowerCase();
+        final pId = p.id.trim().toLowerCase();
+        if (ordLow.isNotEmpty && pOrd == ordLow) return 0;
+        if (qLow.isNotEmpty && (pOrd == qLow || pId == qLow)) return 1;
+        if (ordLow.isNotEmpty && pOrd.contains(ordLow)) return 2;
+        return 3;
+      }
+
+      list.sort((a, b) => rank(a).compareTo(rank(b)));
+    }
+
     // Direct UUID match check
     final uuidRegex = RegExp(
         r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
@@ -359,12 +391,12 @@ class CraftnoteApiService {
       } catch (_) {}
     }
 
-    if (CraftnoteCredentialsService.isMockMode) {
+    if (_isMockMode) {
       final all = await getProjects(status: status);
       final qLower = cleanQuery.toLowerCase();
       final ordLower = cleanOrder.toLowerCase();
       final nameLower = cleanName.toLowerCase();
-      return all.where((p) {
+      final mockMatches = all.where((p) {
         final matchOrd = ordLower.isNotEmpty &&
             p.orderNumber.toLowerCase().contains(ordLower);
         final matchName =
@@ -375,10 +407,14 @@ class CraftnoteApiService {
                 p.id.toLowerCase() == qLower);
         return matchOrd || matchName || matchQuery;
       }).toList();
+      sortExactFirst(mockMatches);
+      return mockMatches;
     }
 
-    print(
-        '[CraftnoteApi] 🔍 Searching projects in Craftnote: orderNumber="$cleanOrder", name="$cleanName", query="$cleanQuery", status="${status ?? 'all'}" (maxPages: $maxPages, pageSize: $pageSize)...');
+    if (kDebugMode) {
+      print(
+          '[CraftnoteApi] 🔍 Searching projects in Craftnote: orderNumber="$cleanOrder", name="$cleanName", query="$cleanQuery", status="${status ?? 'all'}" (maxPages: $maxPages, pageSize: $pageSize)...');
+    }
 
     final ordLower = cleanOrder.toLowerCase();
     final nameLower = cleanName.toLowerCase();
@@ -415,8 +451,11 @@ class CraftnoteApiService {
       // If we found an exact match for orderNumber, we can stop early
       if (ordLower.isNotEmpty &&
           matches.any((p) => p.orderNumber.toLowerCase() == ordLower)) {
-        print(
-            '[CraftnoteApi] 🎯 Exact match for orderNumber "$cleanOrder" found at offset $offset: "${matches.first.name}" (ID: ${matches.first.id})');
+        sortExactFirst(matches);
+        if (kDebugMode) {
+          print(
+              '[CraftnoteApi] 🎯 Exact match for orderNumber "$cleanOrder" found at offset $offset: "${matches.first.name}" (ID: ${matches.first.id})');
+        }
         break;
       }
 
@@ -424,8 +463,11 @@ class CraftnoteApiService {
       offset += pageProjects.length;
     }
 
-    print(
-        '[CraftnoteApi] 🔍 Project search finished. Found ${matches.length} matching project(s).');
+    sortExactFirst(matches);
+    if (kDebugMode) {
+      print(
+          '[CraftnoteApi] 🔍 Project search finished. Found ${matches.length} matching project(s).');
+    }
     return matches;
   }
 
@@ -492,7 +534,7 @@ class CraftnoteApiService {
   /// Retrieves a single project by UUID.
   /// Calls GET /projects/{projectId}
   Future<CraftnoteProject> getProjectById(String projectId) async {
-    if (CraftnoteCredentialsService.isMockMode) {
+    if (_isMockMode) {
       final projects = await getProjects();
       return projects.firstWhere(
         (p) => p.id == projectId,
@@ -503,7 +545,8 @@ class CraftnoteApiService {
       );
     }
 
-    final uri = Uri.parse('$_baseUrl/projects/$projectId');
+    final encodedProjectId = Uri.encodeComponent(projectId.trim());
+    final uri = Uri.parse('$_baseUrl/projects/$encodedProjectId');
     _logRequest('GET', uri);
     final sw = Stopwatch()..start();
 
@@ -527,7 +570,7 @@ class CraftnoteApiService {
         );
       }
     } catch (e) {
-      if (e is! CraftnoteApiException) {
+      if (e is! CraftnoteApiException && kDebugMode) {
         print('[CraftnoteApi] ❌ Connection error on GET $uri: $e');
       }
       rethrow;
@@ -537,7 +580,7 @@ class CraftnoteApiService {
   /// Queries all files attached to a project.
   /// Calls GET /projects/{projectId}/files
   Future<List<CraftnoteFile>> getProjectFiles(String projectId) async {
-    if (CraftnoteCredentialsService.isMockMode) {
+    if (_isMockMode) {
       if (projectId.contains('EMPTY')) return [];
       return [
         const CraftnoteFile(
@@ -590,10 +633,11 @@ class CraftnoteApiService {
     final List<CraftnoteFile> allFiles = [];
     final Set<String> seenIds = {};
 
+    final encodedProjectId = Uri.encodeComponent(projectId.trim());
     for (int page = 0; page < maxPages; page++) {
       final offset = page * pageSize;
       final uri = Uri.parse(
-        '$_baseUrl/projects/$projectId/files?limit=$pageSize&offset=$offset',
+        '$_baseUrl/projects/$encodedProjectId/files?limit=$pageSize&offset=$offset',
       );
       _logRequest('GET', uri);
       final sw = Stopwatch()..start();
@@ -643,7 +687,7 @@ class CraftnoteApiService {
           );
         }
       } catch (e) {
-        if (e is! CraftnoteApiException) {
+        if (e is! CraftnoteApiException && kDebugMode) {
           print('[CraftnoteApi] ❌ Connection error on GET $uri: $e');
         }
         rethrow;
@@ -659,9 +703,11 @@ class CraftnoteApiService {
     final targetFile = File(targetFilePath);
     await targetFile.parent.create(recursive: true);
 
-    if (CraftnoteCredentialsService.isMockMode) {
-      print(
-          '[CraftnoteApi] (Mock) downloadFile for $fileId -> $targetFilePath');
+    if (_isMockMode) {
+      if (kDebugMode) {
+        print(
+            '[CraftnoteApi] (Mock) downloadFile for $fileId -> $targetFilePath');
+      }
       if (targetFilePath.toLowerCase().endsWith('.db')) {
         try {
           // Generate valid SQLite package for realistic mock testing
@@ -701,7 +747,8 @@ class CraftnoteApiService {
       return targetFile;
     }
 
-    final uri = Uri.parse('$_baseUrl/files/$fileId?download=true');
+    final encodedFileId = Uri.encodeComponent(fileId.trim());
+    final uri = Uri.parse('$_baseUrl/files/$encodedFileId?download=true');
     _logRequest('GET', uri);
     final sw = Stopwatch()..start();
 
@@ -726,19 +773,25 @@ class CraftnoteApiService {
             await _client.send(request).timeout(const Duration(seconds: 60));
         final code = resp.statusCode;
         final location = resp.headers['location'];
-        if ((code == 301 ||
+        final isRedirect = (code == 301 ||
                 code == 302 ||
                 code == 303 ||
                 code == 307 ||
                 code == 308) &&
             location != null &&
-            location.trim().isNotEmpty &&
-            redirectCount < maxRedirects) {
+            location.trim().isNotEmpty;
+        if (isRedirect) {
           try {
             await resp.stream
                 .drain<void>()
                 .timeout(const Duration(seconds: 15));
           } catch (_) {}
+          if (redirectCount >= maxRedirects) {
+            throw CraftnoteApiException(
+              'Zu viele Weiterleitungen beim Dateidownload für $fileId.',
+              statusCode: code,
+            );
+          }
           currentUri = currentUri.resolve(location.trim());
           continue;
         }
@@ -755,18 +808,17 @@ class CraftnoteApiService {
 
       if (streamedResponse.statusCode == 200) {
         final sink = targetFile.openWrite();
-        bool piped = false;
         try {
-          await streamedResponse.stream
-              .pipe(sink)
-              .timeout(const Duration(seconds: 120));
-          piped = true;
-        } catch (e) {
-          if (!piped) {
-            try {
-              await sink.close();
-            } catch (_) {}
+          await for (final chunk in streamedResponse.stream
+              .timeout(const Duration(seconds: 120))) {
+            sink.add(chunk);
           }
+          await sink.flush();
+          await sink.close();
+        } catch (e) {
+          try {
+            await sink.close();
+          } catch (_) {}
           try {
             if (await targetFile.exists()) {
               await targetFile.delete();
@@ -817,9 +869,11 @@ class CraftnoteApiService {
 
     final fileSize = await file.length();
 
-    if (CraftnoteCredentialsService.isMockMode) {
-      print(
-          '[CraftnoteApi] (Mock) uploadFile $fileName ($fileSize bytes) to project $projectId (folderId: $folderId)');
+    if (_isMockMode) {
+      if (kDebugMode) {
+        print(
+            '[CraftnoteApi] (Mock) uploadFile $fileName ($fileSize bytes) to project $projectId (folderId: $folderId)');
+      }
       return CraftnoteFile(
         id: 'CN-FILE-UPLOADED-${DateTime.now().millisecondsSinceEpoch}',
         name: fileName,
@@ -830,7 +884,8 @@ class CraftnoteApiService {
       );
     }
 
-    final uri = Uri.parse('$_baseUrl/projects/$projectId/files');
+    final encodedProjectId = Uri.encodeComponent(projectId.trim());
+    final uri = Uri.parse('$_baseUrl/projects/$encodedProjectId/files');
     _logRequest('POST', uri,
         body:
             'Multipart payload: fileName="$fileName", size=$fileSize bytes, folderId="$folderId", localPath="${file.path}"');
@@ -864,8 +919,10 @@ class CraftnoteApiService {
       if (streamedResponse.statusCode == 200 ||
           streamedResponse.statusCode == 201) {
         final map = jsonDecode(responseBody) as Map<String, dynamic>;
-        print(
-            '[CraftnoteApi] 📤 Upload completed successfully for "$fileName" to project $projectId.');
+        if (kDebugMode) {
+          print(
+              '[CraftnoteApi] 📤 Upload completed successfully for "$fileName" to project $projectId.');
+        }
         return CraftnoteFile.fromJson(map);
       } else {
         throw CraftnoteApiException(
@@ -875,7 +932,7 @@ class CraftnoteApiService {
         );
       }
     } catch (e) {
-      if (e is! CraftnoteApiException) {
+      if (e is! CraftnoteApiException && kDebugMode) {
         print('[CraftnoteApi] ❌ Connection error on POST $uri: $e');
       }
       rethrow;
@@ -885,13 +942,16 @@ class CraftnoteApiService {
   /// Posts a status notification or chat message into the project feed.
   /// Calls POST /projects/{projectId}/messages
   Future<void> postMessage(String projectId, String message) async {
-    if (CraftnoteCredentialsService.isMockMode) {
-      print(
-          '[CraftnoteApi] (Mock) postMessage to project $projectId: $message');
+    if (_isMockMode) {
+      if (kDebugMode) {
+        print(
+            '[CraftnoteApi] (Mock) postMessage to project $projectId: $message');
+      }
       return;
     }
 
-    final uri = Uri.parse('$_baseUrl/projects/$projectId/messages');
+    final encodedProjectId = Uri.encodeComponent(projectId.trim());
+    final uri = Uri.parse('$_baseUrl/projects/$encodedProjectId/messages');
     final body = jsonEncode({'content': message});
 
     final headers = Map<String, String>.from(_headers);
@@ -916,7 +976,7 @@ class CraftnoteApiService {
         );
       }
     } catch (e) {
-      if (e is! CraftnoteApiException) {
+      if (e is! CraftnoteApiException && kDebugMode) {
         print('[CraftnoteApi] ❌ Connection error on POST $uri: $e');
       }
       rethrow;

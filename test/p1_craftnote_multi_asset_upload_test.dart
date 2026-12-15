@@ -96,10 +96,10 @@ void main() {
 
       expect(result.success, isTrue, reason: result.message);
       expect(result.isQueuedOffline, isFalse);
+      // In Test Mode, local DB production sync status/projectId must NOT be overwritten
       final updated = await LocalDatabaseService.getInspectionById(winInspId);
-      expect(updated?['craftnoteSyncStatus'], equals('synced'));
-      expect(updated?['craftnoteProjectId'],
-          equals(CraftnoteCredentialsService.testProjectId));
+      expect(updated?['craftnoteSyncStatus'], equals('none'));
+      expect(updated?['craftnoteProjectId'], isNull);
     });
 
     test('uploads an RWA-only inspection from Local DB (online and offline queue)',

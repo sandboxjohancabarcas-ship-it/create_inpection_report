@@ -59,7 +59,13 @@ class _CraftnoteTestModeSwitchState extends State<CraftnoteTestModeSwitch> {
 
   @override
   Widget build(BuildContext context) {
-    final isTest = CraftnoteCredentialsService.isTestMode;
+    return ValueListenableBuilder<bool>(
+      valueListenable: CraftnoteCredentialsService.testModeNotifier,
+      builder: (context, isTest, _) => _buildSwitch(context, isTest),
+    );
+  }
+
+  Widget _buildSwitch(BuildContext context, bool isTest) {
 
     if (widget.compact) {
       return Container(

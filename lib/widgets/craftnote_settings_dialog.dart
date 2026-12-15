@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:wartungstool/services/craftnote_api_service.dart';
 import 'package:wartungstool/services/craftnote_credentials_service.dart';
@@ -59,24 +60,27 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
       _testStatusMessage = null;
     });
 
+    final tempService = CraftnoteApiService(
+      baseUrl: _baseUrlController.text.trim(),
+      mockMode: _isMockMode,
+    );
     try {
-      final tempService = CraftnoteApiService(
-        baseUrl: _baseUrlController.text.trim(),
-      );
-
       final member = await tempService.getMe();
+      if (!mounted) return;
       setState(() {
         _testSuccess = true;
         _testStatusMessage =
             'Verbindung erfolgreich!\nAngemeldet als: ${member.displayName} (${member.email})';
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _testSuccess = false;
         _testStatusMessage = 'Verbindungstest fehlgeschlagen:\n$e';
       });
     } finally {
-      setState(() => _isTesting = false);
+      tempService.close();
+      if (mounted) setState(() => _isTesting = false);
     }
   }
 
@@ -182,35 +186,37 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
                   ),
                 ),
 
-                // Mock Mode Switch
-                Card(
-                  elevation: 0,
-                  color:
-                      _isMockMode ? Colors.blue.shade50 : Colors.grey.shade100,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    side: BorderSide(
-                      color: _isMockMode
-                          ? Colors.blue.shade300
-                          : Colors.grey.shade300,
+                // Mock Mode Switch (Debug builds only — never expose mock adapter in Release)
+                if (kDebugMode) ...[
+                  Card(
+                    elevation: 0,
+                    color:
+                        _isMockMode ? Colors.blue.shade50 : Colors.grey.shade100,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: BorderSide(
+                        color: _isMockMode
+                            ? Colors.blue.shade300
+                            : Colors.grey.shade300,
+                      ),
+                    ),
+                    child: SwitchListTile(
+                      title: const Text('Mock-Adapter aktivieren (Offline-Demo)',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 14)),
+                      subtitle: const Text(
+                        'Simuliert Antworten der Craftnote API (Projekte, Dokumente & Uploads) ohne Netzwerkzugriff.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      value: _isMockMode,
+                      activeThumbColor: Colors.blue.shade700,
+                      onChanged: (val) {
+                        setState(() => _isMockMode = val);
+                      },
                     ),
                   ),
-                  child: SwitchListTile(
-                    title: const Text('Mock-Adapter aktivieren (Offline-Demo)',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14)),
-                    subtitle: const Text(
-                      'Simuliert Antworten der Craftnote API (Projekte, Dokumente & Uploads) ohne Netzwerkzugriff.',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                    value: _isMockMode,
-                    activeThumbColor: Colors.blue.shade700,
-                    onChanged: (val) {
-                      setState(() => _isMockMode = val);
-                    },
-                  ),
-                ),
-                const SizedBox(height: 16),
+                  const SizedBox(height: 16),
+                ],
 
                 // Base URL
                 TextFormField(
@@ -221,26 +227,15 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
                     border: OutlineInputBorder(),
                   ),
                   validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
+                    final trimmed = val?.trim() ?? '';
+                    if (trimmed.isEmpty) {
                       return 'Bitte geben Sie die API Base-URL ein.';
                     }
-                    if (!val.startsWith('http://') &&
-                        !val.startsWith('https://')) {
-                      return 'URL muss mit http:// oder https:// beginnen.';
+                    if (!trimmed.startsWith('https://')) {
+                      return 'URL muss aus Sicherheitsgründen mit https:// beginnen.';
                     }
                     return null;
                   },
-                ),
-                const SizedBox(height: 12),
-
-                // Target Folder
-                TextFormField(
-                  controller: _folderController,
-                  decoration: const InputDecoration(
-                    labelText: 'Standard-Zielordner in Craftnote',
-                    hintText: 'Wartungslisten',
-                    border: OutlineInputBorder(),
-                  ),
                 ),
                 const SizedBox(height: 14),
 
@@ -279,7 +274,39 @@ class _CraftnoteSettingsDialogState extends State<CraftnoteSettingsDialog> {
                     ),
                     value: _isTestMode,
                     activeThumbColor: Colors.blue.shade700,
-                    onChanged: (val) => setState(() => _isTestMode = val),
+                    onChanged: (val) async {
+                      if (!val && _isTestMode) {
+                        final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text(
+                                    'In den Produktiv-Modus wechseln?'),
+                                content: const Text(
+                                  'ACHTUNG: Im Produktiv-Modus werden Wartungslisten (.db) und Fotos direkt in echte Craftnote-Kundenprojekte hochgeladen.\n\n'
+                                  'Möchten Sie den Test-Modus (Sandbox) wirklich deaktivieren?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Abbrechen'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.red.shade700,
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    child: const Text(
+                                        'Produktiv-Modus aktivieren'),
+                                  ),
+                                ],
+                              ),
+                            ) ??
+                            false;
+                        if (!confirmed || !mounted) return;
+                      }
+                      setState(() => _isTestMode = val);
+                    },
                   ),
                 ),
                 const SizedBox(height: 16),

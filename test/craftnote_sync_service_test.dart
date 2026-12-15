@@ -79,6 +79,7 @@ void main() {
     });
 
     test('completeAndUploadFromLocalDb enqueues task into offline queue when device is offline', () async {
+      CraftnoteCredentialsService.setTestMode(false);
       syncService.overrideOnlineStatus = false;
 
       // 1. Insert local door & inspection with linked Craftnote project
@@ -130,6 +131,7 @@ void main() {
     });
 
     test('completeAndUploadFromLocalDb uploads directly when device is online', () async {
+      CraftnoteCredentialsService.setTestMode(false);
       syncService.overrideOnlineStatus = true;
 
       // 1. Insert local door & inspection
@@ -177,6 +179,7 @@ void main() {
     });
 
     test('processPendingUploadQueue processes offline queued items when connection restores', () async {
+      CraftnoteCredentialsService.setTestMode(false);
       // 1. Manually enqueue an offline item
       final tempDocDir = Directory.systemTemp.createTempSync('queue_test_');
       final dummyPkgFile = File('${tempDocDir.path}/test_pkg.db');
@@ -210,6 +213,7 @@ void main() {
     });
 
     test('exportInspectionFromMasterDb creates package and updates Master DB status', () async {
+      CraftnoteCredentialsService.setTestMode(false);
       syncService.overrideOnlineStatus = true;
 
       // 1. Insert door and inspection in Master DB
@@ -394,9 +398,9 @@ void main() {
       );
 
       expect(result.success, isTrue);
-      // Verify that Master DB stored the redirect to testProjectId to avoid production writes
+      // Test Mode must redirect to sandbox WITHOUT poisoning Master DB craftnoteProjectId
       final updated = await DatabaseService.getInspectionById(903);
-      expect(updated?['craftnoteProjectId'], CraftnoteCredentialsService.testProjectId);
+      expect(updated?['craftnoteProjectId'], isNull);
       expect(result.message, contains('Sandbox-Testprojekt'));
     });
 
@@ -523,10 +527,10 @@ void main() {
       // Photo uploaded to Fotomaterial
       expect(result.uploadedPhotos, 1);
 
-      // Local DB updated to test project ID in test mode
+      // Test Mode sandbox upload must NOT overwrite Local DB production sync status or projectId
       final updatedInsp = await LocalDatabaseService.getInspectionById(205);
-      expect(updatedInsp?['craftnoteSyncStatus'], 'synced');
-      expect(updatedInsp?['craftnoteProjectId'], CraftnoteCredentialsService.testProjectId);
+      expect(updatedInsp?['craftnoteSyncStatus'], 'inProgress');
+      expect(updatedInsp?['craftnoteProjectId'], isNull);
     });
 
     test('completeAndUploadFromLocalDb in production mode uploads directly to found project ID', () async {
@@ -756,6 +760,19 @@ void main() {
                   'type': 'FOLDER',
                 },
               ],
+            }),
+            200,
+          );
+        }
+
+        if (request.method == 'GET' &&
+            request.url.path.endsWith('/projects/$resolvedUuid')) {
+          return http.Response(
+            jsonEncode({
+              'id': resolvedUuid,
+              'name': 'Resolved Project',
+              'orderNumber': '26-15686-AB',
+              'archived': false,
             }),
             200,
           );

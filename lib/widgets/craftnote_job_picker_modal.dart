@@ -49,6 +49,7 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
 
   CraftnoteProject? _foundProject;
   List<CraftnoteFile> _availablePackages = [];
+  Map<String, String> _folderNameById = {};
 
   bool _isSearching = false;
   bool _isImporting = false;
@@ -137,6 +138,7 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
       );
 
       // Requirement: If project is archived, ONLY display message that it is archived and cannot be processed
+      if (!mounted) return;
       if (searchResult.isArchived) {
         setState(() {
           _errorMessage = searchResult.errorMessage ??
@@ -158,6 +160,7 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
         } catch (_) {}
       }
 
+      if (!mounted) return;
       if (matchedProject == null) {
         setState(() {
           _errorMessage = 'Kein Craftnote-Projekt mit Auftragsnummer "$rawInput" gefunden.\n'
@@ -181,10 +184,11 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
         mustContainWord: widget.isManagerMode ? 'ergebnis' : null,
         excludeWord: widget.isManagerMode ? null : 'ergebnis',
       );
+      if (!mounted) return;
 
       // In Test Mode: The inspector upload was redirected to the sandbox test project.
       // If no package was found in the matched production project, also search the Sandbox Test Project
-      // for packages matching the requested Auftragsnummer!
+      // for packages matching the matched project's orderNumber (falling back to cleanInput).
       if (CraftnoteCredentialsService.isTestMode &&
           matchedProject.id != CraftnoteCredentialsService.testProjectId &&
           packages.isEmpty) {
@@ -194,21 +198,26 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
             mustContainWord: widget.isManagerMode ? 'ergebnis' : null,
             excludeWord: widget.isManagerMode ? null : 'ergebnis',
           );
+          final filterToken = matchedProject.orderNumber.trim().isNotEmpty
+              ? matchedProject.orderNumber.trim().toLowerCase()
+              : cleanInput.toLowerCase();
           final matchingTestPackages = testProjectPackages.where((p) {
             final name = p.name.toLowerCase();
-            return name.contains(cleanInput.toLowerCase());
+            return name.contains(filterToken);
           }).toList();
 
           if (matchingTestPackages.isNotEmpty) {
             packages = matchingTestPackages;
             final testProj = await _apiService.getProjectById(CraftnoteCredentialsService.testProjectId);
+            if (!mounted) return;
             matchedProject = testProj;
             _foundProject = testProj;
-            _statusMessage = '🛡️ Test-Modus: Prüfergebnis für #$cleanInput im Sandbox-Testprojekt gefunden.';
+            _statusMessage = '🛡️ Test-Modus: Prüfergebnis für #$filterToken im Sandbox-Testprojekt gefunden.';
           }
         } catch (_) {}
       }
 
+      if (!mounted) return;
       // If matchedProject is the test project and user typed a specific order number, filter by it
       if (matchedProject != null &&
           matchedProject.id == CraftnoteCredentialsService.testProjectId &&
@@ -233,6 +242,19 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
         return;
       }
 
+      // Resolve actual folder names for package display
+      final Map<String, String> folderMap = {};
+      try {
+        final allProjFiles = await _apiService.getProjectFiles(matchedProject!.id);
+        for (final f in allProjFiles) {
+          if (f.isFolder && f.id.isNotEmpty) {
+            folderMap[f.id] = f.name;
+          }
+        }
+      } catch (_) {}
+      if (!mounted) return;
+      _folderNameById = folderMap;
+
       if (packages.length == 1) {
         // Exactly one package: auto-execute download and import
         await _executeImport(matchedProject!, packages.first);
@@ -244,9 +266,11 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
         });
       }
     } catch (e) {
-      setState(() {
-        _errorMessage = 'Fehler beim Suchen des Projekts in Craftnote:\n$e';
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Fehler beim Suchen des Projekts in Craftnote:\n$e';
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -353,8 +377,10 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
     final theme = Theme.of(context);
     final isTestMode = CraftnoteCredentialsService.isTestMode;
 
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    return PopScope(
+      canPop: !_isSearching && !_isImporting,
+      child: Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 580, maxHeight: 680),
         child: Padding(
@@ -672,7 +698,9 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
                                 dense: true,
                                 leading: Icon(Icons.storage, color: Colors.green.shade700),
                                 title: Text(file.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                                subtitle: Text('Größe: ${file.formattedSize} • Ordner: Wartungslisten'),
+                                subtitle: Text(
+                                  'Größe: ${file.formattedSize} • Ordner: ${(file.folderId != null && _folderNameById.containsKey(file.folderId)) ? _folderNameById[file.folderId]! : "Projekt-Stammordner"}',
+                                ),
                                 trailing: ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.green.shade700,
@@ -713,6 +741,7 @@ class _CraftnoteJobPickerModalState extends State<CraftnoteJobPickerModal> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

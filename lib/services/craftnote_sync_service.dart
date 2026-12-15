@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:wartungstool/models/models.dart';
@@ -43,6 +45,7 @@ class CraftnotePhotoSyncResult {
   final int totalFound;
   final int uploadedCount;
   final int skippedCount;
+  final int failedCount;
   final List<String> uploadedFiles;
   final List<String> skippedFiles;
 
@@ -50,6 +53,7 @@ class CraftnotePhotoSyncResult {
     required this.totalFound,
     required this.uploadedCount,
     required this.skippedCount,
+    this.failedCount = 0,
     this.uploadedFiles = const [],
     this.skippedFiles = const [],
   });
@@ -57,6 +61,7 @@ class CraftnotePhotoSyncResult {
   int get totalPhotos => totalFound;
   int get uploadedPhotos => uploadedCount;
   int get skippedPhotos => skippedCount;
+  int get failedPhotos => failedCount;
   List<String> get uploadedFileNames => uploadedFiles;
   List<String> get skippedFileNames => skippedFiles;
 }
@@ -73,6 +78,7 @@ class CraftnoteSyncResult {
   final int totalPhotos;
   final int uploadedPhotos;
   final int skippedPhotos;
+  final int failedPhotos;
   final String? wartungslistenFolderId;
   final String? fotomaterialFolderId;
 
@@ -87,6 +93,7 @@ class CraftnoteSyncResult {
     this.totalPhotos = 0,
     this.uploadedPhotos = 0,
     this.skippedPhotos = 0,
+    this.failedPhotos = 0,
     this.wartungslistenFolderId,
     this.fotomaterialFolderId,
   });
@@ -175,37 +182,94 @@ class CraftnoteSyncService {
     return await apiService.checkInternetConnection();
   }
 
-  /// Resolves the standard folders "Wartungslisten" and "Fotomaterial" for a given Craftnote project.
-  Future<CraftnoteProjectStandardFolders> resolveProjectStandardFolders(
-      String projectId) async {
+  static bool _isPermanentClientError(Object error) {
+    if (error is CraftnoteApiException) {
+      return const {400, 401, 403, 404, 413, 422}.contains(error.statusCode);
+    }
+    return false;
+  }
+
+  static Future<void> _deleteTempFileQuietly(String? filePath) async {
+    if (filePath == null || filePath.trim().isEmpty) return;
     try {
-      final files = await apiService.getProjectFiles(projectId);
+      final f = File(filePath);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  static String _formatImportCountSummary(ImportReport report) {
+    final asset = report.effectiveAssetType;
+    if (asset == 'window') {
+      return '${report.newWindowsCount} Fenster neu, ${report.updatedWindowsCount} aktualisiert';
+    }
+    if (asset == 'rwa') {
+      return '${report.newRwaCount} RWA-Anlage(n) neu, ${report.updatedRwaCount} aktualisiert';
+    }
+    if (asset == 'mixed') {
+      final parts = <String>[];
+      if (report.newDoorsCount + report.updatedDoorsCount > 0) {
+        parts.add(
+            '${report.newDoorsCount} Türen neu / ${report.updatedDoorsCount} akt.');
+      }
+      if (report.newWindowsCount + report.updatedWindowsCount > 0) {
+        parts.add(
+            '${report.newWindowsCount} Fenster neu / ${report.updatedWindowsCount} akt.');
+      }
+      if (report.newRwaCount + report.updatedRwaCount > 0) {
+        parts.add(
+            '${report.newRwaCount} RWA neu / ${report.updatedRwaCount} akt.');
+      }
+      if (parts.isNotEmpty) return parts.join(', ');
+    }
+    return '${report.newDoorsCount} Türen neu, ${report.updatedDoorsCount} aktualisiert';
+  }
+
+  /// Resolves the standard folders "Wartungslisten" and "Fotomaterial" for a given Craftnote project.
+  /// Rethrows authentication/network errors instead of silently falling back to project root.
+  Future<CraftnoteProjectStandardFolders> resolveProjectStandardFolders(
+    String projectId, {
+    List<CraftnoteFile>? preloadedFiles,
+  }) async {
+    try {
+      final files = preloadedFiles ?? await apiService.getProjectFiles(projectId);
       final folders = files.where((f) => f.isFolder).toList();
 
       final folderMap = {for (final f in folders) f.id: f};
       String buildPath(CraftnoteFile f) {
         final segments = <String>[f.name];
+        final visited = <String>{f.id};
         var curr = f;
-        while (curr.folderId != null && folderMap.containsKey(curr.folderId)) {
+        while (curr.folderId != null &&
+            folderMap.containsKey(curr.folderId) &&
+            visited.add(curr.folderId!)) {
           curr = folderMap[curr.folderId]!;
           segments.insert(0, curr.name);
         }
         return segments.join(' / ');
       }
 
-      CraftnoteFile? wartungslistenFolder;
-      CraftnoteFile? fotomaterialFolder;
+      CraftnoteFile? wartungslistenExact;
+      CraftnoteFile? wartungslistenPartial;
+      CraftnoteFile? fotomaterialExact;
+      CraftnoteFile? fotomaterialPartial;
 
       for (final f in folders) {
         final lower = f.name.trim().toLowerCase();
-        if (lower == 'wartungslisten' || lower.contains('wartungsliste')) {
-          wartungslistenFolder = f;
-        } else if (lower == 'fotomaterial' ||
-            lower.contains('fotomaterial') ||
-            lower == 'fotos') {
-          fotomaterialFolder = f;
+        if (lower == 'wartungslisten') {
+          wartungslistenExact ??= f;
+        } else if (lower.contains('wartungsliste')) {
+          wartungslistenPartial ??= f;
+        } else if (lower == 'fotomaterial') {
+          fotomaterialExact ??= f;
+        } else if (lower.contains('fotomaterial') || lower == 'fotos') {
+          fotomaterialPartial ??= f;
         }
       }
+
+      final wartungslistenFolder = wartungslistenExact ?? wartungslistenPartial;
+      final fotomaterialFolder = fotomaterialExact ?? fotomaterialPartial;
 
       return CraftnoteProjectStandardFolders(
         wartungslistenFolderId: wartungslistenFolder?.id,
@@ -216,8 +280,18 @@ class CraftnoteSyncService {
         fotomaterialPath:
             fotomaterialFolder != null ? buildPath(fotomaterialFolder) : null,
       );
+    } on CraftnoteApiException {
+      rethrow;
+    } on SocketException {
+      rethrow;
+    } on TimeoutException {
+      rethrow;
+    } on http.ClientException {
+      rethrow;
     } catch (e) {
-      print('[CraftnoteSyncService] Error resolving standard folders: $e');
+      if (kDebugMode) {
+        print('[CraftnoteSyncService] Error resolving standard folders: $e');
+      }
       return const CraftnoteProjectStandardFolders();
     }
   }
@@ -228,11 +302,14 @@ class CraftnoteSyncService {
     required String craftnoteProjectId,
     String? fotomaterialFolderId,
     bool isManagerMode = true,
+    bool? isTestModeOverride,
   }) async {
+    final bool effectiveTestMode =
+        isTestModeOverride ?? CraftnoteCredentialsService.isTestMode;
     // Safety Sandbox Guard: Redirect to testProjectId if test mode is active
     String targetProjectId = craftnoteProjectId;
     String? effectiveFolderId = fotomaterialFolderId;
-    if (CraftnoteCredentialsService.isTestMode &&
+    if (effectiveTestMode &&
         craftnoteProjectId != CraftnoteCredentialsService.testProjectId) {
       targetProjectId = CraftnoteCredentialsService.testProjectId;
       // Never reuse a production project's folder ID inside the sandbox project
@@ -251,10 +328,11 @@ class CraftnoteSyncService {
 
       if (photoResult.totalPhotos == 0 ||
           photoResult.exportedFileNames.isEmpty) {
-        return const CraftnotePhotoSyncResult(
+        return CraftnotePhotoSyncResult(
           totalFound: 0,
           uploadedCount: 0,
           skippedCount: 0,
+          failedCount: photoResult.failedCount,
         );
       }
 
@@ -283,14 +361,18 @@ class CraftnoteSyncService {
         if (existingSizes != null &&
             (existingSizes.contains(localSize) ||
                 existingSizes.contains(null))) {
-          print(
-              '[CraftnoteSyncService] ⏩ Photo "$fileName" already exists in Fotomaterial, skipping upload.');
+          if (kDebugMode) {
+            print(
+                '[CraftnoteSyncService] ⏩ Photo "$fileName" already exists in Fotomaterial, skipping upload.');
+          }
           skipped.add(fileName);
           continue;
         }
 
-        print(
-            '[CraftnoteSyncService] ⬆️ Uploading photo "$fileName" to Fotomaterial...');
+        if (kDebugMode) {
+          print(
+              '[CraftnoteSyncService] ⬆️ Uploading photo "$fileName" to Fotomaterial...');
+        }
         await apiService.uploadFile(
           projectId: targetProjectId,
           file: photoFile,
@@ -307,6 +389,7 @@ class CraftnoteSyncService {
         totalFound: photoResult.totalPhotos,
         uploadedCount: uploaded.length,
         skippedCount: skipped.length,
+        failedCount: photoResult.failedCount,
         uploadedFiles: uploaded,
         skippedFiles: skipped,
       );
@@ -380,9 +463,13 @@ class CraftnoteSyncService {
         }
 
         // Fallback: Check if inspection already has a linked craftnoteProjectId
+        // (never reuse sandbox testProjectId while in Production Mode)
+        final linkedId = insp['craftnoteProjectId']?.toString().trim() ?? '';
         if (targetProjectId.isEmpty &&
-            insp['craftnoteProjectId']?.toString().isNotEmpty == true) {
-          targetProjectId = insp['craftnoteProjectId'].toString();
+            linkedId.isNotEmpty &&
+            (CraftnoteCredentialsService.isTestMode ||
+                linkedId != CraftnoteCredentialsService.testProjectId)) {
+          targetProjectId = linkedId;
         }
 
         // Fallback for Test Mode:
@@ -541,6 +628,10 @@ class CraftnoteSyncService {
         buffer.writeln(
             '• Fotos: Keine Mängelfotos in dieser Inspektion enthalten.');
       }
+      if (photoSync.failedCount > 0) {
+        buffer.writeln(
+            '⚠️ Hinweis: ${photoSync.failedCount} Foto(s) konnten nicht dekodiert/exportiert werden.');
+      }
       if (messageWarning != null) {
         buffer.writeln('\n(Hinweis: $messageWarning)');
       }
@@ -555,6 +646,7 @@ class CraftnoteSyncService {
         totalPhotos: photoSync.totalFound,
         uploadedPhotos: photoSync.uploadedCount,
         skippedPhotos: photoSync.skippedCount,
+        failedPhotos: photoSync.failedCount,
         wartungslistenFolderId: effectiveWartungslistenId,
         fotomaterialFolderId: standardFolders.fotomaterialFolderId,
       );
@@ -623,26 +715,12 @@ class CraftnoteSyncService {
         // Merge into Master database
         final report = await DatabaseService.importAndMergePackage(tempPath);
 
-        // Update Craftnote linkage ONLY on the newly imported Master DB inspection(s)
-        if (report.importedInspectionIds.isNotEmpty) {
-          for (final inspId in report.importedInspectionIds) {
-            await DatabaseService.updateInspectionCraftnoteStatus(
-              inspId,
-              projectId: project.id,
-              fileId: file.id,
-              syncStatus: 'synced',
-              lastSyncTime: DateTime.now().toIso8601String(),
-            );
-          }
-        } else {
-          final masterInspections = await DatabaseService.getAllInspections();
-          for (final insp in masterInspections) {
-            final jobNum = (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '')
-                .toString()
-                .trim();
-            if (jobNum.isNotEmpty &&
-                (jobNum == project.orderNumber || file.name.contains(jobNum))) {
-              final inspId = insp['inspectionId'] as int;
+        // Update Craftnote linkage ONLY for non-sandbox projects so Test Mode sandbox
+        // imports never poison Master DB with testProjectId bindings.
+        if (project.id.trim().isNotEmpty &&
+            project.id != CraftnoteCredentialsService.testProjectId) {
+          if (report.importedInspectionIds.isNotEmpty) {
+            for (final inspId in report.importedInspectionIds) {
               await DatabaseService.updateInspectionCraftnoteStatus(
                 inspId,
                 projectId: project.id,
@@ -651,20 +729,38 @@ class CraftnoteSyncService {
                 lastSyncTime: DateTime.now().toIso8601String(),
               );
             }
+          } else {
+            final targetOrder = project.orderNumber.trim().toLowerCase();
+            if (targetOrder.isNotEmpty) {
+              final masterInspections = await DatabaseService.getAllInspections();
+              for (final insp in masterInspections) {
+                final jobNum =
+                    (insp['jobNumber'] ?? insp['auftragsnummer'] ?? '')
+                        .toString()
+                        .trim()
+                        .toLowerCase();
+                if (jobNum.isNotEmpty && jobNum == targetOrder) {
+                  final inspId = insp['inspectionId'] as int;
+                  await DatabaseService.updateInspectionCraftnoteStatus(
+                    inspId,
+                    projectId: project.id,
+                    fileId: file.id,
+                    syncStatus: 'synced',
+                    lastSyncTime: DateTime.now().toIso8601String(),
+                  );
+                }
+              }
+            }
           }
         }
 
         // Clean up temporary download file
-        try {
-          if (await downloadedFile.exists()) {
-            await downloadedFile.delete();
-          }
-        } catch (_) {}
+        await _deleteTempFileQuietly(downloadedFile.path);
 
         return CraftnoteImportResult(
           success: true,
           message:
-              'Prüfergebnis erfolgreich aus Craftnote importiert (${report.newDoorsCount} Türen neu, ${report.updatedDoorsCount} aktualisiert).',
+              'Prüfergebnis erfolgreich aus Craftnote importiert (${_formatImportCountSummary(report)}).',
           report: report,
         );
       } else {
@@ -675,28 +771,27 @@ class CraftnoteSyncService {
         );
 
         // Link ONLY the newly imported inspection(s) to this Craftnote project
-        // so pre-existing local jobs retain their own Craftnote project bindings & statuses.
-        for (final inspId in report.importedInspectionIds) {
-          await LocalDatabaseService.updateInspectionCraftnoteStatus(
-            inspId,
-            projectId: project.id,
-            fileId: file.id,
-            syncStatus: 'downloaded',
-            lastSyncTime: DateTime.now().toIso8601String(),
-          );
+        // when it is not the sandbox test project.
+        if (project.id.trim().isNotEmpty &&
+            project.id != CraftnoteCredentialsService.testProjectId) {
+          for (final inspId in report.importedInspectionIds) {
+            await LocalDatabaseService.updateInspectionCraftnoteStatus(
+              inspId,
+              projectId: project.id,
+              fileId: file.id,
+              syncStatus: 'downloaded',
+              lastSyncTime: DateTime.now().toIso8601String(),
+            );
+          }
         }
 
         // Clean up temporary download file
-        try {
-          if (await downloadedFile.exists()) {
-            await downloadedFile.delete();
-          }
-        } catch (_) {}
+        await _deleteTempFileQuietly(downloadedFile.path);
 
         return CraftnoteImportResult(
           success: true,
           message:
-              'Auftrag erfolgreich aus Craftnote importiert (${report.newDoorsCount} Türen neu, ${report.updatedDoorsCount} aktualisiert).',
+              'Auftrag erfolgreich aus Craftnote importiert (${_formatImportCountSummary(report)}).',
           report: report,
         );
       }
@@ -724,49 +819,50 @@ class CraftnoteSyncService {
     String? mustContainWord,
     String? excludeWord,
   }) async {
-    try {
-      final standardFolders = await resolveProjectStandardFolders(projectId);
-      final files = await apiService.getProjectFiles(projectId);
-      final wordFilter = mustContainWord?.trim().toLowerCase();
-      final excludeFilter = excludeWord?.trim().toLowerCase();
+    // Fetch project files ONCE and reuse for folder resolution; propagate API/network
+    // errors to callers instead of silently returning [] (which looks like "no files").
+    final files = await apiService.getProjectFiles(projectId);
+    final standardFolders = await resolveProjectStandardFolders(
+      projectId,
+      preloadedFiles: files,
+    );
+    final wordFilter = mustContainWord?.trim().toLowerCase();
+    final excludeFilter = excludeWord?.trim().toLowerCase();
 
-      bool matchesFilter(CraftnoteFile f) {
-        if (f.isFolder) return false;
-        final isDb = f.isSqliteDatabase || f.name.toLowerCase().endsWith('.db');
-        if (!isDb) return false;
-        if (wordFilter != null && wordFilter.isNotEmpty) {
-          if (!f.name.toLowerCase().contains(wordFilter)) return false;
-        }
-        if (excludeFilter != null && excludeFilter.isNotEmpty) {
-          if (f.name.toLowerCase().contains(excludeFilter)) return false;
-        }
-        return true;
+    bool matchesFilter(CraftnoteFile f) {
+      if (f.isFolder) return false;
+      final isDb = f.isSqliteDatabase || f.name.toLowerCase().endsWith('.db');
+      if (!isDb) return false;
+      if (wordFilter != null && wordFilter.isNotEmpty) {
+        if (!f.name.toLowerCase().contains(wordFilter)) return false;
       }
-
-      // 1. First look in Wartungslisten folder
-      if (standardFolders.hasWartungslisten) {
-        final inWartungslisten = files
-            .where((f) =>
-                f.folderId == standardFolders.wartungslistenFolderId &&
-                matchesFilter(f))
-            .toList();
-
-        if (inWartungslisten.isNotEmpty) {
-          inWartungslisten.sort((a, b) =>
-              (b.creationTimestamp ?? 0).compareTo(a.creationTimestamp ?? 0));
-          return inWartungslisten;
-        }
+      if (excludeFilter != null && excludeFilter.isNotEmpty) {
+        if (f.name.toLowerCase().contains(excludeFilter)) return false;
       }
-
-      // 2. Fallback: check all non-folder files in project
-      final allDbFiles = files.where(matchesFilter).toList();
-
-      allDbFiles.sort((a, b) =>
-          (b.creationTimestamp ?? 0).compareTo(a.creationTimestamp ?? 0));
-      return allDbFiles;
-    } catch (_) {
-      return [];
+      return true;
     }
+
+    // 1. First look in Wartungslisten folder
+    if (standardFolders.hasWartungslisten) {
+      final inWartungslisten = files
+          .where((f) =>
+              f.folderId == standardFolders.wartungslistenFolderId &&
+              matchesFilter(f))
+          .toList();
+
+      if (inWartungslisten.isNotEmpty) {
+        inWartungslisten.sort((a, b) =>
+            (b.creationTimestamp ?? 0).compareTo(a.creationTimestamp ?? 0));
+        return inWartungslisten;
+      }
+    }
+
+    // 2. Fallback: check all non-folder files in project
+    final allDbFiles = files.where(matchesFilter).toList();
+
+    allDbFiles.sort((a, b) =>
+        (b.creationTimestamp ?? 0).compareTo(a.creationTimestamp ?? 0));
+    return allDbFiles;
   }
 
   /// Discovers the standard SQLite package for a project (looking in Wartungslisten folder first,
@@ -1051,11 +1147,15 @@ class CraftnoteSyncService {
       }
 
       // Fallback: If not found by jobNumber, check if craftnoteProjectId was already linked
+      // (never reuse sandbox testProjectId while in Production Mode)
+      final linkedProjId =
+          insp['craftnoteProjectId']?.toString().trim() ?? '';
       if (matchedProject == null &&
-          insp['craftnoteProjectId']?.toString().isNotEmpty == true) {
+          linkedProjId.isNotEmpty &&
+          (CraftnoteCredentialsService.isTestMode ||
+              linkedProjId != CraftnoteCredentialsService.testProjectId)) {
         try {
-          matchedProject = await apiService
-              .getProjectById(insp['craftnoteProjectId'].toString());
+          matchedProject = await apiService.getProjectById(linkedProjId);
         } catch (_) {}
       }
 
@@ -1115,6 +1215,7 @@ class CraftnoteSyncService {
       final effectiveFotomaterialId = standardFolders.fotomaterialFolderId;
 
       // Attempt online upload
+      final bool capturedTestMode = CraftnoteCredentialsService.isTestMode;
       try {
         // 1. Upload SQLite package (.db) into "Wartungslisten"
         final dbUpload = await apiService.uploadFile(
@@ -1130,6 +1231,7 @@ class CraftnoteSyncService {
           craftnoteProjectId: targetProjectId,
           fotomaterialFolderId: effectiveFotomaterialId,
           isManagerMode: false,
+          isTestModeOverride: capturedTestMode,
         );
 
         // 3. Upload optional PDF report
@@ -1167,10 +1269,13 @@ class CraftnoteSyncService {
           } catch (_) {}
         }
 
+        // Clean up temporary package file after successful direct upload
+        await _deleteTempFileQuietly(exportPackagePath);
+
         // 5. Update local database sync status and clear obsolete offline queue entries
         // ONLY in Production Mode so sandbox Test Mode uploads never overwrite real
         // project bindings or delete pending production uploads.
-        if (!CraftnoteCredentialsService.isTestMode) {
+        if (!capturedTestMode) {
           await LocalDatabaseService.updateInspectionCraftnoteStatus(
             inspectionId,
             projectId: targetProjectId,
@@ -1203,8 +1308,7 @@ class CraftnoteSyncService {
         if (wasRedirected) {
           buffer.writeln(
               '🛡️ [Testmodus aktiv]: Uploads wurden sicher in das Sandbox-Testprojekt (#${CraftnoteCredentialsService.testProjectOrderNumber}) übertragen, um Produktivdaten zu schützen.');
-        } else if (!projectFoundInSearch &&
-            CraftnoteCredentialsService.isTestMode) {
+        } else if (!projectFoundInSearch && capturedTestMode) {
           buffer.writeln(
               '🛡️ [Testmodus aktiv]: Auftragsnummer nicht in Craftnote gefunden; Fallback auf Sandbox-Testprojekt (#${CraftnoteCredentialsService.testProjectOrderNumber}).');
         }
@@ -1217,6 +1321,10 @@ class CraftnoteSyncService {
           buffer.writeln(
               '• Fotos: Keine Mängelfotos in diesem Auftrag vorhanden.');
         }
+        if (photoSync.failedCount > 0) {
+          buffer.writeln(
+              '⚠️ Hinweis: ${photoSync.failedCount} Foto(s) konnten nicht dekodiert/exportiert werden.');
+        }
 
         AppLogger.info('CraftnoteSync',
             'Techniker: Auftrag $jobNumber (#$inspectionId) erfolgreich nach Craftnote übertragen.');
@@ -1228,15 +1336,30 @@ class CraftnoteSyncService {
           totalPhotos: photoSync.totalFound,
           uploadedPhotos: photoSync.uploadedCount,
           skippedPhotos: photoSync.skippedCount,
+          failedPhotos: photoSync.failedCount,
           wartungslistenFolderId: effectiveWartungslistenId,
           fotomaterialFolderId: effectiveFotomaterialId,
           message: buffer.toString().trim(),
         );
       } catch (uploadError) {
-        final bool isTest = CraftnoteCredentialsService.isTestMode;
+        // Permanent 4xx API errors (400/401/403/404/413/422) will never succeed on retry:
+        // do NOT enqueue them into the offline queue — report failure directly.
+        if (_isPermanentClientError(uploadError)) {
+          await _deleteTempFileQuietly(exportPackagePath);
+          AppLogger.error('CraftnoteSync',
+              'Techniker: Dauerhafter Craftnote-API-Fehler ($uploadError) bei Auftrag $jobNumber (#$inspectionId) — nicht in Offline-Queue eingereiht.');
+          return CraftnoteSyncResult(
+            success: false,
+            isQueuedOffline: false,
+            message:
+                'Craftnote-Upload fehlgeschlagen (API-Fehler): $uploadError',
+            error: uploadError,
+          );
+        }
+
         AppLogger.warn('CraftnoteSync',
             'Techniker: Upload-Verbindung unterbrochen ($uploadError), Auftrag $jobNumber (#$inspectionId) wird in Offline-Queue gespeichert.');
-        // Fallback to offline queue if upload fails unexpectedly
+        // Fallback to offline queue if upload fails transiently
         final queueItem = CraftnoteUploadQueueItem(
           inspectionId: inspectionId,
           craftnoteProjectId: targetProjectId,
@@ -1247,11 +1370,11 @@ class CraftnoteSyncService {
                   : null,
           queuedAt: DateTime.now().toIso8601String(),
           lastError: uploadError.toString(),
-          isTestMode: isTest,
+          isTestMode: capturedTestMode,
         );
         final queueId =
             await LocalDatabaseService.enqueueCraftnoteUpload(queueItem);
-        if (!isTest) {
+        if (!capturedTestMode) {
           await LocalDatabaseService.updateInspectionCraftnoteStatus(
             inspectionId,
             syncStatus: 'queued',
@@ -1372,6 +1495,7 @@ class CraftnoteSyncService {
           if (lastSyncDt != null &&
               (queuedDt == null || !lastSyncDt.isBefore(queuedDt))) {
             await LocalDatabaseService.deleteCraftnoteUploadQueueItem(item.id!);
+            await _deleteTempFileQuietly(item.packageFilePath);
             cleanedUp++;
             AppLogger.info('CraftnoteSync',
                 'Offline-Warteschlange: Veralteter Eintrag #${item.id} für Auftrag #${item.inspectionId} (${item.craftnoteProjectId}) bereinigt, da bereits am $lastSyncRaw erfolgreich übertragen.');
@@ -1486,13 +1610,14 @@ class CraftnoteSyncService {
           );
         }
 
-        // Upload defect photos to Fotomaterial if inspectionId is available
-        if (item.inspectionId != null) {
+        // Upload defect photos to Fotomaterial if inspection still exists locally
+        if (item.inspectionId != null && localInsp != null) {
           await syncInspectionPhotos(
             inspectionId: item.inspectionId!,
             craftnoteProjectId: targetProjectId,
             fotomaterialFolderId: standardFolders.fotomaterialFolderId,
             isManagerMode: false,
+            isTestModeOverride: itemIsTestMode,
           );
         }
 
@@ -1504,6 +1629,7 @@ class CraftnoteSyncService {
         } catch (_) {}
 
         await LocalDatabaseService.deleteCraftnoteUploadQueueItem(item.id!);
+        await _deleteTempFileQuietly(item.packageFilePath);
 
         if (!itemIsTestMode && item.inspectionId != null) {
           await LocalDatabaseService.updateInspectionCraftnoteStatus(
@@ -1534,7 +1660,7 @@ class CraftnoteSyncService {
     }
 
     return SyncQueueReport(
-      processed: pendingItems.length,
+      processed: succeeded + failed + cleanedUp,
       succeeded: succeeded,
       failed: failed,
       cleanedUp: cleanedUp,

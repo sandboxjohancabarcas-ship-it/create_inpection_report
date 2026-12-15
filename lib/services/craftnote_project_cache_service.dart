@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show Sqflite;
@@ -195,9 +196,38 @@ class CraftnoteProjectCacheService {
       onProgress?.call('Katalog-Initialisierung abgeschlossen ($total Projekte).');
       return true;
     } catch (e) {
-      print('[CraftnoteProjectCacheService] Error seeding cache: $e');
+      if (kDebugMode) {
+        print('[CraftnoteProjectCacheService] Error seeding cache: $e');
+      }
       return false;
     }
+  }
+
+  static final RegExp _uuidRegex = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
+  static CraftnoteProject? _pickBestProjectMatch(
+    List<CraftnoteProject> candidates,
+    String cleanLower,
+  ) {
+    for (final p in candidates) {
+      if (p.orderNumber.trim().toLowerCase() == cleanLower ||
+          p.id.trim().toLowerCase() == cleanLower) {
+        return p;
+      }
+    }
+    for (final p in candidates) {
+      if (p.orderNumber.toLowerCase().contains(cleanLower)) {
+        return p;
+      }
+    }
+    for (final p in candidates) {
+      if (p.name.toLowerCase().contains(cleanLower)) {
+        return p;
+      }
+    }
+    return null;
   }
 
   /// Instant < 5ms local lookup for project by orderNumber, UUID, or query.
@@ -284,32 +314,95 @@ class CraftnoteProjectCacheService {
       );
     }
 
-    // 3. Cache Miss: Perform on-demand live delta check against Craftnote Cloud
+    // 3. Cache Miss: Perform on-demand live check against Craftnote Cloud
     final service = apiService ?? CraftnoteApiService();
-    if (CraftnoteCredentialsService.isMockMode) {
-      // In mock mode, defer directly to mock API service
-      return await service.findProjectWithArchiveCheck(orderNumber: cleanInput);
-    }
-
     onProgress?.call('Auftrag nicht im lokalen Index. Prüfe aktuelle Craftnote-Cloud...');
 
     try {
-      // Fetch newest active projects (Page 1) to catch recently created orders
+      // 3a. Direct UUID lookup
+      if (_uuidRegex.hasMatch(cleanInput)) {
+        try {
+          final direct = await service.getProjectById(cleanInput);
+          await upsertProjects([direct]);
+          if (direct.archived) {
+            return CraftnoteProjectSearchResult(
+              archivedProject: direct,
+              isArchived: true,
+              errorMessage:
+                  'Das Craftnote-Projekt "${direct.name}" (#${direct.orderNumber.isNotEmpty ? direct.orderNumber : direct.id}) ist bereits archiviert und kann nicht mehr bearbeitet oder importiert werden.\n\nBitte aktivieren Sie das Projekt in Craftnote, falls es erneut bearbeitet werden soll.',
+            );
+          }
+          return CraftnoteProjectSearchResult(
+            activeProject: direct,
+            isArchived: false,
+          );
+        } catch (_) {}
+      }
+
+      // 3b. On a fresh install with an empty cache, run a full active-projects sync
+      // so projects beyond page 1 are immediately indexed and searchable.
+      final countRes =
+          await db.rawQuery('SELECT COUNT(*) as count FROM craftnote_projects');
+      final cachedCount = Sqflite.firstIntValue(countRes) ?? 0;
+      if (cachedCount == 0) {
+        final synced = await syncActiveProjects(
+          apiService: service,
+          onProgress: onProgress,
+        );
+        if (synced > 0) {
+          final afterSync = await db.rawQuery(
+            '''
+            SELECT * FROM craftnote_projects
+            WHERE orderNumber = ? COLLATE NOCASE
+               OR id = ?
+               OR orderNumber LIKE ?
+               OR name LIKE ?
+            ORDER BY
+              archived ASC,
+              CASE
+                WHEN id = ? THEN 0
+                WHEN orderNumber = ? COLLATE NOCASE THEN 1
+                WHEN orderNumber LIKE ? THEN 2
+                ELSE 3
+              END
+            LIMIT 1
+            ''',
+            [
+              cleanInput,
+              cleanInput,
+              '%$cleanInput%',
+              '%$cleanInput%',
+              cleanInput,
+              cleanInput,
+              '%$cleanInput%',
+            ],
+          );
+          if (afterSync.isNotEmpty) {
+            final project = _mapRowToProject(afterSync.first);
+            if (project.archived) {
+              return CraftnoteProjectSearchResult(
+                archivedProject: project,
+                isArchived: true,
+                errorMessage:
+                    'Das Craftnote-Projekt "${project.name}" (#${project.orderNumber.isNotEmpty ? project.orderNumber : project.id}) ist bereits archiviert und kann nicht mehr bearbeitet oder importiert werden.\n\nBitte aktivieren Sie das Projekt in Craftnote, falls es erneut bearbeitet werden soll.',
+              );
+            }
+            return CraftnoteProjectSearchResult(
+              activeProject: project,
+              isArchived: false,
+            );
+          }
+        }
+      }
+
+      // 3c. Fetch newest active projects (Page 1) to catch recently created orders
       final recentActive = await service.getProjects(limit: 100, status: 'active');
       if (recentActive.isNotEmpty) {
         await upsertProjects(recentActive);
 
-        // Check if target project is in this recent batch
         final cleanLower = cleanInput.toLowerCase();
-        final match = recentActive.firstWhere(
-          (p) =>
-              p.orderNumber.toLowerCase() == cleanLower ||
-              p.id.toLowerCase() == cleanLower ||
-              p.name.toLowerCase().contains(cleanLower),
-          orElse: () => const CraftnoteProject(id: '', name: ''),
-        );
-
-        if (match.id.isNotEmpty) {
+        final match = _pickBestProjectMatch(recentActive, cleanLower);
+        if (match != null && match.id.isNotEmpty) {
           if (match.archived) {
             return CraftnoteProjectSearchResult(
               archivedProject: match,
@@ -325,7 +418,7 @@ class CraftnoteProjectCacheService {
         }
       }
 
-      // Check newest archived projects as secondary fallback
+      // 3d. Check newest archived projects as secondary fallback
       onProgress?.call('Prüfe kürzlich archivierte Projekte...');
       final recentArchived =
           await service.getProjects(limit: 100, status: 'archive');
@@ -333,15 +426,8 @@ class CraftnoteProjectCacheService {
         await upsertProjects(recentArchived);
 
         final cleanLower = cleanInput.toLowerCase();
-        final matchArchived = recentArchived.firstWhere(
-          (p) =>
-              p.orderNumber.toLowerCase() == cleanLower ||
-              p.id.toLowerCase() == cleanLower ||
-              p.name.toLowerCase().contains(cleanLower),
-          orElse: () => const CraftnoteProject(id: '', name: ''),
-        );
-
-        if (matchArchived.id.isNotEmpty) {
+        final matchArchived = _pickBestProjectMatch(recentArchived, cleanLower);
+        if (matchArchived != null && matchArchived.id.isNotEmpty) {
           return CraftnoteProjectSearchResult(
             archivedProject: matchArchived,
             isArchived: true,
@@ -351,7 +437,9 @@ class CraftnoteProjectCacheService {
         }
       }
     } catch (e) {
-      print('[CraftnoteProjectCacheService] Live check fallback error: $e');
+      if (kDebugMode) {
+        print('[CraftnoteProjectCacheService] Live check fallback error: $e');
+      }
     }
 
     return CraftnoteProjectSearchResult(
@@ -408,10 +496,11 @@ class CraftnoteProjectCacheService {
       return 0;
     }
     final service = apiService ?? CraftnoteApiService();
-    int totalSynced = 0;
+    final Set<String> seenActiveIds = {};
     String? cursorId;
     const pageSize = 100;
     const maxPages = 50; // Safeguard up to 5,000 active projects
+    bool reachedEndCleanly = false;
 
     onProgress?.call('Starte Synchronisation aktiver Projekte...');
 
@@ -423,21 +512,67 @@ class CraftnoteProjectCacheService {
         startAfter: cursorId,
       );
 
-      if (pageProjects.isEmpty) break;
+      if (pageProjects.isEmpty) {
+        reachedEndCleanly = true;
+        break;
+      }
 
-      await upsertProjects(pageProjects);
-      totalSynced += pageProjects.length;
-      cursorId = pageProjects.last.id;
+      final newProjects = <CraftnoteProject>[];
+      for (final proj in pageProjects) {
+        if (proj.id.isNotEmpty && seenActiveIds.add(proj.id)) {
+          newProjects.add(proj);
+        }
+      }
 
-      if (pageProjects.length < pageSize) break;
+      if (newProjects.isNotEmpty) {
+        await upsertProjects(newProjects);
+      }
+
+      final nextCursor = pageProjects.last.id.trim();
+      if (pageProjects.length < pageSize) {
+        reachedEndCleanly = true;
+        break;
+      }
+      if (nextCursor.isEmpty || nextCursor == cursorId || newProjects.isEmpty) {
+        break;
+      }
+      cursorId = nextCursor;
     }
 
     final db = await getDb();
+    // Stale archive invalidation: any previously cached active project that was
+    // NOT returned in a complete active-project scan has been archived in Craftnote.
+    if (reachedEndCleanly && seenActiveIds.isNotEmpty) {
+      await db.transaction((txn) async {
+        final currentlyActive = await txn.query(
+          'craftnote_projects',
+          columns: ['id'],
+          where: 'archived = 0',
+        );
+        final staleIds = currentlyActive
+            .map((r) => (r['id'] ?? '').toString())
+            .where((id) => id.isNotEmpty && !seenActiveIds.contains(id))
+            .toList();
+        if (staleIds.isNotEmpty) {
+          const chunk = 400;
+          for (int i = 0; i < staleIds.length; i += chunk) {
+            final slice = staleIds.skip(i).take(chunk).toList();
+            final placeholders = List.filled(slice.length, '?').join(',');
+            await txn.rawUpdate(
+              'UPDATE craftnote_projects SET archived = 1 WHERE id IN ($placeholders)',
+              slice,
+            );
+          }
+        }
+      });
+    }
+
     await db.rawInsert('''
       INSERT OR REPLACE INTO craftnote_cache_meta (key, value)
       VALUES ('last_sync_time', ?)
     ''', [DateTime.now().toIso8601String()]);
 
+    final totalSynced = seenActiveIds.length;
     onProgress?.call('Synchronisation abgeschlossen: $totalSynced Projekte aktualisiert.');
     return totalSynced;
   }
