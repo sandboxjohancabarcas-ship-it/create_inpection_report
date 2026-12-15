@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import '../models/integrity_report.dart';
 import '../services/database_service.dart';
 
@@ -40,18 +42,30 @@ class _MigrationLogDialogState extends State<MigrationLogDialog> {
   }
 
   Future<void> _loadLogFile() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
-      final file = File('migration_protocol.log');
+      File? file;
+      try {
+        final supportDir = await getApplicationSupportDirectory();
+        final supportLog = File(p.join(supportDir.path, 'migration_protocol.log'));
+        if (await supportLog.exists()) {
+          file = supportLog;
+        }
+      } catch (_) {}
+      file ??= File('migration_protocol.log');
+
       if (await file.exists()) {
         final content = await file.readAsString();
         final lines = content.split('\n');
+        if (!mounted) return;
         setState(() {
           _logContent = content;
           _logLines = lines;
           _isLoading = false;
         });
       } else {
+        if (!mounted) return;
         setState(() {
           _logContent = 'Kein Migrations-Protokoll (migration_protocol.log) in dieser Sitzung erstellt.';
           _logLines = [_logContent];
@@ -59,6 +73,7 @@ class _MigrationLogDialogState extends State<MigrationLogDialog> {
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _logContent = 'Fehler beim Lesen des Protokolls: $e';
         _logLines = [_logContent];

@@ -1,3 +1,5 @@
+import '../utils/error_status_helper.dart';
+
 class ErrorCatalog {
   final int? errorId;       // null before DB insert (AUTOINCREMENT)
   final String code;
@@ -91,10 +93,14 @@ class ErrorCatalog {
     switch (lower) {
       case 'low':
       case 'niedrig':
+      case 'minor':
+      case 'gering':
       case 'hinweis':
+      case 'notice':
         return 'low';
       case 'high':
       case 'hoch':
+      case 'major':
       case 'mangel':
         return 'high';
       case 'critical':
@@ -109,22 +115,23 @@ class ErrorCatalog {
   }
 
   factory ErrorCatalog.fromMap(Map<String, dynamic> map) => ErrorCatalog(
-        errorId: map['errorId'],
-        code: map['code'] ?? '',
-        description: map['description'] ?? '',
-        category: map['category'] ?? '',
+        errorId: (map['errorId'] as num?)?.toInt(),
+        code: map['code']?.toString() ?? '',
+        description: map['description']?.toString() ?? '',
+        category: map['category']?.toString() ?? '',
         severity: normalizeSeverity(map['severity']),
-        recommendation: map['recommendation'] ?? '',
-        normReference: map['normReference'] ?? '',
-        status: map['status'] ?? 'Approved',
+        recommendation: map['recommendation']?.toString() ?? '',
+        normReference: map['normReference']?.toString() ?? '',
+        status: map['status']?.toString() ?? 'Approved',
         assetType: map['assetType']?.toString() ?? 'door',
-        requestedBy: map['requestedBy'],
-        requestDate: map['requestDate'] != null 
-            ? DateTime.tryParse(map['requestDate']) 
+        requestedBy: map['requestedBy']?.toString(),
+        requestDate: map['requestDate'] != null
+            ? DateTime.tryParse(map['requestDate'].toString())
             : null,
-        sourceInspectionDoorId: map['sourceInspectionDoorId'],
-        sourceInspectionWindowId: map['sourceInspectionWindowId'],
-        sourceInspectionRwaId: map['sourceInspectionRwaId'],
+        sourceInspectionDoorId: (map['sourceInspectionDoorId'] as num?)?.toInt(),
+        sourceInspectionWindowId:
+            (map['sourceInspectionWindowId'] as num?)?.toInt(),
+        sourceInspectionRwaId: (map['sourceInspectionRwaId'] as num?)?.toInt(),
       );
 
   @override
@@ -134,26 +141,25 @@ class ErrorCatalog {
 
   /// Returns true if this catalog entry represents an advisory customer note/suggestion (Hinweis).
   bool get isNotice {
-    final catLower = category.trim().toLowerCase();
-    final descLower = description.trim().toLowerCase();
-    final codeLower = code.trim().toLowerCase();
-    return catLower.contains('hinweis') ||
-        catLower.contains('anmerkung') ||
-        descLower.startsWith('hinweis') ||
-        codeLower.startsWith('hinweis') ||
-        codeLower.startsWith('0.') ||
-        codeLower.startsWith('h-');
+    return ErrorStatusHelper.isNotice(
+      errorCode: code,
+      severity: severity,
+      category: category,
+      description: description,
+      assetType: assetType,
+    );
   }
 
   /// Compare the content of this catalog entry with another entry.
-  /// Returns true only if all import-relevant fields are identical.
+  /// Returns true only if all import-relevant fields (including assetType) are identical.
   bool isSameContent(ErrorCatalog other) {
     return code == other.code &&
         description == other.description &&
         category == other.category &&
         severity == other.severity &&
         recommendation == other.recommendation &&
-        normReference == other.normReference;
+        normReference == other.normReference &&
+        assetType.trim().toLowerCase() == other.assetType.trim().toLowerCase();
   }
 }
 

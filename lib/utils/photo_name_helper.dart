@@ -18,9 +18,13 @@ class PhotoNameHelper {
   }) {
     final cleanAlias = sanitizeForFilename(doorAlias.trim().isNotEmpty ? doorAlias.trim() : 'Door');
     final cleanCode = sanitizeForFilename(errorCode.trim().isNotEmpty ? errorCode.trim() : 'Fehler');
-    final cleanExt = extension.startsWith('.') ? extension.substring(1) : extension;
+    final cleanExt = extension.trim().startsWith('.')
+        ? extension.trim().substring(1)
+        : extension.trim();
     final indexNum = photoIndex > 0 ? photoIndex : 1;
-    return '${cleanAlias}_Fehler_${cleanCode}_$indexNum.$cleanExt';
+    return cleanExt.isNotEmpty
+        ? '${cleanAlias}_Fehler_${cleanCode}_$indexNum.$cleanExt'
+        : '${cleanAlias}_Fehler_${cleanCode}_$indexNum';
   }
 
   /// Generates a list of standardized photo names for multiple photos attached to an error.
@@ -127,20 +131,26 @@ class PhotoNameHelper {
     );
   }
 
-  /// Sanitizes invalid filesystem characters (: * ? " < > | \ / and control chars) to prevent file write issues.
+  /// Sanitizes invalid filesystem characters (: * ? " < > | \ / and control chars)
+  /// and strips trailing dots/spaces (illegal on Windows filenames).
   static String sanitizeForFilename(String input) {
     return input
         .replaceAll(RegExp(r'[\x00-\x1F\\/:*?"<>|]'), '-')
-        .trim();
+        .trim()
+        .replaceAll(RegExp(r'[\s.]+$'), '');
   }
 
   /// Splits a comma-separated attachment string into individual entries
-  /// WITHOUT splitting `data:image/...;base64,<payload>` at its internal comma.
+  /// WITHOUT splitting `data:image/...;base64,<payload>` at its internal comma
+  /// or splitting local file paths containing commas (e.g. `Muster, GmbH\img.jpg`).
   /// Also handles optional `timestamp#data:image/...;base64,<payload>` prefixes.
   static List<String> splitAttachmentEntries(String rawAttachments) {
     if (rawAttachments.trim().isEmpty) return const [];
     final rawParts = rawAttachments.split(',');
     final List<String> entries = [];
+    final pathStartRegex = RegExp(r'^(?:[A-Za-z]:[\\/]|\\\\|/)');
+    final imgExtEndRegex = RegExp(r'\.(?:jpe?g|png|webp|gif|bmp)$', caseSensitive: false);
+
     for (int i = 0; i < rawParts.length; i++) {
       final token = rawParts[i].trim();
       if (token.isEmpty) continue;
@@ -152,6 +162,17 @@ class PhotoNameHelper {
         final payload = rawParts[++i].trim();
         if (payload.isNotEmpty) {
           entries.add('$token,$payload');
+        }
+      } else if (entries.isNotEmpty) {
+        // Rejoin file paths split on a comma inside a directory/file name
+        final prev = entries.last;
+        final prevBody = prev.contains('#') && prev.indexOf('#') < 32
+            ? prev.substring(prev.indexOf('#') + 1)
+            : prev;
+        if (pathStartRegex.hasMatch(prevBody) && !imgExtEndRegex.hasMatch(prevBody)) {
+          entries[entries.length - 1] = '$prev,${rawParts[i]}';
+        } else {
+          entries.add(token);
         }
       } else {
         entries.add(token);

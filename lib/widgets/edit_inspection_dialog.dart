@@ -229,20 +229,15 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
             projectNumber: _projectNumberController.text.trim(),
             buildingSection: normalizedSection,
             assetType: _assetType,
+            preferredPrimaryId: widget.inspectionId,
           );
         }
-        if (_syncBuildingData) {
-          final originalProj = _originalProjectNumber.isNotEmpty
-              ? _originalProjectNumber
-              : (widget.initialData?['projectNumber']?.toString().trim() ??
-                  _projectNumberController.text.trim());
-          if (originalProj.isNotEmpty || _projectNumberController.text.trim().isNotEmpty) {
-            await DatabaseService.updateProjectBuildingData(
-              currentProjectNumber: originalProj,
-              newProjectNumber: _projectNumberController.text.trim(),
-              newObjectAddress: _objectAddressController.text.trim(),
-            );
-          }
+        if (_syncBuildingData && _originalProjectNumber.isNotEmpty) {
+          await DatabaseService.updateProjectBuildingData(
+            currentProjectNumber: _originalProjectNumber,
+            newProjectNumber: _projectNumberController.text.trim(),
+            newObjectAddress: _objectAddressController.text.trim(),
+          );
         }
       } else {
         await LocalDatabaseService.updateInspection(updatedData);
@@ -341,6 +336,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                     ],
                     TextFormField(
                       controller: _clientNameController,
+                      readOnly: !widget.isManagerMode,
                       style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
                       decoration: const InputDecoration(
                         labelText: 'Kunde / Auftraggeber',
@@ -380,6 +376,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _jobNumberController,
+                      readOnly: !widget.isManagerMode,
                       style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
                       decoration: InputDecoration(
                         labelText: _orderType == 'Reparatur' ? 'Reparatur-Auftragsnummer' : 'Auftragsnummer',
@@ -425,7 +422,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                       )
                     else
                       InkWell(
-                        onTap: _pickDate,
+                        onTap: widget.isManagerMode ? _pickDate : null,
                         child: InputDecorator(
                           decoration: const InputDecoration(
                             labelText: 'Prüfdatum',
@@ -441,6 +438,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _contactPersonController,
+                      readOnly: !widget.isManagerMode,
                       style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
                       decoration: const InputDecoration(
                         labelText: 'Ansprechpartner vor Ort',
@@ -451,6 +449,7 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _inspectorNameController,
+                      readOnly: !widget.isManagerMode,
                       style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
                       decoration: InputDecoration(
                         labelText: _orderType == 'Reparatur' ? 'Techniker / Reparateur' : 'Prüfer Name',
@@ -458,13 +457,44 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
                         border: const OutlineInputBorder(),
                       ),
                     ),
+                    if (!widget.isManagerMode) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amber.shade300),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.info_outline,
+                                size: 18, color: Colors.amber.shade900),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Auftrags-Metadaten sind im Inspektor-Modus schreibgeschützt.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (widget.isManagerMode) ...[
                       const SizedBox(height: 8),
                       CheckboxListTile(
                         value: _syncBuildingData,
-                        onChanged: (val) => setState(() => _syncBuildingData = val ?? false),
+                        onChanged: _originalProjectNumber.isEmpty
+                            ? null
+                            : (val) => setState(() => _syncBuildingData = val ?? false),
                         title: const Text('Liegenschaftsdaten für Projekt synchronisieren', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Aktualisiert Adresse & Projektnummer in allen historischen & aktuellen Aufträgen dieses Gebäudes (nur bei Bedarf aktivieren)', style: TextStyle(fontSize: 11)),
+                        subtitle: Text(
+                          _originalProjectNumber.isEmpty
+                              ? 'Nicht verfügbar: Dieser Auftrag hatte bisher keine Projektnummer.'
+                              : 'Aktualisiert Adresse & Projektnummer in allen historischen & aktuellen Aufträgen dieses Gebäudes (nur bei Bedarf aktivieren)',
+                          style: const TextStyle(fontSize: 11),
+                        ),
                         controlAffinity: ListTileControlAffinity.leading,
                         contentPadding: EdgeInsets.zero,
                       ),
@@ -493,19 +523,20 @@ class _EditInspectionDialogState extends State<EditInspectionDialog> {
       actions: [
         TextButton(
           onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Abbrechen'),
+          child: Text(widget.isManagerMode ? 'Abbrechen' : 'Schließen'),
         ),
-        ElevatedButton.icon(
-          onPressed: _isSaving || _isLoading ? null : _save,
-          icon: _isSaving
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                )
-              : const Icon(Icons.save),
-          label: const Text('Metadaten speichern'),
-        ),
+        if (widget.isManagerMode)
+          ElevatedButton.icon(
+            onPressed: _isSaving || _isLoading ? null : _save,
+            icon: _isSaving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.save),
+            label: const Text('Metadaten speichern'),
+          ),
       ],
     );
   }

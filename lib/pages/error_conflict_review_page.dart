@@ -11,12 +11,14 @@ class ErrorConflictReviewPage extends StatefulWidget {
   final List<ImportConflict> conflicts;
   final List<File>? sourceFiles;
   final ExcelImportPlan? excelImportPlan;
+  final bool reimportOnApply;
 
   const ErrorConflictReviewPage({
     super.key,
     required this.conflicts,
     this.sourceFiles,
     this.excelImportPlan,
+    this.reimportOnApply = true,
   });
 
   @override
@@ -52,11 +54,36 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
     _loadCatalog();
   }
 
+  String _normAsset(String? raw) {
+    final t = (raw ?? '').trim().toLowerCase();
+    return t.isEmpty ? 'door' : t;
+  }
+
+  String _conflictKey(ImportConflict c) =>
+      '${_normAsset(c.incoming.assetType)}|${c.code}_${c.description}';
+
+  List<ErrorCatalog> _catalogForAsset(String assetType) {
+    final target = _normAsset(assetType);
+    return _existingCatalog
+        .where((e) => _normAsset(e.assetType) == target)
+        .toList();
+  }
+
+  List<String> _categoriesForAsset(String assetType) {
+    final cats = _catalogForAsset(assetType)
+        .where((e) => e.category != 'Altdaten' && e.category.trim().isNotEmpty)
+        .map((e) => e.category.trim())
+        .toSet()
+        .toList()
+      ..sort();
+    return cats.isNotEmpty ? cats : _categories;
+  }
+
   void _initConflicts() {
-    // Deduplicate conflicts by unique code/description
+    // Deduplicate conflicts by assetType + code + description
     final Map<String, ImportConflict> map = {};
     for (final c in widget.conflicts) {
-      final key = '${c.code}_${c.description}';
+      final key = _conflictKey(c);
       if (!map.containsKey(key)) {
         map[key] = c;
       }
@@ -64,7 +91,7 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
     _uniqueConflicts = map.values.toList();
 
     for (final c in _uniqueConflicts) {
-      final key = '${c.code}_${c.description}';
+      final key = _conflictKey(c);
       _actions[key] = ResolutionAction.addAsNew;
 
       final isNotice = c.code.toLowerCase().startsWith('0.') ||
@@ -123,22 +150,28 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
       // tracking already-proposed codes across the batch so siblings never collide.
       final workingCatalog = List<ErrorCatalog>.from(catalog);
       for (final c in _uniqueConflicts) {
-        final key = '${c.code}_${c.description}';
-        final currentCat = _categorySelections[key] ?? _categories.first;
-        final conflictAsset = c.incoming.assetType.trim().toLowerCase().isEmpty
-            ? 'door'
-            : c.incoming.assetType.trim().toLowerCase();
+        final key = _conflictKey(c);
+        final conflictAsset = _normAsset(c.incoming.assetType);
         final scopedCatalog = workingCatalog
-            .where((e) =>
-                (e.assetType.trim().toLowerCase().isEmpty
-                    ? 'door'
-                    : e.assetType.trim().toLowerCase()) ==
-                conflictAsset)
+            .where((e) => _normAsset(e.assetType) == conflictAsset)
             .toList();
+        final scopedCats = scopedCatalog
+            .where((e) => e.category != 'Altdaten' && e.category.trim().isNotEmpty)
+            .map((e) => e.category.trim())
+            .toSet()
+            .toList()
+          ..sort();
+        final availableCats = scopedCats.isNotEmpty ? scopedCats : _categories;
+        String currentCat = _categorySelections[key] ?? availableCats.first;
+        if (!availableCats.contains(currentCat) && availableCats.isNotEmpty) {
+          currentCat = availableCats.first;
+          _categorySelections[key] = currentCat;
+        }
         final proposed = CatalogIntegrityService.proposeNextCodeForCategory(
           currentCat,
           scopedCatalog,
           incomingCode: c.code,
+          assetType: conflictAsset,
         );
         _codeControllers[key]?.text = proposed;
         workingCatalog.add(c.incoming.copyWith(code: proposed));
@@ -170,13 +203,15 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
     super.dispose();
   }
 
-  void _onCategoryChanged(String key, String newCategory) {
+  void _onCategoryChanged(String key, String newCategory, String assetType) {
+    final scopedCatalog = _catalogForAsset(assetType);
     setState(() {
       _categorySelections[key] = newCategory;
       final proposed = CatalogIntegrityService.proposeNextCodeForCategory(
         newCategory,
-        _existingCatalog,
+        scopedCatalog,
         incomingCode: _codeControllers[key]?.text,
+        assetType: _normAsset(assetType),
       );
       _codeControllers[key]?.text = proposed;
     });
@@ -185,7 +220,7 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
   void _setAllActions(ResolutionAction action) {
     setState(() {
       for (final c in _uniqueConflicts) {
-        final key = '${c.code}_${c.description}';
+        final key = _conflictKey(c);
         _actions[key] = action;
       }
     });
@@ -198,18 +233,10 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
     final similarWarnings = <Map<String, dynamic>>[];
 
     for (final c in _uniqueConflicts) {
-      final key = '${c.code}_${c.description}';
+      final key = _conflictKey(c);
       final action = _actions[key] ?? ResolutionAction.addAsNew;
-      final conflictAsset = c.incoming.assetType.trim().toLowerCase().isEmpty
-          ? 'door'
-          : c.incoming.assetType.trim().toLowerCase();
-      final scopedCatalog = _existingCatalog
-          .where((e) =>
-              (e.assetType.trim().toLowerCase().isEmpty
-                  ? 'door'
-                  : e.assetType.trim().toLowerCase()) ==
-              conflictAsset)
-          .toList();
+      final conflictAsset = _normAsset(c.incoming.assetType);
+      final scopedCatalog = _catalogForAsset(conflictAsset);
 
       if (action == ResolutionAction.addAsNew) {
         final newCode = _codeControllers[key]?.text.trim() ?? '';
@@ -408,7 +435,7 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
     final resolutions = <ConflictResolution>[];
 
     for (final c in _uniqueConflicts) {
-      final key = '${c.code}_${c.description}';
+      final key = _conflictKey(c);
       final action = _actions[key] ?? ResolutionAction.addAsNew;
 
       if (action == ResolutionAction.addAsNew) {
@@ -458,14 +485,17 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
       // 1. Persist resolutions to catalog DB
       await DatabaseService.applyConflictResolutions(resolutions);
 
-      // 2. If source Excel files are present, re-run import with resolved codes to link doors
-      if (widget.sourceFiles != null && widget.sourceFiles!.isNotEmpty) {
+      // 2. If source Excel files are present and reimportOnApply is enabled,
+      // re-run import with resolved codes to link doors.
+      if (widget.reimportOnApply &&
+          widget.sourceFiles != null &&
+          widget.sourceFiles!.isNotEmpty) {
         final rerunPlan = widget.excelImportPlan?.copyWith(
           skipExistingInDb: false,
         );
         for (final file in widget.sourceFiles!) {
           final ext = file.path.split('.').last.toLowerCase();
-          if (['xlsx', 'xls', 'xlsm', 'xlms', 'csv'].contains(ext)) {
+          if (['xlsx', 'xlsm', 'xlms'].contains(ext)) {
             await ExcelDataImporter.importFromFile(
               file,
               resolutions: resolutions,
@@ -591,7 +621,7 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
                     itemCount: _uniqueConflicts.length,
                     itemBuilder: (context, index) {
                       final conflict = _uniqueConflicts[index];
-                      final key = '${conflict.code}_${conflict.description}';
+                      final key = _conflictKey(conflict);
                       return _buildConflictCard(key, conflict);
                     },
                   ),
@@ -657,17 +687,20 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
     final action = _actions[key] ?? ResolutionAction.addAsNew;
     final currentCode = _codeControllers[key]?.text.trim() ?? '';
     final currentDesc = _descriptionControllers[key]?.text.trim() ?? '';
+    final conflictAsset = _normAsset(conflict.incoming.assetType);
+    final scopedCatalog = _catalogForAsset(conflictAsset);
+    final scopedCategories = _categoriesForAsset(conflictAsset);
 
-    // Real-time catalog integrity checks for this card
+    // Real-time catalog integrity checks for this card (scoped by assetType)
     final codeCollision = action == ResolutionAction.addAsNew
         ? CatalogIntegrityService.findCodeCollision(
-            currentCode, _existingCatalog)
+            currentCode, scopedCatalog, assetType: conflictAsset)
         : null;
 
     final similarMatch = action == ResolutionAction.addAsNew
         ? CatalogIntegrityService.findSimilarDescription(
-            currentDesc, _existingCatalog,
-            threshold: 0.75)
+            currentDesc, scopedCatalog,
+            threshold: 0.75, assetType: conflictAsset)
         : null;
 
     return Card(
@@ -789,22 +822,22 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue:
-                          _categories.contains(_categorySelections[key])
+                          scopedCategories.contains(_categorySelections[key])
                               ? _categorySelections[key]
-                              : _categories.firstOrNull,
+                              : scopedCategories.firstOrNull,
                       decoration: const InputDecoration(
                         labelText: 'Kategorie (Code passt sich an)',
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
-                      items: _categories
+                      items: scopedCategories
                           .map((c) => DropdownMenuItem(
                               value: c,
                               child: Text(c, overflow: TextOverflow.ellipsis)))
                           .toList(),
                       onChanged: (val) {
                         if (val != null) {
-                          _onCategoryChanged(key, val);
+                          _onCategoryChanged(key, val, conflictAsset);
                         }
                       },
                     ),
@@ -918,11 +951,8 @@ class _ErrorConflictReviewPageState extends State<ErrorConflictReviewPage> {
                 ),
             ] else if (action == ResolutionAction.replaceExisting) ...[
               Builder(builder: (_) {
-                final targetAssetType =
-                    conflict.incoming.assetType.trim().toLowerCase();
-                final scoped = _existingCatalog
+                final scoped = scopedCatalog
                     .where((e) =>
-                        e.assetType.trim().toLowerCase() == targetAssetType &&
                         e.category != 'Altdaten' &&
                         !e.code.toUpperCase().startsWith('ALT-'))
                     .toList()

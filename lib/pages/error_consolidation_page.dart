@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/database_service.dart';
+import '../services/local_database_service.dart';
 import '../services/catalog_integrity_service.dart';
 import '../widgets/master_portal_home_button.dart';
 
@@ -16,6 +17,7 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
   List<ErrorCatalog> _officialCatalog = [];
   List<String> _categories = [];
   bool _isLoadingCatalog = true;
+  bool _isProcessing = false;
 
   @override
   void initState() {
@@ -85,10 +87,15 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
     int? oldErrorId,
     bool allowSimilarOverride = false,
   }) async {
+    if (_isProcessing) return;
     if (!approved) {
+      setState(() => _isProcessing = true);
       try {
         final rejectedError = error.copyWith(status: 'Rejected');
         await DatabaseService.insertErrorCatalog(rejectedError);
+        try {
+          await LocalDatabaseService.refreshLocalCatalogFromMain();
+        } catch (_) {}
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -102,6 +109,8 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
             SnackBar(content: Text('Fehler bei der Verarbeitung: $e')),
           );
         }
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
       }
       return;
     }
@@ -112,12 +121,14 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
       error.code,
       scopedOfficial,
       ignoreErrorId: error.errorId,
+      assetType: _normAsset(error.assetType),
     );
     final similar = CatalogIntegrityService.findSimilarDescription(
       error.description,
       scopedOfficial,
       threshold: 0.85,
       ignoreErrorId: error.errorId,
+      assetType: _normAsset(error.assetType),
     );
 
     if (collision != null || (similar != null && !allowSimilarOverride)) {
@@ -198,12 +209,16 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
       return;
     }
 
+    setState(() => _isProcessing = true);
     try {
       await DatabaseService.approveAndRemapPendingError(
         error,
         oldCode: oldCode ?? error.code,
         oldErrorId: oldErrorId ?? error.errorId,
       );
+      try {
+        await LocalDatabaseService.refreshLocalCatalogFromMain();
+      } catch (_) {}
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -221,16 +236,23 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
           SnackBar(content: Text('Fehler bei der Genehmigung: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
     }
   }
 
   Future<void> _mergeWithExisting(
       ErrorCatalog pendingError, ErrorCatalog targetCatalogItem) async {
+    if (_isProcessing) return;
+    setState(() => _isProcessing = true);
     try {
       await DatabaseService.mergePendingErrorIntoExisting(
         pendingError: pendingError,
         targetError: targetCatalogItem,
       );
+      try {
+        await LocalDatabaseService.refreshLocalCatalogFromMain();
+      } catch (_) {}
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -248,6 +270,8 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
           SnackBar(content: Text('Fehler beim Verknüpfen: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
     }
   }
 
@@ -676,6 +700,20 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                             const SizedBox(height: 4),
                             Text('Normreferenz: ${item.normReference}'),
                           ],
+                          if (item.sourceInspectionRwaId != null ||
+                              item.sourceInspectionWindowId != null ||
+                              item.sourceInspectionDoorId != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              item.sourceInspectionRwaId != null
+                                  ? 'Quelle: RWA-Prüfeintrag #${item.sourceInspectionRwaId}'
+                                  : item.sourceInspectionWindowId != null
+                                      ? 'Quelle: Fenster-Prüfeintrag #${item.sourceInspectionWindowId}'
+                                      : 'Quelle: Tür-Prüfeintrag #${item.sourceInspectionDoorId}',
+                              style: TextStyle(
+                                  fontSize: 12, color: Colors.grey.shade700),
+                            ),
+                          ],
 
                           const Divider(height: 24),
 
@@ -686,21 +724,27 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                             runSpacing: 8,
                             children: [
                               TextButton.icon(
-                                onPressed: () => _processApproval(item, false),
+                                onPressed: _isProcessing
+                                    ? null
+                                    : () => _processApproval(item, false),
                                 icon: const Icon(Icons.archive,
                                     color: Colors.grey),
                                 label: const Text('Ablehnen',
                                     style: TextStyle(color: Colors.grey)),
                               ),
                               OutlinedButton.icon(
-                                onPressed: () => _showMergeDialog(item),
+                                onPressed: _isProcessing
+                                    ? null
+                                    : () => _showMergeDialog(item),
                                 icon: const Icon(Icons.merge_type,
                                     color: Colors.teal),
                                 label: const Text('Mit Katalog verknüpfen',
                                     style: TextStyle(color: Colors.teal)),
                               ),
                               ElevatedButton.icon(
-                                onPressed: () => _showEditDialog(item),
+                                onPressed: _isProcessing
+                                    ? null
+                                    : () => _showEditDialog(item),
                                 icon: const Icon(Icons.edit),
                                 label: const Text('Prüfen & Bearbeiten'),
                               ),
@@ -711,7 +755,9 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                                       : Colors.green,
                                   foregroundColor: Colors.white,
                                 ),
-                                onPressed: () => _processApproval(item, true),
+                                onPressed: _isProcessing
+                                    ? null
+                                    : () => _processApproval(item, true),
                                 icon: Icon(collision != null
                                     ? Icons.warning
                                     : Icons.check_circle),
@@ -732,7 +778,7 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
     );
   }
 
-  void _showEditDialog(ErrorCatalog error) {
+  Future<void> _showEditDialog(ErrorCatalog error) async {
     final codeController = TextEditingController(text: error.code);
     final descController = TextEditingController(text: error.description);
     final catController = TextEditingController(text: error.category);
@@ -742,6 +788,7 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
     final normReferenceController =
         TextEditingController(text: error.normReference);
 
+    final normAsset = _normAsset(error.assetType);
     final scopedOfficial = _officialCatalogForAsset(error.assetType);
     final scopedCategories = _categoriesForAsset(error.assetType);
     bool isCustomCategory =
@@ -752,7 +799,8 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
         ? error.category
         : (scopedCategories.isNotEmpty ? scopedCategories.first : 'Sonstiges');
 
-    showDialog(
+    try {
+      await showDialog(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (context, dialogSetState) {
@@ -895,16 +943,16 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                                   border: const OutlineInputBorder(),
                                   filled: true,
                                   fillColor: Colors.white,
-                                  suffixIcon: _categories.isNotEmpty
+                                  suffixIcon: scopedCategories.isNotEmpty
                                       ? IconButton(
                                           icon: const Icon(Icons.close),
                                           onPressed: () {
                                             dialogSetState(() {
                                               isCustomCategory = false;
                                               selectedCategory =
-                                                  _categories.first;
+                                                  scopedCategories.first;
                                               catController.text =
-                                                  _categories.first;
+                                                  scopedCategories.first;
                                             });
                                           },
                                         )
@@ -943,7 +991,8 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                                           : selectedCategory;
                                   final nextCode = CatalogIntegrityService
                                       .proposeNextCodeForCategory(
-                                          cat, _officialCatalog);
+                                          cat, scopedOfficial,
+                                          assetType: normAsset);
                                   codeController.text = nextCode;
                                   dialogSetState(() {});
                                 },
@@ -964,7 +1013,8 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                                 : selectedCategory;
                             final nextCode = CatalogIntegrityService
                                 .proposeNextCodeForCategory(
-                                    cat, _officialCatalog);
+                                    cat, scopedOfficial,
+                                    assetType: normAsset);
                             codeController.text = nextCode;
                             dialogSetState(() {});
                           },
@@ -1006,7 +1056,8 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
                                     : selectedCategory;
                                 codeController.text = CatalogIntegrityService
                                     .proposeNextCodeForCategory(
-                                        cat, _officialCatalog);
+                                        cat, scopedOfficial,
+                                        assetType: normAsset);
                                 dialogSetState(() {});
                               },
                               child: const Text('Freien Code wählen',
@@ -1177,5 +1228,14 @@ class _ErrorConsolidationPageState extends State<ErrorConsolidationPage> {
         },
       ),
     );
+    } finally {
+      codeController.dispose();
+      descController.dispose();
+      catController.dispose();
+      severityController.dispose();
+      recommendationController.dispose();
+      normReferenceController.dispose();
+      customCatController.dispose();
+    }
   }
 }

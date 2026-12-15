@@ -51,17 +51,17 @@ class InspectionWindow {
       };
 
   factory InspectionWindow.fromMap(Map<String, dynamic> map) => InspectionWindow(
-        id: map['id'],
-        inspectionId: map['inspectionId'],
-        windowId: map['windowId'],
-        status: map['status'] ?? 'InProgress',
-        notes: map['notes'] ?? '',
+        id: (map['id'] as num?)?.toInt(),
+        inspectionId: (map['inspectionId'] as num?)?.toInt() ?? 0,
+        windowId: (map['windowId'] as num?)?.toInt() ?? 0,
+        status: map['status']?.toString() ?? 'InProgress',
+        notes: map['notes']?.toString() ?? '',
         attachments: map['attachments'] != null &&
                 map['attachments'].toString().trim().isNotEmpty
             ? PhotoNameHelper.splitAttachmentEntries(
                 map['attachments'].toString())
             : null,
-        syncStatus: map['syncStatus'],
+        syncStatus: map['syncStatus']?.toString(),
       );
 }
 

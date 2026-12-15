@@ -10,6 +10,7 @@ class EditableDropdownField extends StatefulWidget {
 
   final VoidCallback? onTakePhoto;
   final bool enabled;
+  final bool includeUnknownOption;
 
   const EditableDropdownField({
     super.key,
@@ -19,6 +20,7 @@ class EditableDropdownField extends StatefulWidget {
     required this.onChanged,
     this.onTakePhoto,
     this.enabled = true,
+    this.includeUnknownOption = true,
   });
 
   @override
@@ -40,7 +42,14 @@ class _EditableDropdownFieldState extends State<EditableDropdownField> {
   void didUpdateWidget(covariant EditableDropdownField oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.currentValue != _controller.text) {
-      _controller.text = widget.currentValue;
+      final prevOffset = _controller.selection.baseOffset;
+      final clampedOffset = prevOffset < 0
+          ? widget.currentValue.length
+          : prevOffset.clamp(0, widget.currentValue.length);
+      _controller.value = TextEditingValue(
+        text: widget.currentValue,
+        selection: TextSelection.collapsed(offset: clampedOffset),
+      );
     }
   }
 
@@ -53,12 +62,23 @@ class _EditableDropdownFieldState extends State<EditableDropdownField> {
 
   @override
   Widget build(BuildContext context) {
-    // Unique list of options, ensuring '?' is included first, and 'Foto' is never included
-    final List<String> allOptions = [
-      '?',
-      ...widget.options
-          .where((o) => o != '?' && o.trim().toLowerCase() != 'foto'),
-    ];
+    // Deduplicated list of options (never includes 'Foto'; optionally prepends '?')
+    final Set<String> seen = {};
+    final List<String> allOptions = [];
+    if (widget.includeUnknownOption) {
+      allOptions.add('?');
+      seen.add('?');
+    }
+    for (final raw in widget.options) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      final lower = trimmed.toLowerCase();
+      if (lower == 'foto') continue;
+      if (!widget.includeUnknownOption && trimmed == '?') continue;
+      if (seen.add(lower)) {
+        allOptions.add(trimmed);
+      }
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6.0),
@@ -140,8 +160,8 @@ class _EditableDropdownFieldState extends State<EditableDropdownField> {
             child: Material(
               elevation: 4.0,
               borderRadius: BorderRadius.circular(8),
-              child: SizedBox(
-                width: 300,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 260, maxWidth: 320),
                 child: ListView.builder(
                   padding: EdgeInsets.zero,
                   shrinkWrap: true,

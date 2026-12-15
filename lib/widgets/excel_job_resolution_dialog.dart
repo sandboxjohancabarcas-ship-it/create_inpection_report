@@ -125,11 +125,17 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
           TextEditingController(text: initialVal);
     }
 
-    // If all matched sheets are already in DB and user opened dialog, default skipExistingInDb=true
-    // except if singleSheetExactMatch already in DB where user might want to re-import/update.
-    _skipExistingInDb =
-        !(a.scenario == ExcelJobMatchScenario.singleSheetExactMatch &&
-            a.anySheetExistsInDb);
+    // If the checkbox is not shown (no sheet or filename job exists in DB),
+    // never silently default to skipExistingInDb = true.
+    if (!a.anySheetExistsInDb && !a.fileNameJobAlreadyInDb) {
+      _skipExistingInDb = false;
+    } else {
+      // If all matched sheets are already in DB and user opened dialog, default skipExistingInDb=true
+      // except if singleSheetExactMatch already in DB where user might want to re-import/update.
+      _skipExistingInDb =
+          !(a.scenario == ExcelJobMatchScenario.singleSheetExactMatch &&
+              a.anySheetExistsInDb);
+    }
   }
 
   @override
@@ -187,8 +193,23 @@ class _ExcelJobResolutionDialogState extends State<ExcelJobResolutionDialog> {
     // Check for colliding effective job numbers among selected sheets
     for (final s in a.sheets) {
       if (!targetSheets.contains(s.sheetName)) continue;
-      final effJob =
-          (overrides[s.sheetName] ?? s.internalJobNumber).trim();
+      final bool isReplaceTarget =
+          _action == _ResolutionAction.replaceSheet &&
+              _replaceTargetSheet == s.sheetName &&
+              a.fileNameJobNumber.isNotEmpty;
+      final ctrl = _sheetOverrideControllers[s.sheetName];
+      final String effJob;
+      if (isReplaceTarget) {
+        effJob = a.fileNameJobNumber.trim();
+      } else if (ctrl != null &&
+          (s.isMissingJobNumber || s.hasDuplicateInternalJobNumber)) {
+        effJob = ctrl.text.trim();
+        if (effJob.isEmpty && s.hasDuplicateInternalJobNumber) {
+          return 'Bitte für das Blatt "${s.sheetName}" eine eindeutige Auftragsnummer eingeben.';
+        }
+      } else {
+        effJob = (overrides[s.sheetName] ?? s.internalJobNumber).trim();
+      }
       if (effJob.isNotEmpty) {
         final low = effJob.toLowerCase();
         if (seenJobs.contains(low)) {

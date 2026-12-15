@@ -12,13 +12,13 @@ void main() {
 
   group('Database Schema Version & SSOT Consistency Tests', () {
     test('Master DB canonical version constant matches active schema migration version', () {
-      expect(DatabaseService.currentDatabaseVersion, equals(32),
-          reason: 'Master DB schema version must be 32 (includes Windows, RWA, buildingSection, and per-asset UNIQUE(code, assetType) catalog)');
+      expect(DatabaseService.currentDatabaseVersion, equals(33),
+          reason: 'Master DB schema version must be 33 (includes inspection_doors.syncStatus & indexes)');
     });
 
     test('Local DB canonical version constant matches active schema migration version', () {
-      expect(LocalDatabaseService.currentDatabaseVersion, equals(22),
-          reason: 'Local DB schema version must be 22 (includes Windows, RWA, buildingSection, and per-asset UNIQUE(code, assetType) catalog)');
+      expect(LocalDatabaseService.currentDatabaseVersion, equals(24),
+          reason: 'Local DB schema version must be 24 (includes inspection_doors.syncStatus)');
     });
 
     test('Master DB PRAGMA user_version matches currentDatabaseVersion on getDb()', () async {

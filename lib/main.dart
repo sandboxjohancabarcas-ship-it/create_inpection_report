@@ -47,7 +47,7 @@ void main() async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
 
-    // Initialize Master Database & Error Catalog (Manager Role)
+    // Initialize Master Database & Error Catalogs independently (Manager Role)
     await DatabaseService.getDb();
     await DatabaseService.checkAndInitializeCatalog();
 
@@ -60,6 +60,7 @@ void main() async {
     } else {
       await DatabaseService.checkAndInitializeWindowCatalog();
     }
+    await DatabaseService.checkAndInitializeRwaCatalog();
   }
 
   // Initialize Local Working Database (Both Roles)

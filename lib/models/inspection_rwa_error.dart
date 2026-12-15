@@ -1,3 +1,6 @@
+import 'error_catalog.dart';
+import '../utils/error_status_helper.dart';
+
 class InspectionRwaError {
   final int? id;
   final int inspectionRwaId;
@@ -28,6 +31,7 @@ class InspectionRwaError {
     int? inspectionRwaId,
     String? settingName,
     int? errorId,
+    bool clearErrorId = false,
     String? errorCode,
     int? quantity,
     String? severity,
@@ -39,7 +43,7 @@ class InspectionRwaError {
       id: id ?? this.id,
       inspectionRwaId: inspectionRwaId ?? this.inspectionRwaId,
       settingName: settingName ?? this.settingName,
-      errorId: errorId ?? this.errorId,
+      errorId: clearErrorId ? null : (errorId ?? this.errorId),
       errorCode: errorCode ?? this.errorCode,
       quantity: quantity ?? this.quantity,
       severity: severity ?? this.severity,
@@ -64,17 +68,31 @@ class InspectionRwaError {
 
   factory InspectionRwaError.fromMap(Map<String, dynamic> map) =>
       InspectionRwaError(
-        id: map['id'],
-        inspectionRwaId: map['inspectionRwaId'],
-        settingName: map['settingName'] ?? '',
-        errorId: map['errorId'],
-        errorCode: map['errorCode'] ?? '',
-        quantity: map['quantity'] ?? 1,
-        severity: map['severity'] ?? 'medium',
-        notes: map['notes'] ?? '',
-        resolutionStatus: map['resolutionStatus'] ?? 'Open',
-        attachments: map['attachments'] ?? '',
+        id: (map['id'] as num?)?.toInt(),
+        inspectionRwaId: (map['inspectionRwaId'] as num?)?.toInt() ?? 0,
+        settingName: map['settingName']?.toString() ?? '',
+        errorId: (map['errorId'] as num?)?.toInt(),
+        errorCode: map['errorCode']?.toString() ?? '',
+        quantity: (map['quantity'] as num?)?.toInt() ?? 1,
+        severity: map['severity']?.toString() ?? 'medium',
+        notes: map['notes']?.toString() ?? '',
+        resolutionStatus: map['resolutionStatus']?.toString() ?? 'Open',
+        attachments: map['attachments']?.toString() ?? '',
       );
+
+  bool get isOpen => ErrorStatusHelper.isOpen(resolutionStatus);
+  bool get isInProgress => ErrorStatusHelper.isInProgress(resolutionStatus);
+  bool get isResolved => ErrorStatusHelper.isResolved(resolutionStatus);
+
+  bool isNotice([ErrorCatalog? catalog]) {
+    if (catalog != null && catalog.isNotice) return true;
+    return ErrorStatusHelper.isNotice(
+      errorCode: errorCode,
+      severity: severity,
+      notes: notes,
+      assetType: 'rwa',
+    );
+  }
 
   @override
   String toString() =>

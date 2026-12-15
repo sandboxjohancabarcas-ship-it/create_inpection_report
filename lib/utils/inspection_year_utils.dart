@@ -23,6 +23,15 @@ class InspectionYearUtils {
     return null;
   }
 
+  static bool _isTruthyLock(dynamic val) {
+    if (val == true || val == 1) return true;
+    if (val is String) {
+      final s = val.trim().toLowerCase();
+      return s == '1' || s == 'true';
+    }
+    return false;
+  }
+
   /// Determines whether an inspection's door properties and error management can be edited.
   /// - Managers (`isManagerMode == true`) can edit ALL inspections regardless of lock status or year.
   /// - Inspectors (`isManagerMode == false`) can edit when the inspection is UNLOCKED (`isLocked == 0` or `false`).
@@ -37,7 +46,7 @@ class InspectionYearUtils {
 
     // Explicit lock status takes priority over calendar year calculation
     if (isLocked != null) {
-      return !(isLocked == true || isLocked == 1);
+      return !_isTruthyLock(isLocked);
     }
 
     // Fallback ONLY if isLocked is null (legacy records)
@@ -58,7 +67,7 @@ class InspectionYearUtils {
   /// Explicit isLocked value takes priority over calendar year.
   static bool isInspectionLocked(dynamic isLockedValue, [dynamic dateValue]) {
     if (isLockedValue != null) {
-      return isLockedValue == true || isLockedValue == 1;
+      return _isTruthyLock(isLockedValue);
     }
     if (dateValue != null) {
       return isPreviousYear(dateValue);

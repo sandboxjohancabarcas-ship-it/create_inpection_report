@@ -30,6 +30,7 @@ class DoorOptionsManagerPage extends StatefulWidget {
 class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
   static const Map<String, String> _doorCategories = {
     'doorType': 'Türart',
+    'wingCount': 'Flügelanzahl',
     'material': 'Material',
     'manufacturer': 'Hersteller',
     'dinConfiguration': 'DIN-Konfiguration',
@@ -42,9 +43,9 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     'panicFunction': 'Panikfunktion',
     'approvalNumber': 'Zulassungsnummer',
     'manufacturerNumber': 'Herstellernummer',
+    'lintelHeightValue': 'Sturzhöhe (allgemein)',
     'lintelHeightInsideValue': 'Sturzhöhe innen (Meter)',
     'lintelHeightOutsideValue': 'Sturzhöhe außen (Meter)',
-    'roomDesignation': 'Raumbezeichnung',
   };
 
   static const Map<String, String> _windowCategories = {
@@ -140,11 +141,15 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     super.dispose();
   }
 
+  bool _isProtectedOption(String rawVal) =>
+      rawVal == '?' || (_isRwa && rawVal == '---');
+
   Future<void> _loadOptions() async {
     setState(() => _isLoading = true);
     await DoorOptionsService.ensureLoaded();
     await WindowOptionsService.ensureLoaded();
     await RwaOptionsService.ensureLoaded();
+    if (!mounted) return;
     setState(() => _isLoading = false);
     _refreshList();
   }
@@ -190,72 +195,92 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     final categoryLabel =
         _activeCategories[_selectedCategoryKey] ?? _selectedCategoryKey;
 
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(_assetIcon, color: _themeColor, size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Neuer Eintrag ($_assetName)',
-                style: const TextStyle(fontSize: 18),
+    String? result;
+    try {
+      result = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(_assetIcon, color: _themeColor, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Neuer Eintrag ($_assetName)',
+                  style: const TextStyle(fontSize: 18),
+                ),
               ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Kategorie: $categoryLabel',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: _themeColor,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Neuer Optionswert',
+                  hintText: _isWindow
+                      ? 'z.B. DKR oder 1200x1550'
+                      : _isRwa
+                          ? 'z.B. Essmann TRZ Plus 2A oder CO2'
+                          : 'z.B. T30-1 RS',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Abbrechen'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _themeColor,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                final text = controller.text.trim();
+                if (text.isNotEmpty) {
+                  Navigator.pop(ctx, text);
+                }
+              },
+              child: const Text('Hinzufügen'),
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Kategorie: $categoryLabel',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: _themeColor,
-                fontSize: 14,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: 'Neuer Optionswert',
-                hintText: _isWindow
-                    ? 'z.B. DKR oder 1200x1550'
-                    : _isRwa
-                        ? 'z.B. Essmann TRZ Plus 2A oder CO2'
-                        : 'z.B. T30-1 RS',
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Abbrechen'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _themeColor,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () {
-              final text = controller.text.trim();
-              if (text.isNotEmpty) {
-                Navigator.pop(ctx, text);
-              }
-            },
-            child: const Text('Hinzufügen'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
 
     if (result != null && result.isNotEmpty) {
+      final alreadyExists = _currentOptions.any(
+        (opt) => opt.rawValue.trim().toLowerCase() == result!.trim().toLowerCase(),
+      );
+      if (alreadyExists) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Eintrag "$result" existiert bereits in "$categoryLabel".'),
+              backgroundColor: Colors.orange.shade800,
+            ),
+          );
+        }
+        return;
+      }
+
       if (_isWindow) {
         WindowOptionsService.addOption(_selectedCategoryKey, result);
         await WindowOptionsService.saveOptions();
@@ -266,27 +291,26 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
         DoorOptionsService.addOption(_selectedCategoryKey, result);
         await DoorOptionsService.saveOptions();
       }
+      if (!mounted) return;
       _refreshList();
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Eintrag "$result" erfolgreich hinzugefügt ($_assetName).'),
-            backgroundColor: _themeColor,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Eintrag "$result" erfolgreich hinzugefügt ($_assetName).'),
+          backgroundColor: _themeColor,
+        ),
+      );
     }
   }
 
   Future<void> _showEditDialog(_OptionEntry entry) async {
     final rawVal = entry.rawValue;
-    if (rawVal == '?') {
+    if (_isProtectedOption(rawVal)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content:
-              Text('Standardplatzhalter "?" kann nicht bearbeitet werden.'),
+              Text('Standardplatzhalter "$rawVal" kann nicht bearbeitet werden.'),
         ),
       );
       return;
@@ -296,65 +320,70 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
     final categoryLabel =
         _activeCategories[_selectedCategoryKey] ?? _selectedCategoryKey;
 
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(_assetIcon, color: _themeColor, size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Eintrag bearbeiten ($_assetName)',
-                style: const TextStyle(fontSize: 18),
+    String? result;
+    try {
+      result = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(_assetIcon, color: _themeColor, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Eintrag bearbeiten ($_assetName)',
+                  style: const TextStyle(fontSize: 18),
+                ),
               ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Kategorie: $categoryLabel',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: _themeColor,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Bezeichnung / Wert',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Abbrechen'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _themeColor,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                final text = controller.text.trim();
+                if (text.isNotEmpty) {
+                  Navigator.pop(ctx, text);
+                }
+              },
+              child: const Text('Speichern'),
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Kategorie: $categoryLabel',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: _themeColor,
-                fontSize: 14,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Bezeichnung / Wert',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Abbrechen'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _themeColor,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () {
-              final text = controller.text.trim();
-              if (text.isNotEmpty) {
-                Navigator.pop(ctx, text);
-              }
-            },
-            child: const Text('Speichern'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
 
     if (result != null && result.isNotEmpty && result != rawVal) {
       final updated = _isWindow
@@ -374,25 +403,33 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
         } else {
           await DoorOptionsService.saveOptions();
         }
+        if (!mounted) return;
         _refreshList();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Eintrag "$rawVal" geändert zu "$result".'),
-              backgroundColor: _themeColor,
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Eintrag "$rawVal" geändert zu "$result".'),
+            backgroundColor: _themeColor,
+          ),
+        );
       }
     }
   }
 
   Future<void> _showDeleteConfirmDialog(_OptionEntry entry) async {
     final rawVal = entry.rawValue;
-    if (rawVal == '?') {
+    if (_isProtectedOption(rawVal)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Standardplatzhalter "$rawVal" kann nicht gelöscht werden.'),
+        ),
+      );
+      return;
+    }
+    if (_currentOptions.length <= 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Standardplatzhalter "?" kann nicht gelöscht werden.'),
+          content: Text('Die letzte verbleibende Option einer Kategorie kann nicht gelöscht werden.'),
+          backgroundColor: Colors.orange,
         ),
       );
       return;
@@ -439,12 +476,11 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
         } else {
           await DoorOptionsService.saveOptions();
         }
+        if (!mounted) return;
         _refreshList();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Eintrag "$rawVal" wurde gelöscht.')),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Eintrag "$rawVal" wurde gelöscht.')),
+        );
       }
     }
   }
@@ -668,7 +704,7 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                             itemBuilder: (context, index) {
                               final item = filtered[index];
                               final rawVal = item.rawValue;
-                              final isProtected = rawVal == '?';
+                              final isProtected = _isProtectedOption(rawVal);
 
                               return Card(
                                 margin: const EdgeInsets.symmetric(vertical: 4),

@@ -83,9 +83,11 @@ class ErrorLogExportHelper {
         if (!inspCols.contains('isLocked')) missingCols.add('inspections.isLocked');
       }
 
-      // Modern schema packages from inspector (v16+) or master (v26+) with no legacy columns are compatible
-      final bool isModernSchema = packageVersion >= 16 && legacyCols.isEmpty;
+      // Modern schema packages from inspector (v16+) or master (v26+) with no legacy/missing columns are compatible
+      final bool isModernSchema =
+          packageVersion >= 16 && legacyCols.isEmpty && missingCols.isEmpty;
       final bool hasMismatch = legacyCols.isNotEmpty ||
+          missingCols.isNotEmpty ||
           (!isModernSchema && packageVersion > 0 && packageVersion < targetVersion);
 
       return CompatibilityCheckResult(
@@ -156,6 +158,9 @@ class ErrorLogExportHelper {
                     const SizedBox(height: 4),
                     if (compatibility.legacyColumns.isNotEmpty) ...[
                       Text('• Veraltete Felder: ${compatibility.legacyColumns.join(', ')}'),
+                    ],
+                    if (compatibility.missingColumns.isNotEmpty) ...[
+                      Text('• Fehlende Felder: ${compatibility.missingColumns.join(', ')}'),
                     ],
                     if (compatibility.packageVersion != null && compatibility.packageVersion! > 0) ...[
                       Text('• Paket-Schema: v${compatibility.packageVersion} (Aktuell: v${compatibility.targetVersion})'),
@@ -265,7 +270,18 @@ class ErrorLogExportHelper {
               final tables = await pkgDb.rawQuery("SELECT name FROM sqlite_master WHERE type='table'");
               buffer.writeln('Vorhandene Tabellen: ${tables.map((t) => t['name']).join(', ')}');
 
-              for (final t in ['doors', 'inspections', 'inspection_door_errors']) {
+              for (final t in [
+                'doors',
+                'windows',
+                'rwa_systems',
+                'inspections',
+                'inspection_doors',
+                'inspection_door_errors',
+                'inspection_windows',
+                'inspection_window_errors',
+                'inspection_rwa',
+                'inspection_rwa_errors',
+              ]) {
                 if (tables.any((tbl) => tbl['name'] == t)) {
                   final cols = await pkgDb.rawQuery('PRAGMA table_info($t)');
                   final colNames = cols.map((c) => c['name']).toList();
@@ -396,14 +412,14 @@ class ErrorLogExportHelper {
 
               if (dialogCtx.mounted) {
                 Navigator.pop(dialogCtx);
-                if (savedPath != null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Fehlerbericht gespeichert: $savedPath'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                }
+              }
+              if (savedPath != null && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Fehlerbericht gespeichert: $savedPath'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
               }
             },
           ),

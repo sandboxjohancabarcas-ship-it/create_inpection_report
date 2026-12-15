@@ -41,6 +41,7 @@ class _AppLogDialogState extends State<AppLogDialog> {
   }
 
   Future<void> _loadLogs() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     final text = await AppLogger.instance.readAllLogs();
     final path = await AppLogger.instance.getLogFilePath();
@@ -73,7 +74,7 @@ class _AppLogDialogState extends State<AppLogDialog> {
     if (savedPath != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('✅ In Downloads abgelegt:\n$savedPath'),
+          content: Text('✅ Protokoll gespeichert:\n$savedPath'),
           backgroundColor: Colors.green.shade700,
           duration: const Duration(seconds: 4),
         ),
@@ -100,7 +101,9 @@ class _AppLogDialogState extends State<AppLogDialog> {
 
     if (confirm == true) {
       await AppLogger.instance.clearLogs();
-      await _loadLogs();
+      if (mounted) {
+        await _loadLogs();
+      }
     }
   }
 
@@ -111,17 +114,41 @@ class _AppLogDialogState extends State<AppLogDialog> {
     );
   }
 
+  /// Groups multi-line log entries (header + indented error details & stack traces)
+  /// so filtering by ERROR/WARN preserves full stack traces instead of stripping them.
   List<String> get _filteredLines {
     if (_rawLogText.isEmpty) return [];
-    final lines = _rawLogText.split('\n');
-    return lines.where((line) {
-      if (line.trim().isEmpty) return false;
+    final rawLines = _rawLogText.split('\n');
+    final entryStartRegex = RegExp(r'^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}');
+    final List<String> entries = [];
+    StringBuffer? current;
+
+    for (final line in rawLines) {
+      if (entryStartRegex.hasMatch(line)) {
+        if (current != null && current.isNotEmpty) {
+          entries.add(current.toString());
+        }
+        current = StringBuffer(line);
+      } else if (line.trim().isNotEmpty) {
+        if (current == null) {
+          current = StringBuffer(line);
+        } else {
+          current.writeln();
+          current.write(line);
+        }
+      }
+    }
+    if (current != null && current.isNotEmpty) {
+      entries.add(current.toString());
+    }
+
+    return entries.where((entry) {
       if (_selectedLevel != null) {
         final lvlTag = '[${_selectedLevel.toString().split('.').last.toUpperCase()}]';
-        if (!line.contains(lvlTag)) return false;
+        if (!entry.contains(lvlTag)) return false;
       }
       if (_searchQuery.isNotEmpty) {
-        return line.toLowerCase().contains(_searchQuery.toLowerCase());
+        return entry.toLowerCase().contains(_searchQuery.toLowerCase());
       }
       return true;
     }).toList();

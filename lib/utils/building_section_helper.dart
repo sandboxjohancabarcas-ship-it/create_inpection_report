@@ -158,15 +158,41 @@ class BuildingSectionHelper {
     return '';
   }
 
+  /// German prepositions/articles that follow "Haus" in object/building names
+  /// (e.g. "Haus am Park", "Haus der Wirtschaft") and must NOT be parsed as sections.
+  static final Set<String> _hausPrepositionStopWords = {
+    'am',
+    'an',
+    'auf',
+    'bei',
+    'der',
+    'die',
+    'das',
+    'des',
+    'den',
+    'dem',
+    'im',
+    'in',
+    'vom',
+    'von',
+    'zum',
+    'zur',
+  };
+
   static String _extractFromText(String text) {
     for (final regex in _sectionPatterns) {
-      final match = regex.firstMatch(text);
-      if (match != null) {
+      for (final match in regex.allMatches(text)) {
         final rawMatch = match.group(1) ?? '';
         final cleaned = normalize(rawMatch);
+        // Reject false positives like "Haus am Park" -> "Haus am"
+        final parts = cleaned.split(' ');
+        if (parts.length == 2 &&
+            parts[0].toLowerCase() == 'haus' &&
+            _hausPrepositionStopWords.contains(parts[1].toLowerCase())) {
+          continue;
+        }
         // Reject if only a bare keyword remained after stopword removal
-        if (cleaned.isNotEmpty &&
-            !_isBareKeyword(cleaned)) {
+        if (cleaned.isNotEmpty && !_isBareKeyword(cleaned)) {
           return cleaned;
         }
       }

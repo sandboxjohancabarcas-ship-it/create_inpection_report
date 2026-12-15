@@ -1097,15 +1097,16 @@ class ExcelExportService {
     final file = File(outputPath);
     await file.parent.create(recursive: true);
     final rawBytes = excel.save();
-    if (rawBytes != null) {
-      final logoBytes = await _loadLogoBytes();
-      final finalBytes = _injectPrintHeaderAndLogo(
-        rawBytes,
-        sheetName: sheetName,
-        logoBytesOverride: logoBytes,
-      );
-      await file.writeAsBytes(finalBytes);
+    if (rawBytes == null) {
+      throw StateError('Excel-Export konnte nicht serialisiert werden.');
     }
+    final logoBytes = await _loadLogoBytes();
+    final finalBytes = _injectPrintHeaderAndLogo(
+      rawBytes,
+      sheetName: sheetName,
+      logoBytesOverride: logoBytes,
+    );
+    await file.writeAsBytes(finalBytes);
     return file;
   }
 
@@ -1133,6 +1134,15 @@ class ExcelExportService {
       } catch (_) {}
     }
     return null;
+  }
+
+  static String _escapeXmlText(String value) {
+    return value
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&apos;');
   }
 
   static List<int> _injectPrintHeaderAndLogo(
@@ -1229,9 +1239,10 @@ class ExcelExportService {
             xmlStr = xmlStr.replaceFirst('<sheetFormatPr', '$freezeXml<sheetFormatPr');
           }
 
+          final escapedHeaderTitle = _escapeXmlText(headerTitle);
           final headerText = hasLogo
-              ? '&amp;L&amp;14&amp;&quot;-,Fett&quot;$headerTitle&amp;R&amp;G'
-              : '&amp;L&amp;14&amp;&quot;-,Fett&quot;$headerTitle';
+              ? '&amp;L&amp;14&amp;&quot;-,Fett&quot;$escapedHeaderTitle&amp;R&amp;G'
+              : '&amp;L&amp;14&amp;&quot;-,Fett&quot;$escapedHeaderTitle';
 
           // Landscape Fit-to-1-page-wide setup matching master template
           final printSetupXml =
@@ -1245,18 +1256,21 @@ class ExcelExportService {
           newArchive.addFile(ArchiveFile(name, bytes.length, bytes));
         } else if (name == 'xl/workbook.xml') {
           var xmlStr = utf8.decode(file.content as List<int>);
-          final targetSheet = sheetName.isNotEmpty
+          final rawTargetSheet = sheetName.isNotEmpty
               ? sheetName
               : (RegExp(r'<sheet [^>]*name="([^"]+)"').firstMatch(xmlStr)?.group(1) ?? '');
-          if (targetSheet.isNotEmpty) {
+          if (rawTargetSheet.isNotEmpty) {
+            final targetSheetFormula = _escapeXmlText(
+              rawTargetSheet.replaceAll("'", "''"),
+            );
             final printTitleXml =
-                '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">\'$targetSheet\'!\$1:\$3</definedName></definedNames>';
+                '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">\'$targetSheetFormula\'!\$1:\$3</definedName></definedNames>';
             if (xmlStr.contains('<definedNames/>')) {
               xmlStr = xmlStr.replaceFirst('<definedNames/>', printTitleXml);
             } else if (xmlStr.contains('<definedNames>')) {
               xmlStr = xmlStr.replaceFirst(
                 '<definedNames>',
-                '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">\'$targetSheet\'!\$1:\$3</definedName>',
+                '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">\'$targetSheetFormula\'!\$1:\$3</definedName>',
               );
             } else if (xmlStr.contains('<calcPr')) {
               xmlStr = xmlStr.replaceFirst('<calcPr', '$printTitleXml<calcPr');
@@ -3122,7 +3136,8 @@ class ExcelExportService {
       'Datum',
       'Objektadresse',
       'Projektnummer',
-      'Anzahl Türen',
+      'Objekttyp',
+      'Anzahl Objekte',
     ];
     for (int col = 0; col < overviewHeaders.length; col++) {
       _setCell(
@@ -3140,7 +3155,26 @@ class ExcelExportService {
     int rowIdx = 5;
     for (final inspData in inspections) {
       final insp = inspData['inspection'] as Map<String, dynamic>;
-      final doors = inspData['doors'] as List<Map<String, dynamic>>;
+      final doors = (inspData['doors'] as List<dynamic>? ?? []);
+      final windows = (inspData['windows'] as List<dynamic>? ?? []);
+      final rwas = (inspData['rwaSystems'] as List<dynamic>? ?? []);
+      final rawAsset =
+          (insp['assetType'] ?? 'door').toString().trim().toLowerCase();
+      final String assetLabel;
+      final int assetCount;
+      if (rawAsset == 'window' || (doors.isEmpty && windows.isNotEmpty)) {
+        assetLabel = 'Fenster';
+        assetCount = windows.length;
+      } else if (rawAsset == 'rwa' ||
+          rawAsset.contains('smoke') ||
+          rawAsset.contains('rauch') ||
+          (doors.isEmpty && rwas.isNotEmpty)) {
+        assetLabel = 'RWA';
+        assetCount = rwas.length;
+      } else {
+        assetLabel = 'Türen';
+        assetCount = doors.length;
+      }
       final isEven = (rowIdx % 2 == 0);
       final cStyle = isEven ? dataCenterEven : dataCenterOdd;
       final lStyle = isEven ? dataLeftEven : dataLeftOdd;
@@ -3151,7 +3185,8 @@ class ExcelExportService {
       _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 3, row: rowIdx, text: _formatDateValue(insp['date']), style: cStyle);
       _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 4, row: rowIdx, text: _wrapText(insp['objectAddress'], 40), style: lStyle);
       _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 5, row: rowIdx, text: _cleanText(insp['projectNumber']), style: cStyle);
-      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 6, row: rowIdx, text: '${doors.length}', style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 6, row: rowIdx, text: assetLabel, style: cStyle);
+      _setCell(overviewSheet, overviewColWidths, overviewRowLineCounts, col: 7, row: rowIdx, text: '$assetCount', style: cStyle);
       rowIdx++;
     }
 
@@ -3256,6 +3291,124 @@ class ExcelExportService {
 
     _applyDimensions(defectSheet, defectColWidths, defectRowLineCounts, defaultRowHeight: 22.0, headerRowHeight: 110.0, headerRowIndex: 0);
 
+    // ── Optional Window Defect History Tab ─────────────────────────────────
+    final hasAnyWindowInspections = inspections.any((inspData) {
+      final insp = inspData['inspection'] as Map<String, dynamic>;
+      final wins = (inspData['windows'] as List<dynamic>? ?? []);
+      return (insp['assetType']?.toString().toLowerCase() == 'window') ||
+          wins.isNotEmpty;
+    });
+    if (hasAnyWindowInspections) {
+      final winDefectSheet = excel['Mängelhistorie Fenster'];
+      final Map<int, double> winColWidths = {};
+      final Map<int, int> winRowLineCounts = {};
+      final winHeaders = [
+        'Datum',
+        'Auftrag',
+        'Gebäudeteil / Bereich',
+        'Barcode',
+        'Fenster-Nr.',
+        'Geschoss',
+        'Raumnr.',
+        'Raum',
+        'Fenstertyp',
+        'Material',
+        'Flügelabmaße',
+        'Beschläge',
+        'Mängelcode',
+        'Kategorie',
+        'Beschreibung',
+        'Notizen',
+      ];
+      for (int col = 0; col < winHeaders.length; col++) {
+        _setCell(
+          winDefectSheet,
+          winColWidths,
+          winRowLineCounts,
+          col: col,
+          row: 0,
+          text: _wrapText(winHeaders[col], 40),
+          style: headerStyle,
+          trackWidth: true,
+        );
+      }
+      int winRowIdx = 1;
+      const winLeftCols = {3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15};
+      for (final inspData in inspections) {
+        final insp = inspData['inspection'] as Map<String, dynamic>;
+        final windows = List<Map<String, dynamic>>.from(
+            inspData['windows'] as List<dynamic>? ?? []);
+        if (windows.isEmpty) continue;
+        final date = _formatDateValue(insp['date']);
+        final job = _cleanText(insp['jobNumber']);
+        final buildingSection = _cleanText(insp['buildingSection']);
+        for (final w in windows) {
+          final errors = List<Map<String, dynamic>>.from(
+              w['errors'] as List<dynamic>? ?? []);
+          for (final e in errors) {
+            if (ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+              continue;
+            }
+            if (ErrorStatusHelper.isNotice(
+              errorCode: (e['errorCode'] ?? e['code'])?.toString(),
+              severity: e['severity']?.toString(),
+              description: (e['errorDesc'] ?? e['description'])?.toString(),
+              category:
+                  (e['catalogCategory'] ?? e['errorCat'] ?? e['category'])
+                      ?.toString(),
+              notes: e['notes']?.toString(),
+              assetType: 'window',
+            )) {
+              continue;
+            }
+            final isEven = (winRowIdx % 2 == 0);
+            final cStyle = isEven ? dataCenterEven : dataCenterOdd;
+            final lStyle = isEven ? dataLeftEven : dataLeftOdd;
+            final rowData = [
+              date,
+              job,
+              buildingSection,
+              _cleanText(w['windowAlias']),
+              _cleanText(w['windowNumber']),
+              _formatFloor(w['floor']),
+              _cleanText(w['roomNumber']),
+              _wrapText(w['roomDesignation'], 40),
+              _wrapText(w['windowType'], 40),
+              _wrapText(w['material'], 40),
+              _cleanText(w['wingDimensions']),
+              _wrapText(w['fittings'], 40),
+              _cleanText(e['errorCode'] ?? e['code']),
+              _wrapText(
+                  e['catalogCategory'] ?? e['errorCat'] ?? e['category'], 40),
+              _wrapText(e['errorDesc'] ?? e['description'], 40),
+              _cleanNoteText(
+                _resolveNotes(
+                  e['notes'],
+                  _resolveNotes(w['junctionNotes'], w['notes']),
+                ),
+                80,
+              ),
+            ];
+            for (int c = 0; c < rowData.length; c++) {
+              _setCell(
+                winDefectSheet,
+                winColWidths,
+                winRowLineCounts,
+                col: c,
+                row: winRowIdx,
+                text: rowData[c],
+                style: winLeftCols.contains(c) ? lStyle : cStyle,
+                trackWidth: true,
+              );
+            }
+            winRowIdx++;
+          }
+        }
+      }
+      _applyDimensions(winDefectSheet, winColWidths, winRowLineCounts,
+          defaultRowHeight: 22.0, headerRowHeight: 28.0, headerRowIndex: 0);
+    }
+
     // ── Optional RWA Checklist Tabs (using exact RWA reference layout) ─────
     int rwaTabCounter = 0;
     for (final inspData in inspections) {
@@ -3286,10 +3439,12 @@ class ExcelExportService {
     }
 
     final file = File(outputPath);
+    await file.parent.create(recursive: true);
     final bytes = excel.save();
-    if (bytes != null) {
-      await file.writeAsBytes(bytes);
+    if (bytes == null) {
+      throw StateError('Kunden-Audit Excel-Export konnte nicht erzeugt werden.');
     }
+    await file.writeAsBytes(bytes);
     return file;
   }
 
@@ -3479,7 +3634,8 @@ class ExcelExportService {
         if (e is Map) {
           final code = _cleanText(e['errorCode'] ?? e['code']);
           final desc = _cleanText(e['catalogDescription'] ?? e['description']);
-          final cat = _cleanText(e['errorCat'] ?? e['category']);
+          final cat =
+              _cleanText(e['catalogCategory'] ?? e['errorCat'] ?? e['category']);
           final notes = _cleanText(e['notes']);
           if (ErrorStatusHelper.isNotice(
             errorCode: code,
@@ -3521,10 +3677,12 @@ class ExcelExportService {
     _applyDimensions(sheet, colWidths, rowLineCounts, defaultRowHeight: 22.0, headerRowHeight: 28.0, headerRowIndex: headerRowIdx);
 
     final file = File(outputPath);
+    await file.parent.create(recursive: true);
     final bytes = excel.save();
-    if (bytes != null) {
-      await file.writeAsBytes(bytes);
+    if (bytes == null) {
+      throw StateError('Tür-Akte Excel-Export konnte nicht erzeugt werden.');
     }
+    await file.writeAsBytes(bytes);
     return file;
   }
 }

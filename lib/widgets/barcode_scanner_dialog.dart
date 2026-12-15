@@ -25,11 +25,7 @@ class BarcodeScannerDialog extends StatefulWidget {
 }
 
 class _BarcodeScannerDialogState extends State<BarcodeScannerDialog> {
-  final MobileScannerController _controller = MobileScannerController(
-    detectionSpeed: DetectionSpeed.normal,
-    facing: CameraFacing.back,
-    torchEnabled: false,
-  );
+  MobileScannerController? _controller;
 
   final TextEditingController _manualController = TextEditingController();
   bool _isScanned = false;
@@ -39,31 +35,44 @@ class _BarcodeScannerDialogState extends State<BarcodeScannerDialog> {
   void initState() {
     super.initState();
     _isMobilePlatform = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    if (_isMobilePlatform) {
+      _controller = MobileScannerController(
+        detectionSpeed: DetectionSpeed.normal,
+        facing: CameraFacing.back,
+        torchEnabled: false,
+      );
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     _manualController.dispose();
     super.dispose();
   }
 
   void _onDetect(BarcodeCapture capture) {
-    if (_isScanned) return;
+    if (_isScanned || !mounted) return;
     final List<Barcode> barcodes = capture.barcodes;
     for (final barcode in barcodes) {
       final String? rawValue = barcode.rawValue?.trim();
       if (rawValue != null && rawValue.isNotEmpty) {
         _isScanned = true;
-        Navigator.pop(context, rawValue);
+        _controller?.stop();
+        if (mounted) {
+          Navigator.pop(context, rawValue);
+        }
         break;
       }
     }
   }
 
   void _submitManualInput() {
+    if (_isScanned || !mounted) return;
     final text = _manualController.text.trim();
     if (text.isNotEmpty) {
+      _isScanned = true;
+      _controller?.stop();
       Navigator.pop(context, text);
     }
   }
@@ -99,7 +108,7 @@ class _BarcodeScannerDialogState extends State<BarcodeScannerDialog> {
                       alignment: Alignment.center,
                       children: [
                         MobileScanner(
-                          controller: _controller,
+                          controller: _controller!,
                           onDetect: _onDetect,
                           errorBuilder: (context, error, child) {
                             return Container(
@@ -141,8 +150,8 @@ class _BarcodeScannerDialogState extends State<BarcodeScannerDialog> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     IconButton(
-                      icon: ValueListenableBuilder(
-                        valueListenable: _controller,
+                      icon: ValueListenableBuilder<MobileScannerState>(
+                        valueListenable: _controller!,
                         builder: (context, state, child) {
                           return Icon(
                             state.torchState == TorchState.on ? Icons.flash_on : Icons.flash_off,
@@ -150,12 +159,12 @@ class _BarcodeScannerDialogState extends State<BarcodeScannerDialog> {
                           );
                         },
                       ),
-                      onPressed: () => _controller.toggleTorch(),
+                      onPressed: () => _controller?.toggleTorch(),
                       tooltip: 'Blitzlicht umschalten',
                     ),
                     IconButton(
                       icon: const Icon(Icons.cameraswitch, color: Colors.blue),
-                      onPressed: () => _controller.switchCamera(),
+                      onPressed: () => _controller?.switchCamera(),
                       tooltip: 'Kamera wechseln',
                     ),
                   ],

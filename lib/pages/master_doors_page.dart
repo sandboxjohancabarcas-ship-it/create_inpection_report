@@ -25,6 +25,7 @@ import 'inspection_windows_page.dart';
 import 'inspection_rwa_page.dart';
 import 'new_door_page.dart';
 import 'door_history_page.dart';
+import 'main_navigation_page.dart';
 import '../utils/building_section_helper.dart';
 import '../utils/date_format_helper.dart';
 
@@ -53,6 +54,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
   String _selectedProject = 'Alle';
   bool _isLoading = true;
   bool _isProcessing = false;
+  int _loadSeq = 0;
   final TextEditingController _searchController = TextEditingController();
   final Set<int> _selectedDoorIds = {};
   final Set<int> _selectedInspectionIds = {};
@@ -63,18 +65,27 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
   @override
   void initState() {
     super.initState();
+    MainNavigationPage.activeTabNotifier.addListener(_onTabChanged);
     _loadData(isInitial: true);
+  }
+
+  void _onTabChanged() {
+    if (MainNavigationPage.activeTabNotifier.value == 0 && mounted) {
+      _loadData();
+    }
   }
 
   @override
   void dispose() {
+    MainNavigationPage.activeTabNotifier.removeListener(_onTabChanged);
     _searchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadData({bool isInitial = false}) async {
+    final int seq = ++_loadSeq;
     if (isInitial || (_masterDoors.isEmpty && _inspections.isEmpty)) {
-      setState(() => _isLoading = true);
+      if (mounted) setState(() => _isLoading = true);
     }
     try {
       final projectsList = await DatabaseService.getAllMasterProjects();
@@ -87,41 +98,46 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
         projectFilter: _selectedProject,
       );
 
-      if (mounted) {
-        setState(() {
-          _projects = [
-            {'projectNumber': 'Alle', 'objectAddress': ''},
-            ...projectsList,
-          ];
-          final projectExists = _projects.any((p) {
-            final projNum = p['projectNumber'] ?? '';
-            final objAddr = p['objectAddress'] ?? '';
-            final key = projNum.isNotEmpty ? projNum : objAddr;
-            return key == _selectedProject || projNum == _selectedProject;
-          });
-          if (!projectExists) {
-            _selectedProject = 'Alle';
-          }
-          _masterDoors = doorsList;
-          _inspections = inspectionsList;
-          _isLoading = false;
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _projects = [
+          {'projectNumber': 'Alle', 'objectAddress': ''},
+          ...projectsList,
+        ];
+        final projectExists = _projects.any((p) {
+          final projNum = p['projectNumber'] ?? '';
+          final objAddr = p['objectAddress'] ?? '';
+          final key = projNum.isNotEmpty ? projNum : objAddr;
+          return key == _selectedProject || projNum == _selectedProject;
         });
-      }
+        if (!projectExists) {
+          _selectedProject = 'Alle';
+        }
+        _masterDoors = doorsList;
+        _inspections = inspectionsList;
+        // Prune hidden/deleted IDs from bulk selection sets
+        final visibleDoorIds =
+            _filteredMasterDoors.map((d) => d['id'] as int).toSet();
+        _selectedDoorIds.removeWhere((id) => !visibleDoorIds.contains(id));
+        final visibleInspIds =
+            _inspections.map((i) => i['inspectionId'] as int).toSet();
+        _selectedInspectionIds.removeWhere((id) => !visibleInspIds.contains(id));
+        _isLoading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Fehler beim Laden: $e'),
-              backgroundColor: Colors.red),
-        );
-      }
+      if (!mounted || seq != _loadSeq) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('Fehler beim Laden: $e'),
+            backgroundColor: Colors.red),
+      );
     }
   }
 
   Future<void> _showCreateProjectDialog() async {
     final result = await CreateProjectDialog.show(context);
-    if (result == true) {
+    if (result == true && mounted) {
       await _loadData();
     }
   }
@@ -754,7 +770,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
   }
 
   Future<void> _handleDeleteSelectedDoors() async {
-    if (_selectedDoorIds.isEmpty) return;
+    if (_selectedDoorIds.isEmpty || _isProcessing) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -777,8 +793,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
       ),
     );
 
-    if (confirmed == true) {
-      setState(() => _isLoading = true);
+    if (confirmed == true && mounted) {
+      setState(() => _isProcessing = true);
       try {
         await DatabaseService.deleteDoors(_selectedDoorIds.toList());
         if (mounted) {
@@ -797,13 +813,24 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           );
         }
       } finally {
-        if (mounted) setState(() => _isLoading = false);
+        if (mounted) setState(() => _isProcessing = false);
       }
     }
   }
 
   Future<void> _handleDeleteSelectedInspections() async {
-    if (_selectedInspectionIds.isEmpty) return;
+    if (_selectedInspectionIds.isEmpty || _isProcessing) return;
+
+    final selectedRows = _inspections
+        .where((i) => _selectedInspectionIds.contains(i['inspectionId']))
+        .toList();
+    final int lockedOrDoneCount = selectedRows.where((i) {
+      final locked =
+          InspectionYearUtils.isInspectionLocked(i['isLocked'], i['date']);
+      final isDone =
+          (i['orderType'] ?? '').toString().trim().toLowerCase() == 'erledigt';
+      return locked || isDone;
+    }).length;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -811,7 +838,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
         title: const Text('Aufträge löschen'),
         content: Text(
           'Möchten Sie ${_selectedInspectionIds.length} Auftrag/Aufträge und alle zugehörigen '
-          'Prüfungsdaten unwiderruflich löschen?',
+          'Prüfungsdaten unwiderruflich löschen?'
+          '${lockedOrDoneCount > 0 ? '\n\n⚠️ Achtung: $lockedOrDoneCount ausgewählte(r) Auftrag/Aufträge sind gesperrt oder als "Erledigt" archiviert!' : ''}',
         ),
         actions: [
           TextButton(
@@ -826,8 +854,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
       ),
     );
 
-    if (confirmed == true) {
-      setState(() => _isLoading = true);
+    if (confirmed == true && mounted) {
+      setState(() => _isProcessing = true);
       try {
         await DatabaseService.deleteInspections(
             _selectedInspectionIds.toList());
@@ -847,7 +875,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           );
         }
       } finally {
-        if (mounted) setState(() => _isLoading = false);
+        if (mounted) setState(() => _isProcessing = false);
       }
     }
   }
@@ -893,33 +921,40 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
         actions: [
           if (isDoorSelectionMode) ...[
             IconButton(
-              icon: Icon(_selectedDoorIds.length == _masterDoors.length
+              icon: Icon(_filteredMasterDoors.isNotEmpty &&
+                      _filteredMasterDoors.every(
+                          (d) => _selectedDoorIds.contains(d['id'] as int))
                   ? Icons.check_box
                   : Icons.check_box_outline_blank),
               tooltip: 'Alle auswählen',
-              onPressed: _selectAllDoors,
+              onPressed: _isProcessing ? null : _selectAllDoors,
             ),
             IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.red),
               tooltip: 'Ausgewählte löschen',
-              onPressed: _handleDeleteSelectedDoors,
+              onPressed: _isProcessing ? null : _handleDeleteSelectedDoors,
             ),
           ] else if (isInspectionSelectionMode) ...[
             IconButton(
-              icon: Icon(_selectedInspectionIds.length == _inspections.length
+              icon: Icon(_inspections.isNotEmpty &&
+                      _inspections.every((i) => _selectedInspectionIds
+                          .contains(i['inspectionId'] as int))
                   ? Icons.check_box
                   : Icons.check_box_outline_blank),
               tooltip: 'Alle auswählen',
-              onPressed: () {
-                setState(() {
-                  if (_selectedInspectionIds.length == _inspections.length) {
-                    _selectedInspectionIds.clear();
-                  } else {
-                    _selectedInspectionIds.addAll(
-                        _inspections.map((i) => i['inspectionId'] as int));
-                  }
-                });
-              },
+              onPressed: _isProcessing
+                  ? null
+                  : () {
+                      setState(() {
+                        if (_selectedInspectionIds.length ==
+                            _inspections.length) {
+                          _selectedInspectionIds.clear();
+                        } else {
+                          _selectedInspectionIds.addAll(_inspections
+                              .map((i) => i['inspectionId'] as int));
+                        }
+                      });
+                    },
             ),
             IconButton(
               icon: const Icon(Icons.upload_file),
@@ -951,7 +986,8 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
             IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.red),
               tooltip: 'Ausgewählte löschen',
-              onPressed: _handleDeleteSelectedInspections,
+              onPressed:
+                  _isProcessing ? null : _handleDeleteSelectedInspections,
             ),
           ] else ...[
             IconButton(
@@ -970,7 +1006,11 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
               tooltip: 'Export-Center & Berichte (PDF, Excel, Craftnote, GAEB)',
               onPressed: _isProcessing
                   ? null
-                  : () => ExportCenterDialog.show(context, isManagerMode: true),
+                  : () async {
+                      await ExportCenterDialog.show(context,
+                          isManagerMode: true);
+                      if (mounted) await _loadData();
+                    },
             ),
             IconButton(
               icon: const Icon(Icons.receipt_long_outlined,
@@ -982,29 +1022,34 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
               icon: const Icon(Icons.more_vert),
               tooltip: 'Weitere Aktionen & Einstellungen',
               constraints: const BoxConstraints(minWidth: 260, maxWidth: 320),
-              onSelected: (value) {
+              onSelected: (value) async {
                 switch (value) {
                   case 'craftnote_settings':
-                    CraftnoteSettingsDialog.show(context);
+                    final changed = await CraftnoteSettingsDialog.show(context);
+                    if (changed == true && mounted) setState(() {});
                     break;
                   case 'sync_craftnote':
-                    _handleSyncCraftnoteProjects();
+                    if (!_isProcessing) await _handleSyncCraftnoteProjects();
                     break;
                   case 'batch_migration':
-                    BatchMigrationDialog.show(context,
-                        onMigrationCompleted: _loadData);
+                    if (!_isProcessing) {
+                      await BatchMigrationDialog.show(context,
+                          onMigrationCompleted: _loadData);
+                    }
                     break;
                   case 'migration_audit':
-                    MigrationLogDialog.show(context);
+                    await MigrationLogDialog.show(context);
                     break;
                   case 'app_logs':
-                    AppLogDialog.show(context);
+                    await AppLogDialog.show(context);
                     break;
                   case 'app_info':
-                    AppVersionDialog.show(context, isManager: true);
+                    final restored =
+                        await AppVersionDialog.show(context, isManager: true);
+                    if (restored == true && mounted) await _loadData();
                     break;
                   case 'purge_all':
-                    _handlePurgeAll();
+                    if (!_isProcessing) await _handlePurgeAll();
                     break;
                 }
               },
@@ -1342,7 +1387,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   IconButton(
-                    onPressed: _handleDeleteSelectedDoors,
+                    onPressed: _isProcessing ? null : _handleDeleteSelectedDoors,
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
                     tooltip: 'Auswahl löschen',
                   ),
@@ -1363,7 +1408,9 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       IconButton(
-                        onPressed: _handleDeleteSelectedInspections,
+                        onPressed: _isProcessing
+                            ? null
+                            : _handleDeleteSelectedInspections,
                         icon:
                             const Icon(Icons.delete_outline, color: Colors.red),
                         tooltip: 'Auswahl löschen',
@@ -1405,12 +1452,15 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                         child: TextButton.icon(
                           onPressed: _isProcessing
                               ? null
-                              : () => ExportCenterDialog.show(
+                              : () async {
+                                  await ExportCenterDialog.show(
                                     context,
                                     initialInspectionId:
                                         _selectedInspectionIds.first,
                                     isManagerMode: true,
-                                  ),
+                                  );
+                                  if (mounted) await _loadData();
+                                },
                           icon: const Icon(Icons.drive_file_move_outlined,
                               color: Colors.indigoAccent),
                           label: const Text('Berichte & Export',
@@ -1512,10 +1562,10 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           0,
           (sum, item) => sum + ((item['windowCount'] as num?)?.toInt() ?? 0),
         );
-        final totalRwa = projectInspections
-            .where(
-                (item) => item['assetType']?.toString().toLowerCase() == 'rwa')
-            .length;
+        final totalRwa = projectInspections.fold<int>(
+          0,
+          (sum, item) => sum + ((item['rwaCount'] as num?)?.toInt() ?? 0),
+        );
 
         final List<String> countsSummary = [];
         if (totalDoors > 0) countsSummary.add('$totalDoors Tür(en)');
@@ -1548,7 +1598,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           child: ExpansionTile(
-            key: PageStorageKey('project_group_${projectGroupTitle}_$index'),
+            key: PageStorageKey('project_group_$projectGroupTitle'),
             initiallyExpanded: false,
             leading: Checkbox(
               value: isAllProjectSelected
@@ -1586,11 +1636,22 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                         firstJob['objectAddress']?.toString().trim() ?? '';
                     final client =
                         firstJob['clientName']?.toString().trim() ?? '';
+                    final section =
+                        firstJob['buildingSection']?.toString().trim() ?? '';
+                    final rawAsset =
+                        firstJob['assetType']?.toString().trim().toLowerCase() ??
+                            'door';
+                    final initialAsset = (rawAsset == 'window' || rawAsset == 'rwa')
+                        ? rawAsset
+                        : 'door';
                     final created = await CreateProjectDialog.show(
                       context,
                       initialProjectNumber: pNum.isNotEmpty ? pNum : null,
                       initialObjectAddress: addr.isNotEmpty ? addr : null,
+                      initialBuildingSection:
+                          section.isNotEmpty ? section : null,
                       initialClientName: client.isNotEmpty ? client : null,
+                      initialAssetType: initialAsset,
                     );
                     if (created == true && mounted) {
                       _loadData();
@@ -1787,7 +1848,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                           onTap: () async {
                             await DatabaseService.setInspectionLockStatus(
                                 id, !locked);
-                            _loadData();
+                            if (mounted) _loadData();
                           },
                           child: Container(
                             padding: const EdgeInsets.symmetric(
@@ -1882,7 +1943,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                 ? '${(job['windowCount'] as num?)?.toInt() ?? 0} Fenster erfasst'
                                 : (job['assetType']?.toString().toLowerCase() ==
                                         'rwa')
-                                    ? 'RWA-System erfasst'
+                                    ? '${(job['rwaCount'] as num?)?.toInt() ?? 0} RWA-Anlagen erfasst'
                                     : '${(job['doorCount'] as num?)?.toInt() ?? 0} Türen erfasst',
                             style: TextStyle(
                                 fontSize: 12,
@@ -1963,6 +2024,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                                         projectNumber: projNum,
                                         buildingSection: buildingSectionStr,
                                         assetType: assetTypeStr,
+                                        preferredPrimaryId: id,
                                       );
                                       if (mounted) {
                                         ScaffoldMessenger.of(context)
@@ -2003,7 +2065,7 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                           onPressed: () async {
                             await DatabaseService.setInspectionLockStatus(
                                 id, !locked);
-                            _loadData();
+                            if (mounted) _loadData();
                           },
                         ),
                         IconButton(
@@ -2249,7 +2311,13 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                   selected: _errorFilter == ErrorFilterOption.all,
                   onSelected: (selected) {
                     if (selected) {
-                      setState(() => _errorFilter = ErrorFilterOption.all);
+                      setState(() {
+                        _errorFilter = ErrorFilterOption.all;
+                        final vis = _filteredMasterDoors
+                            .map((d) => d['id'] as int)
+                            .toSet();
+                        _selectedDoorIds.removeWhere((id) => !vis.contains(id));
+                      });
                     }
                   },
                 ),
@@ -2267,8 +2335,13 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                   selected: _errorFilter == ErrorFilterOption.withErrors,
                   onSelected: (selected) {
                     if (selected) {
-                      setState(
-                          () => _errorFilter = ErrorFilterOption.withErrors);
+                      setState(() {
+                        _errorFilter = ErrorFilterOption.withErrors;
+                        final vis = _filteredMasterDoors
+                            .map((d) => d['id'] as int)
+                            .toSet();
+                        _selectedDoorIds.removeWhere((id) => !vis.contains(id));
+                      });
                     }
                   },
                 ),
@@ -2286,8 +2359,13 @@ class _MasterDoorsPageState extends State<MasterDoorsPage> {
                   selected: _errorFilter == ErrorFilterOption.errorFree,
                   onSelected: (selected) {
                     if (selected) {
-                      setState(
-                          () => _errorFilter = ErrorFilterOption.errorFree);
+                      setState(() {
+                        _errorFilter = ErrorFilterOption.errorFree;
+                        final vis = _filteredMasterDoors
+                            .map((d) => d['id'] as int)
+                            .toSet();
+                        _selectedDoorIds.removeWhere((id) => !vis.contains(id));
+                      });
                     }
                   },
                 ),

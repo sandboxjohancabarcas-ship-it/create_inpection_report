@@ -1,8 +1,7 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:file_picker/file_picker.dart';
 import '../utils/error_status_helper.dart';
+import '../utils/file_export_helper.dart';
 
 class FullScreenPhotoGalleryViewer extends StatefulWidget {
   final List<String> photos;
@@ -40,6 +39,19 @@ class _FullScreenPhotoGalleryViewerState
         _focusNode.requestFocus();
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant FullScreenPhotoGalleryViewer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.photos.isEmpty) {
+      _currentIndex = 0;
+    } else if (_currentIndex >= widget.photos.length) {
+      _currentIndex = widget.photos.length - 1;
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(_currentIndex);
+      }
+    }
   }
 
   @override
@@ -89,25 +101,20 @@ class _FullScreenPhotoGalleryViewerState
         throw const FormatException('Ungültige Bilddaten');
       }
 
-      final savePath = await FilePicker.platform.saveFile(
+      final savePath = await FileExportHelper.saveFileSafely(
+        defaultFileName: fileName,
         dialogTitle: 'Foto speichern unter...',
-        fileName: fileName,
-        type: FileType.custom,
+        fileBytes: bytes,
         allowedExtensions: ['jpg', 'jpeg', 'png'],
       );
 
-      if (savePath != null) {
-        final file = File(savePath);
-        await file.writeAsBytes(bytes);
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Foto erfolgreich gespeichert:\n$savePath'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
+      if (savePath != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Foto erfolgreich gespeichert:\n$savePath'),
+            backgroundColor: Colors.green,
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {

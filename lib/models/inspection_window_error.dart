@@ -28,6 +28,7 @@ class InspectionWindowError {
     int? id,
     int? inspectionWindowId,
     int? errorId,
+    bool clearErrorId = false,
     String? errorCode,
     int? quantity,
     String? severity,
@@ -38,7 +39,7 @@ class InspectionWindowError {
     return InspectionWindowError(
       id: id ?? this.id,
       inspectionWindowId: inspectionWindowId ?? this.inspectionWindowId,
-      errorId: errorId ?? this.errorId,
+      errorId: clearErrorId ? null : (errorId ?? this.errorId),
       errorCode: errorCode ?? this.errorCode,
       quantity: quantity ?? this.quantity,
       severity: severity ?? this.severity,
@@ -62,15 +63,15 @@ class InspectionWindowError {
 
   factory InspectionWindowError.fromMap(Map<String, dynamic> map) =>
       InspectionWindowError(
-        id: map['id'],
-        inspectionWindowId: map['inspectionWindowId'],
-        errorId: map['errorId'],
-        errorCode: map['errorCode'] ?? '',
-        quantity: map['quantity'] ?? 1,
-        severity: map['severity'] ?? 'medium',
-        notes: map['notes'] ?? '',
-        resolutionStatus: map['resolutionStatus'] ?? 'Open',
-        attachments: map['attachments'] ?? '',
+        id: (map['id'] as num?)?.toInt(),
+        inspectionWindowId: (map['inspectionWindowId'] as num?)?.toInt() ?? 0,
+        errorId: (map['errorId'] as num?)?.toInt(),
+        errorCode: map['errorCode']?.toString() ?? '',
+        quantity: (map['quantity'] as num?)?.toInt() ?? 1,
+        severity: map['severity']?.toString() ?? 'medium',
+        notes: map['notes']?.toString() ?? '',
+        resolutionStatus: map['resolutionStatus']?.toString() ?? 'Open',
+        attachments: map['attachments']?.toString() ?? '',
       );
 
   bool get isOpen => ErrorStatusHelper.isOpen(resolutionStatus);
@@ -83,6 +84,7 @@ class InspectionWindowError {
       errorCode: errorCode,
       severity: severity,
       notes: notes,
+      assetType: 'window',
     );
   }
 

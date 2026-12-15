@@ -49,11 +49,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
           'wartung',
           'sqlite',
           'xlsx',
-          'xls',
           'xlsm',
           'xlms',
-          'csv',
-          'pdf'
         ],
       );
 
@@ -155,6 +152,11 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
     final List<DoorChangeItem> allDoorChanges = [];
     final List<String> allNewCatalogProposals = [];
     final List<InspectionFileReportItem> allFileReports = [];
+    final List<LegacyMigrationAudit> allLegacyAudits = [];
+    final List<DoorConflict> allDoorConflicts = [];
+    bool sawRwaFile = false;
+    bool sawWindowFile = false;
+    bool sawDoorFile = false;
     final List<String> processedNames = [];
     final List<String> skippedNames = [];
 
@@ -253,6 +255,7 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
             List.from(fileResult.doorConflicts);
 
         // 2. Check and show Catalog/Error conflicts for THIS specific file
+        List<ConflictResolution>? appliedCatalogResolutions;
         if (fileResult.catalogConflicts.isNotEmpty && mounted) {
           final catalogResolutions =
               await Navigator.of(context).push<List<ConflictResolution>>(
@@ -261,17 +264,19 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                 conflicts: fileResult.catalogConflicts,
                 sourceFiles: [file],
                 excelImportPlan: chosenPlan,
+                reimportOnApply: false,
               ),
             ),
           );
 
           if (catalogResolutions != null) {
+            appliedCatalogResolutions = catalogResolutions;
             // Re-run single file migration with resolutions applied to get updated doors and fresh door conflicts
-            if (['xlsx', 'xls', 'xlsm', 'xlms', 'csv'].contains(ext)) {
+            if (BatchMigrationService.excelExtensions.contains(ext)) {
               fileResult = await BatchMigrationService.migrateSingleFile(
                 file,
                 resolutions: catalogResolutions,
-                plan: chosenPlan?.copyWith(skipExistingInDb: false),
+                plan: chosenPlan,
               );
               currentDoorConflicts = List.from(fileResult.doorConflicts);
             }
@@ -280,7 +285,7 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
 
         // 3. Check and show Door/Property conflicts for THIS specific file
         if (currentDoorConflicts.isNotEmpty && mounted) {
-          await Navigator.of(context).push(
+          final resolvedDoors = await Navigator.of(context).push<bool>(
             MaterialPageRoute(
               builder: (context) => DoorConflictReviewPage(
                 conflicts: currentDoorConflicts,
@@ -288,10 +293,29 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
               ),
             ),
           );
+          // Re-run Excel import after door conflicts are resolved so the newly
+          // accepted/created doors get linked into inspection_doors & defects.
+          if (resolvedDoors == true &&
+              BatchMigrationService.excelExtensions.contains(ext)) {
+            fileResult = await BatchMigrationService.migrateSingleFile(
+              file,
+              resolutions: appliedCatalogResolutions,
+              plan: chosenPlan?.copyWith(skipExistingInDb: false),
+            );
+          } else {
+            allDoorConflicts.addAll(currentDoorConflicts);
+          }
         }
 
         // 4. Accumulate reports and counts for this file
         processedNames.add(fileName);
+        if (fileResult.isRwa) {
+          sawRwaFile = true;
+        } else if (fileResult.isWindow) {
+          sawWindowFile = true;
+        } else {
+          sawDoorFile = true;
+        }
         if (fileResult.importReport != null) {
           newDoorsCount += fileResult.importReport!.newDoorsCount;
           updatedDoorsCount += fileResult.importReport!.updatedDoorsCount;
@@ -308,6 +332,10 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
           allDoorChanges.addAll(fileResult.importReport!.doorChanges);
           allNewCatalogProposals
               .addAll(fileResult.importReport!.newCatalogProposals);
+          allLegacyAudits.addAll(fileResult.importReport!.legacyAudits);
+          if (fileResult.importReport!.doorConflicts.isNotEmpty) {
+            allDoorConflicts.addAll(fileResult.importReport!.doorConflicts);
+          }
         } else {
           newDoorsCount += fileResult.newDoorsCount;
           updatedDoorsCount += fileResult.updatedDoorsCount;
@@ -337,9 +365,9 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
       widget.onMigrationCompleted?.call();
 
       String aggregatedAssetType = 'door';
-      final hasWindows = newWindowsCount + updatedWindowsCount > 0;
-      final hasDoors = newDoorsCount + updatedDoorsCount > 0;
-      final hasRwa = newRwaCount + updatedRwaCount > 0;
+      final hasWindows = (newWindowsCount + updatedWindowsCount > 0) || sawWindowFile;
+      final hasDoors = (newDoorsCount + updatedDoorsCount > 0) || sawDoorFile;
+      final hasRwa = (newRwaCount + updatedRwaCount > 0) || sawRwaFile;
       final typesCount =
           (hasDoors ? 1 : 0) + (hasWindows ? 1 : 0) + (hasRwa ? 1 : 0);
       if (typesCount > 1) {
@@ -369,6 +397,8 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
         doorChanges: allDoorChanges,
         newCatalogProposals: allNewCatalogProposals,
         fileReports: allFileReports,
+        doorConflicts: allDoorConflicts,
+        legacyAudits: allLegacyAudits,
       );
 
       // Show Import Report Dialog with itemized per-file results on active parent context
@@ -448,7 +478,7 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'Es werden alle konformen Dateien (.db, .xlsx, .csv, .pdf) automatisch erkannt und in die Haupt-DB integriert.',
+                    'Es werden alle konformen Dateien (.db, .xlsx, .xlsm) automatisch erkannt und in die Haupt-DB integriert.',
                     style: TextStyle(fontSize: 12, color: Colors.grey),
                   ),
                 ],
@@ -458,7 +488,7 @@ class _BatchMigrationDialogState extends State<BatchMigrationDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Wählen Sie eine der folgenden Optionen. Alle konformen Dateiformate (.db, .xlsx, .csv, .pdf) werden automatisch migriert:',
+                    'Wählen Sie eine der folgenden Optionen. Alle konformen Dateiformate (.db, .xlsx, .xlsm) werden automatisch migriert:',
                     style: TextStyle(fontSize: 13, color: Colors.black87),
                   ),
                   const SizedBox(height: 20),

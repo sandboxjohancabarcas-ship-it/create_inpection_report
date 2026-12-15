@@ -639,15 +639,34 @@ class ImportReportDialog extends StatelessWidget {
                           tooltip: 'Als Textdatei exportieren',
                           icon: const Icon(Icons.download, size: 20),
                           onPressed: () async {
-                            final text = audit.generateFormattedReportText();
-                            final defaultName =
-                                '${FileExportHelper.sanitizePathComponent(audit.jobNumber, fallback: "migration")}_audit_${DateFormat("ddMMyyyy_HHmmss").format(DateTime.now())}.txt';
-                            await FileExportHelper.saveFileSafely(
-                              defaultFileName: defaultName,
-                              dialogTitle: 'Migrationsbericht speichern',
-                              fileBytes: Uint8List.fromList(utf8.encode(text)),
-                              allowedExtensions: ['txt'],
-                            );
+                            try {
+                              final text = audit.generateFormattedReportText();
+                              final defaultName =
+                                  '${FileExportHelper.sanitizePathComponent(audit.jobNumber, fallback: "migration")}_audit_${DateFormat("ddMMyyyy_HHmmss").format(DateTime.now())}.txt';
+                              final savedPath = await FileExportHelper.saveFileSafely(
+                                defaultFileName: defaultName,
+                                dialogTitle: 'Migrationsbericht speichern',
+                                fileBytes: Uint8List.fromList(utf8.encode(text)),
+                                allowedExtensions: ['txt'],
+                              );
+                              if (savedPath != null && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Bericht gespeichert: $savedPath'),
+                                    backgroundColor: Colors.green,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Fehler beim Speichern: $e'),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                              }
+                            }
                           },
                         ),
                       ],

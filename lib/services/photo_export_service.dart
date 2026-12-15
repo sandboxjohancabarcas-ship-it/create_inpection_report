@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/local_database_service.dart';
+import 'package:wartungstool/utils/date_format_helper.dart';
 import 'package:wartungstool/utils/error_status_helper.dart';
 import 'package:wartungstool/utils/photo_name_helper.dart';
 
@@ -25,28 +26,8 @@ class PhotoExportService {
   /// Splits a comma-separated attachment string into individual photo entries
   /// WITHOUT splitting `data:image/...;base64,<payload>` at its internal comma.
   /// Also handles optional `timestamp#data:image/...;base64,<payload>` prefixes.
-  static List<String> splitAttachmentEntries(String rawAttachments) {
-    if (rawAttachments.trim().isEmpty) return const [];
-    final rawParts = rawAttachments.split(',');
-    final List<String> entries = [];
-    for (int i = 0; i < rawParts.length; i++) {
-      final token = rawParts[i].trim();
-      if (token.isEmpty) continue;
-      final lower = token.toLowerCase();
-      final isDataUriHeader =
-          (lower.startsWith('data:') || lower.contains('#data:')) &&
-              lower.endsWith(';base64');
-      if (isDataUriHeader && i + 1 < rawParts.length) {
-        final payload = rawParts[++i].trim();
-        if (payload.isNotEmpty) {
-          entries.add('$token,$payload');
-        }
-      } else {
-        entries.add(token);
-      }
-    }
-    return entries;
-  }
+  static List<String> splitAttachmentEntries(String rawAttachments) =>
+      PhotoNameHelper.splitAttachmentEntries(rawAttachments);
 
   /// Default export directory for photos.
   static Future<String> getDefaultExportDirectory({String? subFolder}) async {
@@ -86,16 +67,26 @@ class PhotoExportService {
         ? await DatabaseService.getInspectionById(inspectionId)
         : await LocalDatabaseService.getInspectionById(inspectionId);
 
+    if (inspection == null) {
+      throw StateError('Inspektion #$inspectionId wurde nicht gefunden.');
+    }
+
     final jobStr =
-        inspection?['jobNumber']?.toString().trim().isNotEmpty == true
-            ? inspection!['jobNumber'].toString().trim()
+        inspection['jobNumber']?.toString().trim().isNotEmpty == true
+            ? inspection['jobNumber'].toString().trim()
             : 'Auftrag_$inspectionId';
     final safeJob = PhotoNameHelper.sanitizeForFilename(jobStr);
+    final DateTime fallbackPhotoTimestamp =
+        DateFormatHelper.tryParseFlexible(inspection['date']) ??
+            DateTime(2000, 1, 1);
 
     final assetType =
-        (inspection?['assetType']?.toString() ?? 'door').toLowerCase();
+        (inspection['assetType']?.toString() ?? 'door').trim().toLowerCase();
     final isWindow = assetType == 'window';
-    final isRwa = assetType == 'rwa';
+    final isRwa = assetType == 'rwa' ||
+        assetType == 'rwa-anlage' ||
+        assetType.contains('smoke') ||
+        assetType.contains('rauch');
 
     // 2. Prepare target directory
     final String targetDir;
@@ -119,29 +110,33 @@ class PhotoExportService {
     int photoCounter = 0;
     int failedCount = 0;
 
+    bool _isPngBytes(List<int> bytes) =>
+        bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47;
+
     Future<void> savePhotoBytes({
       required String rawData,
       required String baseFileName,
     }) async {
-      final safeBase = PhotoNameHelper.sanitizeForFilename(baseFileName);
-      String uniqueFileName = safeBase.isNotEmpty ? safeBase : 'photo.jpg';
-      int duplicateCounter = 1;
-      while (exportedFilesLower.contains(uniqueFileName.toLowerCase()) ||
-          File(p.join(targetDir, uniqueFileName)).existsSync()) {
-        final lowerBase = safeBase.toLowerCase();
-        final baseNameNoExt = lowerBase.endsWith('.jpg')
-            ? safeBase.substring(0, safeBase.length - 4)
-            : safeBase;
-        uniqueFileName = '${baseNameNoExt}_$duplicateCounter.jpg';
-        duplicateCounter++;
-      }
+      final safeBaseRaw = PhotoNameHelper.sanitizeForFilename(baseFileName);
+      final safeBase = safeBaseRaw.isNotEmpty ? safeBaseRaw : 'photo.jpg';
 
       try {
         List<int>? bytes;
-        final trimmed = rawData.trim();
+        var trimmed = rawData.trim();
+        // Strip optional timestamp# prefix before checking if payload is a file path
+        final hashIdx = trimmed.indexOf('#');
+        if (hashIdx >= 0 && hashIdx < 32) {
+          final prefix = trimmed.substring(0, hashIdx);
+          if (RegExp(r'^[0-9_\-T:.]+$').hasMatch(prefix)) {
+            trimmed = trimmed.substring(hashIdx + 1).trim();
+          }
+        }
         final bool looksLikeFilePath =
             !trimmed.toLowerCase().startsWith('data:') &&
-                !trimmed.contains('#') &&
                 trimmed.length < 512 &&
                 !trimmed.contains('\n');
         if (looksLikeFilePath && await File(trimmed).exists()) {
@@ -151,6 +146,26 @@ class PhotoExportService {
         }
 
         if (bytes != null && bytes.isNotEmpty) {
+          String effectiveBase = safeBase;
+          if (_isPngBytes(bytes) &&
+              effectiveBase.toLowerCase().endsWith('.jpg')) {
+            effectiveBase =
+                '${effectiveBase.substring(0, effectiveBase.length - 4)}.png';
+          }
+          final ext = p.extension(effectiveBase).isNotEmpty
+              ? p.extension(effectiveBase)
+              : '.jpg';
+          final baseNoExt = p.extension(effectiveBase).isNotEmpty
+              ? effectiveBase.substring(0, effectiveBase.length - ext.length)
+              : effectiveBase;
+          String uniqueFileName = '$baseNoExt$ext';
+          int duplicateCounter = 1;
+          while (exportedFilesLower.contains(uniqueFileName.toLowerCase()) ||
+              File(p.join(targetDir, uniqueFileName)).existsSync()) {
+            uniqueFileName = '${baseNoExt}_$duplicateCounter$ext';
+            duplicateCounter++;
+          }
+
           final filePath = p.join(targetDir, uniqueFileName);
           final file = File(filePath);
           await file.writeAsBytes(bytes);
@@ -162,7 +177,7 @@ class PhotoExportService {
         }
       } catch (e) {
         failedCount++;
-        print('[PhotoExportService] Error saving photo "$uniqueFileName": $e');
+        print('[PhotoExportService] Error saving photo "$safeBase": $e');
       }
     }
 
@@ -207,6 +222,7 @@ class PhotoExportService {
             final fileName = PhotoNameHelper.formatGeneralDoorPhotoName(
               doorAlias: resolvedAlias,
               jobNumber: safeJob,
+              timestamp: fallbackPhotoTimestamp,
               timestampStr: entryTimestamp,
               photoIndex: (rwaPhotos.length > 1) ? (i + 1) : null,
               extension: 'jpg',
@@ -316,6 +332,7 @@ class PhotoExportService {
           final fileName = PhotoNameHelper.formatGeneralDoorPhotoName(
             doorAlias: resolvedAlias,
             jobNumber: safeJob,
+            timestamp: fallbackPhotoTimestamp,
             timestampStr: entryTimestamp,
             photoIndex: (windowPhotos.length > 1) ? (i + 1) : null,
             extension: 'jpg',
@@ -380,15 +397,11 @@ class PhotoExportService {
         if (d.id != null) d.id!: d,
     };
 
-    // 3. Fetch door junctions and errors
+    // 3. Fetch door junctions and errors (avoid N+1 queries in Inspector mode)
     final junctions = isManagerMode
         ? await DatabaseService.getInspectionDoorsByInspectionId(inspectionId)
-        : [
-            for (final d in doors)
-              if (d.id != null)
-                await LocalDatabaseService.getInspectionDoor(
-                    inspectionId, d.id!)
-          ].whereType<Map<String, dynamic>>().toList();
+        : await LocalDatabaseService.getInspectionDoorsByInspectionId(
+            inspectionId);
 
     final List<int> junctionIds =
         junctions.map((j) => j['id'] as int?).whereType<int>().toList();
@@ -439,6 +452,7 @@ class PhotoExportService {
         final fileName = PhotoNameHelper.formatGeneralDoorPhotoName(
           doorAlias: resolvedAlias,
           jobNumber: safeJob,
+          timestamp: fallbackPhotoTimestamp,
           timestampStr: entryTimestamp,
           photoIndex: (doorPhotos.length > 1) ? (i + 1) : null,
           extension: 'jpg',

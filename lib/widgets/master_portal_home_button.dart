@@ -1,18 +1,21 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../pages/main_navigation_page.dart';
 
 /// A quick-navigation button that instantly returns the manager to the root
-/// Master-Portal view regardless of how deep they are in the navigation tree.
+/// Master-Portal view (Tab 0) regardless of how deep they are in the navigation tree.
 class MasterPortalHomeButton extends StatelessWidget {
   final Color? color;
   final String tooltip;
   final bool? isManagerMode;
+  final VoidCallback? onBeforeNavigate;
 
   const MasterPortalHomeButton({
     super.key,
     this.color,
     this.tooltip = 'Schnell-Navigation: Zum Master-Portal',
     this.isManagerMode,
+    this.onBeforeNavigate,
   });
 
   @override
@@ -32,6 +35,8 @@ class MasterPortalHomeButton extends StatelessWidget {
       ),
       tooltip: tooltip,
       onPressed: () {
+        onBeforeNavigate?.call();
+        MainNavigationPage.activeTabNotifier.value = 0;
         Navigator.of(context).popUntil((route) => route.isFirst);
       },
     );

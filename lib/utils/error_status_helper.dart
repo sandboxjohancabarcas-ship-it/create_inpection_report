@@ -35,6 +35,58 @@ class ErrorStatusHelper {
     return !isResolved(status) && !isInProgress(status);
   }
 
+  /// Returns `true` when an asset's junction status represents a completed/inspected
+  /// check across Doors, Windows, and RWA modules.
+  static bool isAssetProcessed(String? status) {
+    final s = (status ?? '').trim().toLowerCase();
+    return s == 'inspected' ||
+        s == 'geprüft' ||
+        s == 'geprueft' ||
+        s == 'completed' ||
+        s == 'passed' ||
+        s == 'failed' ||
+        s == 'done' ||
+        s == 'bearbeitet' ||
+        s == 'defects' ||
+        s == 'haserrors' ||
+        s == 'ok' ||
+        s == 'in ordnung' ||
+        s == 'mängel' ||
+        s == 'maengel';
+  }
+
+  /// Normalizes any severity string (English/German/legacy) to canonical
+  /// lowercase values: `'low'`, `'medium'`, `'high'`, `'critical'`
+  /// (or `'Hinweis'` when [allowHinweis] is `true`).
+  static String normalizeSeverity(String? raw, {bool allowHinweis = false}) {
+    final s = (raw ?? '').trim().toLowerCase();
+    switch (s) {
+      case 'low':
+      case 'niedrig':
+      case 'minor':
+      case 'gering':
+        return 'low';
+      case 'medium':
+      case 'mittel':
+      case 'mangel':
+      case 'moderate':
+        return 'medium';
+      case 'high':
+      case 'hoch':
+      case 'major':
+        return 'high';
+      case 'critical':
+      case 'kritisch':
+      case 'gefahr':
+        return 'critical';
+      case 'hinweis':
+      case 'notice':
+        return allowHinweis ? 'Hinweis' : 'low';
+      default:
+        return 'medium';
+    }
+  }
+
   /// Returns `true` when an error/defect entry represents an informational
   /// advisory notice ("Hinweis" / "Empfehlung") rather than a blocking defect.
   static bool isNotice({
@@ -43,17 +95,30 @@ class ErrorStatusHelper {
     String? category,
     String? description,
     String? notes,
+    String? assetType,
   }) {
     final c = (errorCode ?? '').trim().toLowerCase();
     final s = (severity ?? '').trim().toLowerCase();
     final cat = (category ?? '').trim().toLowerCase();
     final d = (description ?? '').trim().toLowerCase();
     final n = (notes ?? '').trim().toLowerCase();
+    final at = (assetType ?? '').trim().toLowerCase();
 
-    return s == 'hinweis' ||
+    // Holzfenster advisory notices 20.1–20.13 in window_error_catalog.json
+    bool isHolzfensterNotice = false;
+    if (at == 'window' && c.startsWith('20.')) {
+      final suffix = int.tryParse(c.substring(3));
+      if (suffix != null && suffix >= 1 && suffix <= 13) {
+        isHolzfensterNotice = true;
+      }
+    }
+
+    return isHolzfensterNotice ||
+        s == 'hinweis' ||
         s == 'notice' ||
         cat == 'hinweis' ||
         cat.contains('hinweis') ||
+        cat.contains('anmerkung') ||
         cat == 'empfehlung' ||
         c.startsWith('hinweis') ||
         c.startsWith('0.') ||

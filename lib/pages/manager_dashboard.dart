@@ -9,6 +9,7 @@ import 'door_options_manager_page.dart';
 import '../services/app_version_service.dart';
 import '../widgets/app_version_dialog.dart';
 import '../widgets/craftnote_settings_dialog.dart';
+import 'main_navigation_page.dart';
 
 class ManagerDashboard extends StatefulWidget {
   const ManagerDashboard({super.key});
@@ -47,29 +48,47 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   @override
   void initState() {
     super.initState();
+    MainNavigationPage.activeTabNotifier.addListener(_onTabChanged);
     _loadErrors();
+  }
+
+  void _onTabChanged() {
+    if (MainNavigationPage.activeTabNotifier.value == 1 && mounted) {
+      _loadErrors();
+    }
   }
 
   @override
   void dispose() {
+    MainNavigationPage.activeTabNotifier.removeListener(_onTabChanged);
     searchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadErrors() async {
-    setState(() => isLoading = true);
+    if (mounted) setState(() => isLoading = true);
     try {
       // Check if catalog is empty and auto-populate if necessary
       var approved =
           await DatabaseService.getAllErrorCatalog(status: 'Approved');
       var pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
+      bool reloaded = false;
       if (approved.isEmpty && pending.isEmpty) {
         await DatabaseService.checkAndInitializeCatalog();
-        approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
-        pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
-      } else if (!approved.any((e) => e.assetType.toLowerCase() == 'rwa') &&
-          !pending.any((e) => e.assetType.toLowerCase() == 'rwa')) {
-        await DatabaseService.checkAndInitializeRwaCatalog();
+        reloaded = true;
+      } else {
+        if (!approved.any((e) => e.assetType.toLowerCase() == 'window') &&
+            !pending.any((e) => e.assetType.toLowerCase() == 'window')) {
+          await DatabaseService.checkAndInitializeWindowCatalog();
+          reloaded = true;
+        }
+        if (!approved.any((e) => e.assetType.toLowerCase() == 'rwa') &&
+            !pending.any((e) => e.assetType.toLowerCase() == 'rwa')) {
+          await DatabaseService.checkAndInitializeRwaCatalog();
+          reloaded = true;
+        }
+      }
+      if (reloaded) {
         approved = await DatabaseService.getAllErrorCatalog(status: 'Approved');
         pending = await DatabaseService.getAllErrorCatalog(status: 'Pending');
       }
@@ -101,6 +120,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       final pRwas =
           pending.where((e) => e.assetType.toLowerCase() == 'rwa').length;
 
+      if (!mounted) return;
       setState(() {
         doorErrors = doors;
         windowErrors = windows;
@@ -127,8 +147,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
 
       _filterErrors();
     } catch (e) {
-      setState(() => isLoading = false);
       if (mounted) {
+        setState(() => isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Fehler beim Laden: $e')),
         );
@@ -172,7 +192,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     });
   }
 
-  void _showEditErrorDialog({ErrorCatalog? error}) {
+  Future<void> _showEditErrorDialog({ErrorCatalog? error}) async {
     String dialogAssetType = error?.assetType.toLowerCase() ??
         (selectedAssetType == 'window'
             ? 'window'
@@ -201,7 +221,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     final normReferenceController =
         TextEditingController(text: error?.normReference ?? '');
 
-    showDialog(
+    try {
+      await showDialog(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (context, setDialogState) {
@@ -382,25 +403,27 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     return;
                   }
 
-                  // Prevent accidentally overwriting an existing catalog entry on creation
-                  if (error == null) {
-                    final existingList = await DatabaseService.getAllErrorCatalog(
-                        assetType: dialogAssetType);
-                    final collision = CatalogIntegrityService.findCodeCollision(
-                        trimmedCode, existingList);
-                    if (collision != null) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Code "$trimmedCode" existiert bereits ("${collision.description}"). Bitte bearbeiten Sie den bestehenden Eintrag oder wählen Sie einen anderen Code.',
-                            ),
-                            backgroundColor: Colors.red,
+                  // Prevent colliding with another catalog entry on both creation and edit
+                  final existingList = await DatabaseService.getAllErrorCatalog(
+                      assetType: dialogAssetType);
+                  final collision = CatalogIntegrityService.findCodeCollision(
+                    trimmedCode,
+                    existingList,
+                    ignoreErrorId: error?.errorId,
+                    assetType: dialogAssetType,
+                  );
+                  if (collision != null) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Code "$trimmedCode" existiert bereits ("${collision.description}"). Bitte wählen Sie einen eindeutigen Code.',
                           ),
-                        );
-                      }
-                      return;
+                          backgroundColor: Colors.red,
+                        ),
+                      );
                     }
+                    return;
                   }
 
                   final newError = ErrorCatalog(
@@ -417,11 +440,25 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     status: error?.status ?? 'Approved',
                   );
 
-                  await DatabaseService.insertErrorCatalog(newError);
-                  if (context.mounted) {
-                    Navigator.pop(context);
+                  try {
+                    await DatabaseService.insertErrorCatalog(newError);
+                    try {
+                      await LocalDatabaseService.refreshLocalCatalogFromMain();
+                    } catch (_) {}
+                    if (context.mounted) {
+                      Navigator.pop(context);
+                    }
+                    await _loadErrors();
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Fehler beim Speichern: $e'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    }
                   }
-                  _loadErrors();
                 },
                 child: Text(error == null ? 'Erstellen' : 'Speichern'),
               ),
@@ -430,6 +467,14 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
         },
       ),
     );
+    } finally {
+      codeController.dispose();
+      descriptionController.dispose();
+      categoryController.dispose();
+      severityController.dispose();
+      recommendationController.dispose();
+      normReferenceController.dispose();
+    }
   }
 
   void _deleteError(ErrorCatalog error) {
@@ -441,23 +486,42 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             : 'Tür-';
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text('${typePrefix}Fehler löschen'),
         content: Text(
             'Möchten Sie den Fehler "${error.code} - ${error.description}" wirklich löschen?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Abbrechen'),
           ),
           ElevatedButton(
             onPressed: () async {
               if (error.errorId != null) {
-                await DatabaseService.deleteErrorCatalog(error.errorId!);
-                if (context.mounted) {
-                  Navigator.pop(context);
+                try {
+                  await DatabaseService.deleteErrorCatalog(error.errorId!);
+                  try {
+                    await LocalDatabaseService.refreshLocalCatalogFromMain();
+                  } catch (_) {}
+                  if (dialogContext.mounted) {
+                    Navigator.pop(dialogContext);
+                  }
+                  await _loadErrors();
+                } catch (e) {
+                  if (dialogContext.mounted) {
+                    Navigator.pop(dialogContext);
+                  }
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Fehler kann nicht gelöscht werden: ${e.toString().replaceFirst('Bad state: ', '')}',
+                        ),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
                 }
-                _loadErrors();
               }
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
@@ -668,7 +732,8 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     ...filteredDoorErrors,
                     ...filteredWindowErrors,
                     ...filteredRwaErrors,
-                  ]..sort((a, b) => a.code.compareTo(b.code)));
+                  ]..sort((a, b) =>
+                      CatalogIntegrityService.compareCodes(a.code, b.code)));
 
     final totalFilteredCount = filteredDoorErrors.length +
         filteredWindowErrors.length +
@@ -776,12 +841,23 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           IconButton(
             icon: const Icon(Icons.cloud_sync, color: Colors.blueAccent),
             tooltip: 'Craftnote API & Cloud-Einstellungen',
-            onPressed: () => CraftnoteSettingsDialog.show(context),
+            onPressed: () async {
+              final changed = await CraftnoteSettingsDialog.show(context);
+              if (changed == true && mounted) {
+                setState(() {});
+              }
+            },
           ),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'App-Info & Version',
-            onPressed: () => AppVersionDialog.show(context, isManager: true),
+            onPressed: () async {
+              final restored =
+                  await AppVersionDialog.show(context, isManager: true);
+              if (restored == true && mounted) {
+                await _loadErrors();
+              }
+            },
           ),
         ],
       ),

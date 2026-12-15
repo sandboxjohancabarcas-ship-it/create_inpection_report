@@ -249,19 +249,21 @@ class AppLogger {
     return 0;
   }
 
-  /// Clears the active log file and in-memory buffer.
+  /// Clears the active log file and in-memory buffer sequentially through [_writeQueue].
   Future<void> clearLogs() async {
-    await _writeQueue;
-    _recentEntries.clear();
-    try {
-      if (_activeLogFile == null) await init();
-      if (_activeLogFile != null && await _activeLogFile!.exists()) {
-        await _activeLogFile!.writeAsString('', mode: FileMode.write, flush: true);
+    _writeQueue = _writeQueue.then((_) async {
+      _recentEntries.clear();
+      try {
+        if (_activeLogFile == null) await init();
+        if (_activeLogFile != null && await _activeLogFile!.exists()) {
+          await _activeLogFile!.writeAsString('', mode: FileMode.write, flush: true);
+        }
+      } catch (e) {
+        debugPrint('[AppLogger] Error clearing logs: $e');
       }
-      info('AppLogger', 'Anwendungsprotokoll wurde manuell geleert.');
-    } catch (e) {
-      debugPrint('[AppLogger] Error clearing logs: $e');
-    }
+    });
+    await _writeQueue;
+    info('AppLogger', 'Anwendungsprotokoll wurde manuell geleert.');
   }
 
   /// Allows the user to download / export the log file on Android or Windows.

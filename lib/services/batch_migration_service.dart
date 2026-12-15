@@ -204,6 +204,23 @@ class BatchMigrationService {
           importReport: report,
         );
       } else if (excelExtensions.contains(ext)) {
+        if (ext == 'xls' || ext == 'csv') {
+          final reason =
+              'Format .$ext wird nicht direkt unterstützt — bitte zuerst als .xlsx speichern.';
+          return SingleFileMigrationResult(
+            file: file,
+            fileName: fileName,
+            isSuccess: false,
+            isSkipped: true,
+            errorMessage: reason,
+            fileReports: [
+              InspectionFileReportItem(
+                fileName: fileName,
+                status: 'Übersprungen ($reason)',
+              ),
+            ],
+          );
+        }
         final excelResult = await ExcelDataImporter.importFromFile(
           file,
           resolutions: resolutions,
@@ -298,6 +315,19 @@ class BatchMigrationService {
           statusStr = 'Konflikte zur Überprüfung (${conflictParts.join(", ")})';
         }
 
+        final int countedNewDoors = excelResult.doorChanges
+            .where((c) => !c.isWindow && !c.isRwa && c.changeType == 'new')
+            .length;
+        final int countedUpdatedDoors = excelResult.doorChanges
+            .where((c) => !c.isWindow && !c.isRwa && c.changeType != 'new')
+            .length;
+        final int newDoors = (countedNewDoors + countedUpdatedDoors > 0)
+            ? countedNewDoors
+            : doorCount;
+        final int updatedDoors = (countedNewDoors + countedUpdatedDoors > 0)
+            ? countedUpdatedDoors
+            : 0;
+
         final fileReportItem = InspectionFileReportItem(
           fileName: fileName,
           clientName: excelResult.clientName,
@@ -305,7 +335,8 @@ class BatchMigrationService {
           jobNumber: excelResult.jobNumber,
           inspectionDate: excelResult.inspectionDate,
           assetType: assetType,
-          newDoorsCount: doorCount,
+          newDoorsCount: newDoors,
+          updatedDoorsCount: updatedDoors,
           newWindowsCount: windowCount,
           newRwaCount: rwaCount,
           defectsRecordedCount: excelResult.errorsLinked,
@@ -317,7 +348,8 @@ class BatchMigrationService {
           packageName: fileName,
           importedAt: DateTime.now(),
           assetType: assetType,
-          newDoorsCount: doorCount,
+          newDoorsCount: newDoors,
+          updatedDoorsCount: updatedDoors,
           newWindowsCount: windowCount,
           newRwaCount: rwaCount,
           newInspectionsCount: excelResult.sheetsProcessed,
@@ -333,7 +365,8 @@ class BatchMigrationService {
           fileName: fileName,
           isSuccess: true,
           assetType: assetType,
-          newDoorsCount: doorCount,
+          newDoorsCount: newDoors,
+          updatedDoorsCount: updatedDoors,
           newWindowsCount: windowCount,
           newRwaCount: rwaCount,
           newInspectionsCount: excelResult.sheetsProcessed,

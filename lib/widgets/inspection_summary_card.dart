@@ -57,8 +57,11 @@ class InspectionSummaryCard extends StatelessWidget {
     final bool isReparatur = orderType == 'Reparatur';
     final bool isErledigt = orderType == 'Erledigt';
     final bool isRwa = assetType?.toLowerCase() == 'rwa';
-    final bool isWindow = assetType?.toLowerCase() == 'window' ||
-        (windowCount != null && windowCount! > 0 && (doorCount == null || doorCount == 0));
+    final bool isWindow = !isRwa &&
+        (assetType?.toLowerCase() == 'window' ||
+            (windowCount != null &&
+                windowCount! > 0 &&
+                (doorCount == null || doorCount == 0)));
 
     final Color badgeBg = isErledigt
         ? Colors.green.shade50
@@ -299,9 +302,10 @@ class InspectionSummaryCard extends StatelessWidget {
             ),
             if (projectNumber != null && projectNumber!.isNotEmpty)
               Text('Projekt: $projectNumber'),
-            if (isReparatur || (isErledigt && repairDate != null && repairDate!.isNotEmpty))
+            if (isReparatur ||
+                (isErledigt && repairDate != null && repairDate!.trim().isNotEmpty))
               Text(
-                'Reparaturdatum: ${repairDate != null ? DateFormatHelper.formatDate(repairDate) : formattedDate}',
+                'Reparaturdatum: ${(repairDate != null && repairDate!.trim().isNotEmpty) ? DateFormatHelper.formatDate(repairDate) : formattedDate}',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,

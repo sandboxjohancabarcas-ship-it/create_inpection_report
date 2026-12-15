@@ -13,6 +13,7 @@ import 'package:wartungstool/services/craftnote_sync_service.dart';
 import 'package:wartungstool/models/craftnote_models.dart';
 import 'package:wartungstool/services/craftnote_credentials_service.dart';
 import 'package:wartungstool/widgets/craftnote_settings_dialog.dart';
+import '../services/customer_normalizer.dart';
 import '../utils/building_section_helper.dart';
 import '../utils/file_export_helper.dart';
 
@@ -177,6 +178,16 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         _doorAliases = await LocalDatabaseService.getAllDoorAliases();
       }
 
+      if (_inspections.isNotEmpty) {
+        _selectedInspectionId = _inspections.first['inspectionId'] as int?;
+      }
+      if (_clients.isNotEmpty) {
+        _selectedClient = _clients.first;
+      }
+      if (_doorAliases.isNotEmpty) {
+        _selectedDoorAlias = _doorAliases.first;
+      }
+
       if (widget.initialInspectionId != null) {
         _selectedScope = ExportScope.singleInspection;
         _selectedInspectionId = widget.initialInspectionId;
@@ -186,21 +197,13 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         if (!isFormatSupportedForScope(_selectedFormat, _selectedScope)) {
           _selectedFormat = ExportFormat.excel;
         }
-      } else {
-        if (_inspections.isNotEmpty) {
-          _selectedInspectionId = _inspections.first['inspectionId'] as int?;
-        }
-        if (_clients.isNotEmpty) {
-          _selectedClient = _clients.first;
-        }
-        if (_doorAliases.isNotEmpty) {
-          _selectedDoorAlias = _doorAliases.first;
-        }
       }
     } catch (e) {
       _errorMessage = 'Fehler beim Laden der Export-Optionen: $e';
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -210,74 +213,79 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         TextEditingController(text: initialId ?? _targetAngebotsnummer);
     final nameCtrl = TextEditingController(text: _targetProjectName);
 
-    return showDialog<Map<String, String>>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        return AlertDialog(
-          title: Row(
-            children: const [
-              Icon(Icons.search, color: Colors.orange),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text('Craftnote-Zielprojekt suchen (Testumgebung)',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              ),
-            ],
-          ),
-          content: SizedBox(
-            width: 480,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Geben Sie die ID-Nummer / Auftragsnummer oder den Projektnamen ein, um das Craftnote-Projekt abzufragen:',
-                  style: TextStyle(fontSize: 13, color: Colors.black87),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: idCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Auftragsnummer / Angebotsnummer (Qomet)',
-                    hintText: '26-00251-AN',
-                    prefixIcon: Icon(Icons.tag),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Projektname in Craftnote (optional)',
-                    hintText: '202121 Industrie GmbH Unit 2 - Unbekannt',
-                    prefixIcon: Icon(Icons.business),
-                    border: OutlineInputBorder(),
-                  ),
+    try {
+      return await showDialog<Map<String, String>>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          return AlertDialog(
+            title: Row(
+              children: const [
+                Icon(Icons.search, color: Colors.orange),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Craftnote-Zielprojekt suchen (Testumgebung)',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(null),
-              child: const Text('Abbrechen'),
+            content: SizedBox(
+              width: 480,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Geben Sie die ID-Nummer / Auftragsnummer oder den Projektnamen ein, um das Craftnote-Projekt abzufragen:',
+                    style: TextStyle(fontSize: 13, color: Colors.black87),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: idCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Auftragsnummer / Angebotsnummer (Qomet)',
+                      hintText: '26-00251-AN',
+                      prefixIcon: Icon(Icons.tag),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Projektname in Craftnote (optional)',
+                      hintText: '202121 Industrie GmbH Unit 2 - Unbekannt',
+                      prefixIcon: Icon(Icons.business),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.search),
-              label: const Text('Projekt suchen'),
-              onPressed: () {
-                Navigator.of(ctx).pop({
-                  'idNumber': idCtrl.text.trim(),
-                  'projectName': nameCtrl.text.trim(),
-                });
-              },
-            ),
-          ],
-        );
-      },
-    );
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(null),
+                child: const Text('Abbrechen'),
+              ),
+              ElevatedButton.icon(
+                icon: const Icon(Icons.search),
+                label: const Text('Projekt suchen'),
+                onPressed: () {
+                  Navigator.of(ctx).pop({
+                    'idNumber': idCtrl.text.trim(),
+                    'projectName': nameCtrl.text.trim(),
+                  });
+                },
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      idCtrl.dispose();
+      nameCtrl.dispose();
+    }
   }
 
   Future<void> _promptAndLoadCraftnoteProjects(
@@ -287,6 +295,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
     if (forcePrompt) {
       final searchParams =
           await _promptProjectSearchDialog(initialId: effectiveAuftrag);
+      if (!mounted) return;
       if (searchParams == null && _craftnoteProjects.isEmpty) {
         return;
       }
@@ -298,8 +307,10 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
     } else {
       // Automatically query using the inspection's Auftragsnummer
       _targetAngebotsnummer = effectiveAuftrag;
+      _targetProjectName = '';
     }
 
+    if (!mounted) return;
     setState(() {
       _isLoadingCraftnoteProjects = true;
       _craftnoteProjectsError = null;
@@ -417,23 +428,65 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
       final timestamp = '${dateStr}_$timeStr';
       String targetPath = '';
       String? customSuccessMessage;
+      bool shouldLockLocalInspection = false;
 
       if (_selectedScope == ExportScope.singleInspection) {
         if (_selectedInspectionId == null) {
           throw Exception('Bitte wählen Sie eine Inspektion aus.');
         }
 
+        final insp = _inspections.firstWhere(
+          (i) => i['inspectionId'] == _selectedInspectionId,
+          orElse: () => <String, dynamic>{},
+        );
+        if (insp.isEmpty) {
+          throw Exception('Die ausgewählte Inspektion wurde nicht gefunden.');
+        }
+        final assetType =
+            (insp['assetType'] ?? 'door').toString().trim().toLowerCase();
+
         if (!widget.isManagerMode) {
-          final doors = await LocalDatabaseService.getDoorsByInspectionId(
-              _selectedInspectionId!);
-          final statuses = await LocalDatabaseService.getDoorInspectionStatuses(
-              _selectedInspectionId!);
+          List<dynamic> assets;
+          Map<int, String> statuses;
+          String pluralLabel = 'Türen';
+          String singularLabel = 'Tür';
+          if (assetType == 'window') {
+            assets = await LocalDatabaseService.getWindowsByInspectionId(
+                _selectedInspectionId!);
+            statuses = await LocalDatabaseService.getWindowInspectionStatuses(
+                _selectedInspectionId!);
+            pluralLabel = 'Fenster';
+            singularLabel = 'Fenster';
+          } else if (assetType == 'rwa' ||
+              assetType.contains('smoke') ||
+              assetType.contains('rauch')) {
+            assets = await LocalDatabaseService.getRwaSystemsByInspectionId(
+                _selectedInspectionId!);
+            final junctions = await LocalDatabaseService
+                .getInspectionRwasByInspectionId(_selectedInspectionId!);
+            statuses = <int, String>{};
+            for (final j in junctions) {
+              final rwaId = (j['rwaId'] as num?)?.toInt();
+              if (rwaId != null) {
+                statuses[rwaId] = (j['status'] ?? 'Pending').toString();
+              }
+            }
+            pluralLabel = 'RWA-Anlagen';
+            singularLabel = 'RWA-Anlage';
+          } else {
+            assets = await LocalDatabaseService.getDoorsByInspectionId(
+                _selectedInspectionId!);
+            statuses = await LocalDatabaseService.getDoorInspectionStatuses(
+                _selectedInspectionId!);
+          }
           if (!mounted) return;
           final canProceed = await FileExportHelper.confirmUnprocessedDoors(
             context: context,
-            doors: doors,
+            doors: assets,
             statuses: statuses,
             actionName: 'Export',
+            assetPluralLabel: pluralLabel,
+            assetSingularLabel: singularLabel,
           );
           if (!canProceed || !mounted) {
             if (mounted) setState(() => _isExporting = false);
@@ -441,8 +494,6 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
           }
         }
 
-        final insp = _inspections
-            .firstWhere((i) => i['inspectionId'] == _selectedInspectionId);
         final jobStr = (insp['jobNumber'] ?? 'Auftrag').toString();
         final safeJob = jobStr.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
         final rawSection = BuildingSectionHelper.normalize(
@@ -486,6 +537,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
               [_selectedInspectionId!],
               targetPath,
             );
+            shouldLockLocalInspection = true;
           }
         } else if (_selectedFormat == ExportFormat.photos) {
           final photoResult = await PhotoExportService.exportInspectionPhotos(
@@ -493,9 +545,16 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             isManagerMode: widget.isManagerMode,
           );
           targetPath = photoResult.outputDirectory;
-          if (photoResult.totalPhotos == 0) {
+          if (photoResult.totalPhotos == 0 && photoResult.failedCount > 0) {
+            throw Exception(
+              'Alle ${photoResult.failedCount} Foto(s) konnten nicht exportiert werden.',
+            );
+          } else if (photoResult.totalPhotos == 0) {
             customSuccessMessage =
                 'Ordner erstellt (Keine Fotos in diesem Auftrag vorhanden):\n$targetPath';
+          } else if (photoResult.failedCount > 0) {
+            customSuccessMessage =
+                '${photoResult.totalPhotos} Foto(s) exportiert, aber ${photoResult.failedCount} Foto(s) fehlgeschlagen:\n$targetPath';
           } else {
             customSuccessMessage =
                 '${photoResult.totalPhotos} Foto(s) erfolgreich exportiert in:\n$targetPath';
@@ -524,6 +583,13 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                 );
           if (!syncResult.success) {
             throw Exception(syncResult.message);
+          }
+          // Only lock technician inspection if upload actually completed to production Craftnote
+          // (never when queued offline or uploaded to the sandbox test project).
+          if (!widget.isManagerMode &&
+              !syncResult.isQueuedOffline &&
+              !CraftnoteCredentialsService.isTestMode) {
+            shouldLockLocalInspection = true;
           }
           final photoSummary = syncResult.totalPhotos > 0
               ? '\n• Fotos: ${syncResult.uploadedPhotos} neu hochgeladen, ${syncResult.skippedPhotos} bereits vorhanden in Ordner "Fotomaterial"'
@@ -608,8 +674,12 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         } else if (_selectedFormat == ExportFormat.dbPackage) {
           targetPath =
               p.join(exportDir, 'Kunden_Audit_${safeClient}_$timestamp.db');
+          final targetKey = CustomerNormalizer.getCanonicalKey(_selectedClient!);
           final clientInsps = _inspections
-              .where((i) => i['clientName'] == _selectedClient)
+              .where((i) =>
+                  CustomerNormalizer.getCanonicalKey(
+                      (i['clientName'] ?? '').toString()) ==
+                  targetKey)
               .map((i) => i['inspectionId'] as int)
               .toList();
           if (clientInsps.isEmpty) {
@@ -678,13 +748,12 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         throw Exception('Kein Export erzeugt. Bitte Auswahl prüfen.');
       }
 
-      // Only lock a technician inspection upon final job handoff (.db package or Craftnote),
-      // never when exporting draft PDF, Excel, or Photo copies mid-job.
-      if (!widget.isManagerMode &&
+      // Only lock a technician inspection upon completed final job handoff (.db package or
+      // production Craftnote upload), never when queued offline, in Test Mode, or for draft exports.
+      if (shouldLockLocalInspection &&
+          !widget.isManagerMode &&
           _selectedScope == ExportScope.singleInspection &&
-          _selectedInspectionId != null &&
-          (_selectedFormat == ExportFormat.craftnote ||
-              _selectedFormat == ExportFormat.dbPackage)) {
+          _selectedInspectionId != null) {
         await LocalDatabaseService.setInspectionLockStatus(
             _selectedInspectionId!, true);
       }
@@ -724,13 +793,20 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         );
       }
     } finally {
-      setState(() => _isExporting = false);
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
     }
   }
 
   void _openFileLocation(String filePath) {
     if (!Platform.isWindows) return;
     try {
+      final dirObj = Directory(filePath);
+      if (dirObj.existsSync()) {
+        Process.run('explorer.exe', [filePath]);
+        return;
+      }
       final file = File(filePath);
       if (file.existsSync()) {
         Process.run('explorer.exe', ['/select,', filePath]);
@@ -787,7 +863,9 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _isExporting
+                        ? null
+                        : () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
@@ -1085,7 +1163,9 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                                   final updated =
                                       await CraftnoteSettingsDialog.show(
                                           context);
-                                  if (updated == true) _loadCraftnoteProjects();
+                                  if (updated == true && mounted) {
+                                    _loadCraftnoteProjects();
+                                  }
                                 },
                               ),
                               IconButton(
@@ -1281,9 +1361,8 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                                               isTestMode: val,
                                             );
                                             if (!mounted) return;
-                                            setState(() {
-                                              _loadCraftnoteProjects();
-                                            });
+                                            setState(() {});
+                                            await _loadCraftnoteProjects();
                                           },
                                         ),
                                       ),
@@ -1546,7 +1625,9 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _isExporting
+                        ? null
+                        : () => Navigator.of(context).pop(),
                     child: const Text('Abbrechen'),
                   ),
                   const SizedBox(width: 12),

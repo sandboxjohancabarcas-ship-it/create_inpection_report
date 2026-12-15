@@ -42,23 +42,88 @@ class CatalogIntegrityService {
   }
 
   /// Proposes the next available error code for a given category.
-  /// E.g., for Category 'Feststellanlagen (FSA)' with existing '11.1'..'11.19', it proposes '11.20'.
+  /// Supports both numeric dot prefixes (e.g. '11.1'..'11.19' -> '11.20')
+  /// and alphanumeric dash prefixes (e.g. 'RWA-FT-001'..'RWA-FT-003' -> 'RWA-FT-004').
   static String proposeNextCodeForCategory(
     String category,
     List<ErrorCatalog> existingCatalog, {
     String? incomingCode,
+    String? assetType,
   }) {
-    final officialCatalog = existingCatalog.where(
-      (e) => e.category != 'Altdaten' && !e.code.toUpperCase().startsWith('ALT-'),
-    ).toList();
+    final normalizedAsset = assetType?.trim().toLowerCase();
+    final officialCatalog = existingCatalog.where((e) {
+      if (e.category == 'Altdaten' || e.code.toUpperCase().startsWith('ALT-')) {
+        return false;
+      }
+      if (normalizedAsset != null && normalizedAsset.isNotEmpty) {
+        final itemAsset = e.assetType.trim().isEmpty
+            ? 'door'
+            : e.assetType.trim().toLowerCase();
+        if (itemAsset != normalizedAsset) return false;
+      }
+      return true;
+    }).toList();
 
-    // 1. Determine prefix (e.g. '11.', '0.', '1.', etc.)
-    String? prefix;
-
-    // A. Check existing catalog entries in this category
     final itemsInCat = officialCatalog.where(
       (e) => e.category.trim().toLowerCase() == category.trim().toLowerCase(),
     ).toList();
+
+    // Check for alphanumeric RWA-style prefixes first (e.g. "RWA-FT-001")
+    final alphaPrefixCounts = <String, int>{};
+    final alphaPadWidths = <String, int>{};
+    final alphaCodeRegex = RegExp(r'^([A-Za-z]+-[A-Za-z0-9]+-)(\d+)$');
+    for (final item in itemsInCat) {
+      final m = alphaCodeRegex.firstMatch(item.code.trim());
+      if (m != null) {
+        final p = m.group(1)!.toUpperCase();
+        alphaPrefixCounts[p] = (alphaPrefixCounts[p] ?? 0) + 1;
+        final w = m.group(2)!.length;
+        if (w > (alphaPadWidths[p] ?? 0)) alphaPadWidths[p] = w;
+      }
+    }
+
+    if (alphaPrefixCounts.isNotEmpty || normalizedAsset == 'rwa') {
+      String alphaPrefix;
+      int padWidth = 3;
+      if (alphaPrefixCounts.isNotEmpty) {
+        final sorted = alphaPrefixCounts.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+        alphaPrefix = sorted.first.key;
+        padWidth = alphaPadWidths[alphaPrefix] ?? 3;
+      } else {
+        // Fallback for new RWA category without existing codes
+        final cleanCat = category
+            .trim()
+            .toUpperCase()
+            .replaceAll(RegExp(r'[^A-Z0-9]'), '');
+        final shortCat =
+            cleanCat.length >= 2 ? cleanCat.substring(0, 2) : (cleanCat.isNotEmpty ? cleanCat : 'GE');
+        alphaPrefix = 'RWA-$shortCat-';
+      }
+
+      if (incomingCode != null && incomingCode.trim().isNotEmpty) {
+        final cleanIncoming = incomingCode.trim();
+        final codeExists = officialCatalog
+            .any((e) => e.code.toLowerCase() == cleanIncoming.toLowerCase());
+        if (!codeExists && alphaCodeRegex.hasMatch(cleanIncoming)) {
+          return cleanIncoming;
+        }
+      }
+
+      int maxSeq = 0;
+      final pRegex = RegExp('^${RegExp.escape(alphaPrefix)}(\\d+)\$', caseSensitive: false);
+      for (final item in officialCatalog) {
+        final m = pRegex.firstMatch(item.code.trim());
+        if (m != null) {
+          final numVal = int.tryParse(m.group(1)!) ?? 0;
+          if (numVal > maxSeq) maxSeq = numVal;
+        }
+      }
+      return '$alphaPrefix${(maxSeq + 1).toString().padLeft(padWidth, '0')}';
+    }
+
+    // 1. Determine numeric dot prefix (e.g. '11.', '0.', '1.', etc.)
+    String? prefix;
 
     final prefixCounts = <String, int>{};
     for (final item in itemsInCat) {
@@ -116,13 +181,21 @@ class CatalogIntegrityService {
     String code,
     List<ErrorCatalog> existingCatalog, {
     int? ignoreErrorId,
+    String? assetType,
   }) {
     final clean = code.trim().toLowerCase();
     if (clean.isEmpty) return null;
+    final normalizedAsset = assetType?.trim().toLowerCase();
 
     return existingCatalog.where((e) {
       if (e.category == 'Altdaten' || e.code.toUpperCase().startsWith('ALT-')) return false;
       if (ignoreErrorId != null && e.errorId == ignoreErrorId) return false;
+      if (normalizedAsset != null && normalizedAsset.isNotEmpty) {
+        final itemAsset = e.assetType.trim().isEmpty
+            ? 'door'
+            : e.assetType.trim().toLowerCase();
+        if (itemAsset != normalizedAsset) return false;
+      }
       return e.code.trim().toLowerCase() == clean;
     }).firstOrNull;
   }
@@ -170,9 +243,11 @@ class CatalogIntegrityService {
     List<ErrorCatalog> existingCatalog, {
     double threshold = 0.75,
     int? ignoreErrorId,
+    String? assetType,
   }) {
     final cleanInput = _cleanDescription(description);
     if (cleanInput.length < 3) return null;
+    final normalizedAsset = assetType?.trim().toLowerCase();
 
     SimilarCatalogMatch? bestMatch;
     double highestScore = 0.0;
@@ -180,6 +255,12 @@ class CatalogIntegrityService {
     for (final item in existingCatalog) {
       if (item.category == 'Altdaten' || item.code.toUpperCase().startsWith('ALT-')) continue;
       if (ignoreErrorId != null && item.errorId == ignoreErrorId) continue;
+      if (normalizedAsset != null && normalizedAsset.isNotEmpty) {
+        final itemAsset = item.assetType.trim().isEmpty
+            ? 'door'
+            : item.assetType.trim().toLowerCase();
+        if (itemAsset != normalizedAsset) continue;
+      }
 
       final score = calculateDescriptionSimilarity(description, item.description);
       if (score >= threshold && score > highestScore) {

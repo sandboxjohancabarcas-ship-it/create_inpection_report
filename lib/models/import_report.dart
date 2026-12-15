@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../utils/error_status_helper.dart';
 import 'door_conflict.dart';
 
 class AssetTypeHelper {
@@ -83,17 +84,8 @@ class DoorChangeItem {
         t.contains('rauch');
   }
 
-  /// Returns true if this door is marked as inspected/processed.
-  bool get isProcessed {
-    final s = (status ?? '').trim().toLowerCase();
-    return s == 'inspected' ||
-        s == 'geprüft' ||
-        s == 'completed' ||
-        s == 'passed' ||
-        s == 'failed' ||
-        s == 'done' ||
-        s == 'bearbeitet';
-  }
+  /// Returns true if this asset is marked as inspected/processed.
+  bool get isProcessed => ErrorStatusHelper.isAssetProcessed(status);
 }
 
 class InspectionFileReportItem {

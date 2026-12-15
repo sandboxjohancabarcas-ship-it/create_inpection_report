@@ -17,8 +17,8 @@ class AppVersionDialog extends StatefulWidget {
     this.isManager = false,
   });
 
-  static Future<void> show(BuildContext context, {bool isManager = false}) {
-    return showDialog(
+  static Future<bool?> show(BuildContext context, {bool isManager = false}) {
+    return showDialog<bool>(
       context: context,
       builder: (context) => AppVersionDialog(isManager: isManager),
     );
@@ -144,7 +144,7 @@ class _AppVersionDialogState extends State<AppVersionDialog> {
         ),
       );
 
-      if (confirmed != true) return;
+      if (confirmed != true || !mounted) return;
 
       setState(() {
         _isLoading = true;
@@ -168,7 +168,7 @@ class _AppVersionDialogState extends State<AppVersionDialog> {
             duration: const Duration(seconds: 4),
           ),
         );
-        Navigator.pop(context); // Close dialog upon successful restore
+        Navigator.pop(context, true); // Signal caller to reload UI
       }
     } catch (e) {
       if (mounted) {

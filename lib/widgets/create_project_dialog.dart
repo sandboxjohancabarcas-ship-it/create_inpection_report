@@ -153,10 +153,18 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
         if (mounted) {
           setState(() {
             _existingProjects = projects;
-            if (baseInsp != null &&
-                _buildingSectionController.text.trim().isEmpty) {
-              _buildingSectionController.text =
-                  baseInsp['buildingSection']?.toString() ?? '';
+            if (baseInsp != null) {
+              if (_buildingSectionController.text.trim().isEmpty) {
+                _buildingSectionController.text =
+                    baseInsp['buildingSection']?.toString() ?? '';
+              }
+              if (baseInsp['assetType'] != null &&
+                  baseInsp['assetType'].toString().trim().isNotEmpty) {
+                final aType = baseInsp['assetType'].toString().trim().toLowerCase();
+                _assetType = aType == 'window'
+                    ? 'window'
+                    : (aType == 'rwa' ? 'rwa' : 'door');
+              }
             }
             _checkIfProjectExists();
           });
@@ -188,14 +196,18 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     if (widget.isInspectorMode) return;
     final pNum = _projectNumberController.text.trim();
     final addr = _objectAddressController.text.trim();
-    final match = _existingProjects.any((p) =>
-        (pNum.isNotEmpty && p['projectNumber'] == pNum) ||
-        (addr.isNotEmpty && p['objectAddress'] == addr));
+    final match = _existingProjects.any((p) {
+      final pAsset = (p['assetType'] ?? '').toString().trim().toLowerCase();
+      final assetMatches = pAsset.isEmpty || pAsset == _assetType;
+      if (!assetMatches) return false;
+      return (pNum.isNotEmpty && p['projectNumber'] == pNum) ||
+          (addr.isNotEmpty && p['objectAddress'] == addr);
+    });
     setState(() {
-      _hasExistingInspection = match;
-      if (!match && widget.initialProjectNumber == null) {
+      _hasExistingInspection = match || widget.sourceInspectionId != null;
+      if (!_hasExistingInspection && widget.initialProjectNumber == null) {
         _clonePreviousDoors = false;
-      } else if (match) {
+      } else if (_hasExistingInspection) {
         _clonePreviousDoors = true;
       }
     });
@@ -221,7 +233,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked != null && picked != _selectedDate) {
+    if (picked != null && picked != _selectedDate && mounted) {
       setState(() {
         _selectedDate = picked;
       });
@@ -235,7 +247,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked != null && picked != _selectedRepairDate) {
+    if (picked != null && picked != _selectedRepairDate && mounted) {
       setState(() {
         _selectedRepairDate = picked;
       });
@@ -250,6 +262,8 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     try {
       final normalizedSection =
           BuildingSectionHelper.normalize(_buildingSectionController.text);
+      final DateTime effectiveDate =
+          _orderType == 'Reparatur' ? _selectedRepairDate : _selectedDate;
       final int inspectionId;
       if (widget.isInspectorMode) {
         inspectionId =
@@ -259,7 +273,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
           buildingSection: normalizedSection,
           clientName: _clientNameController.text.trim(),
           jobNumber: _jobNumberController.text.trim(),
-          date: _selectedDate,
+          date: effectiveDate,
           orderType: _orderType,
           assetType: _assetType,
           repairDate: _orderType == 'Reparatur' ? _selectedRepairDate : null,
@@ -275,7 +289,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
           buildingSection: normalizedSection,
           clientName: _clientNameController.text.trim(),
           jobNumber: _jobNumberController.text.trim(),
-          date: _selectedDate,
+          date: effectiveDate,
           orderType: _orderType,
           assetType: _assetType,
           repairDate: _orderType == 'Reparatur' ? _selectedRepairDate : null,
@@ -423,12 +437,23 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
                     ),
                   ],
                   selected: {_assetType},
-                  onSelectionChanged: (val) {
-                    setState(() {
-                      _assetType = val.first;
-                    });
-                  },
+                  onSelectionChanged: widget.sourceInspectionId != null
+                      ? null
+                      : (val) {
+                          setState(() {
+                            _assetType = val.first;
+                          });
+                          _checkIfProjectExists();
+                        },
                 ),
+                if (widget.sourceInspectionId != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Prüfobjekt wird vom Quell-Auftrag übernommen.',
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                    ),
+                  ),
                 const SizedBox(height: 14),
 
                 // Phase / Auftrags-Typ Switcher

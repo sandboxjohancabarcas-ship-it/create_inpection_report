@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
+import 'error_status_helper.dart';
 
 /// Helper utility to safely save and export files across all platforms (Android, Windows, iOS, macOS, Linux).
 /// On Android, this leverages the native Storage Access Framework (SAF) via FilePicker.platform.saveFile.
@@ -20,8 +21,8 @@ class FileExportHelper {
     s = s.replaceAll(RegExp(r'[\\/:*?"<>|,;]'), '_');
     // Condense multiple underscores
     s = s.replaceAll(RegExp(r'_+'), '_');
-    // Trim leading/trailing underscores or dots
-    s = s.replaceAll(RegExp(r'^_+|_+$'), '');
+    // Trim leading/trailing underscores, dots, or whitespace (Windows rejects trailing dots)
+    s = s.replaceAll(RegExp(r'^[_.\s]+|[_.\s]+$'), '');
     return s.isEmpty ? fallback : s;
   }
 
@@ -140,7 +141,12 @@ class FileExportHelper {
       return;
     }
 
-    // Mobile (Android SAF / iOS): FilePicker.saveFile may already have written the file.
+    // Mobile (Android SAF / iOS): FilePicker.saveFile already wrote bytes for
+    // content:// URIs; attempting File('content://...').writeAsBytes throws FileSystemException.
+    if (selectedPath.startsWith('content://')) {
+      return;
+    }
+
     bool alreadyWritten = false;
     try {
       alreadyWritten =
@@ -149,7 +155,11 @@ class FileExportHelper {
       alreadyWritten = false;
     }
     if (!alreadyWritten) {
-      await targetFile.writeAsBytes(bytes, flush: true);
+      try {
+        await targetFile.writeAsBytes(bytes, flush: true);
+      } on FileSystemException catch (e) {
+        debugPrint('[FileExportHelper] Skipped direct mobile write after SAF save: $e');
+      }
     }
   }
 
@@ -168,6 +178,8 @@ class FileExportHelper {
     required List<dynamic> doors,
     required Map<int, String> statuses,
     String actionName = 'Paket-Export',
+    String assetPluralLabel = 'Türen',
+    String assetSingularLabel = 'Tür',
   }) async {
     if (doors.isEmpty) return true;
 
@@ -180,30 +192,46 @@ class FileExportHelper {
       String alias = '';
 
       if (d is Map) {
-        doorId = d['id'] as int? ?? d['doorId'] as int?;
-        doorNum = (d['doorNumber'] ?? d['pos'] ?? '').toString();
+        doorId = d['id'] as int? ??
+            d['doorId'] as int? ??
+            d['windowId'] as int? ??
+            d['rwaSystemId'] as int?;
+        doorNum = (d['doorNumber'] ??
+                d['windowNumber'] ??
+                d['systemNumber'] ??
+                d['pos'] ??
+                '')
+            .toString();
         floor = (d['floor'] ?? '').toString();
-        roomDesig = (d['roomDesignation'] ?? '').toString();
-        alias = (d['doorAlias'] ?? d['provisionalAlias'] ?? '').toString();
+        roomDesig = (d['roomDesignation'] ?? d['room'] ?? d['building'] ?? '').toString();
+        alias = (d['doorAlias'] ??
+                d['windowAlias'] ??
+                d['systemAlias'] ??
+                d['provisionalAlias'] ??
+                '')
+            .toString();
       } else {
         doorId = d.id as int?;
-        doorNum = d.doorNumber?.toString() ?? d.pos?.toString() ?? '';
-        floor = d.floor?.toString() ?? '';
-        roomDesig = d.roomDesignation?.toString() ?? '';
-        alias = d.doorAlias?.toString() ?? d.provisionalAlias?.toString() ?? '';
+        final map = (d as dynamic).toMap() as Map<String, dynamic>;
+        doorNum = (map['doorNumber'] ??
+                map['windowNumber'] ??
+                map['pos'] ??
+                '')
+            .toString();
+        floor = (map['floor'] ?? '').toString();
+        roomDesig = (map['roomDesignation'] ?? map['room'] ?? map['building'] ?? '').toString();
+        alias = (map['doorAlias'] ??
+                map['windowAlias'] ??
+                map['systemAlias'] ??
+                map['provisionalAlias'] ??
+                '')
+            .toString();
       }
 
       final statusStr = (doorId != null ? statuses[doorId] : null) ??
           (d is Map ? d['status']?.toString() : null) ??
           '';
-      final s = statusStr.trim().toLowerCase();
-      final isProcessed = s == 'inspected' ||
-          s == 'geprüft' ||
-          s == 'completed' ||
-          s == 'passed' ||
-          s == 'failed' ||
-          s == 'done' ||
-          s == 'bearbeitet';
+      final isProcessed = ErrorStatusHelper.isAssetProcessed(statusStr);
 
       if (!isProcessed) {
         unprocessed.add({
@@ -218,7 +246,7 @@ class FileExportHelper {
     }
 
     if (unprocessed.isEmpty) {
-      return true; // All doors are processed
+      return true; // All items are processed
     }
 
     // Prompt user
@@ -232,10 +260,10 @@ class FileExportHelper {
             Icon(Icons.warning_amber_rounded,
                 color: Colors.orange.shade800, size: 28),
             const SizedBox(width: 10),
-            const Expanded(
+            Expanded(
               child: Text(
-                'Unbearbeitete Türen vorhanden',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                'Unbearbeitete $assetPluralLabel vorhanden',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
             ),
           ],
@@ -254,7 +282,7 @@ class FileExportHelper {
                   border: Border.all(color: Colors.orange.shade300),
                 ),
                 child: Text(
-                  'In diesem Auftrag wurden noch nicht alle Türen als "Geprüft" markiert (${unprocessed.length} von ${doors.length} Türen offen).',
+                  'In diesem Auftrag wurden noch nicht alle $assetPluralLabel als "Geprüft" markiert (${unprocessed.length} von ${doors.length} $assetPluralLabel offen).',
                   style: TextStyle(
                     color: Colors.orange.shade900,
                     fontWeight: FontWeight.w600,
@@ -263,9 +291,9 @@ class FileExportHelper {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Folgende Türen sind noch nicht geprüft / offen:',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              Text(
+                'Folgende $assetPluralLabel sind noch nicht geprüft / offen:',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
               const SizedBox(height: 6),
               Container(
@@ -293,7 +321,7 @@ class FileExportHelper {
                         leading: const Icon(Icons.pending_actions,
                             color: Colors.orange, size: 20),
                         title: Text(
-                          'Tür ${item['doorNumber']}',
+                          '$assetSingularLabel ${item['doorNumber']}',
                           style: const TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 13),
                         ),

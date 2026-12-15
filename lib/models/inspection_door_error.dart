@@ -25,6 +25,7 @@ class InspectionDoorError {
     int? id,
     int? inspectionDoorId,
     int? errorId,
+    bool clearErrorId = false,
     String? errorCode,
     int? quantity,
     String? severity,
@@ -35,7 +36,7 @@ class InspectionDoorError {
     return InspectionDoorError(
       id: id ?? this.id,
       inspectionDoorId: inspectionDoorId ?? this.inspectionDoorId,
-      errorId: errorId ?? this.errorId,
+      errorId: clearErrorId ? null : (errorId ?? this.errorId),
       errorCode: errorCode ?? this.errorCode,
       quantity: quantity ?? this.quantity,
       severity: severity ?? this.severity,
@@ -59,15 +60,15 @@ class InspectionDoorError {
 
   factory InspectionDoorError.fromMap(Map<String, dynamic> map) =>
       InspectionDoorError(
-        id: map['id'],
-        inspectionDoorId: map['inspectionDoorId'],
-        errorId: map['errorId'],
-        errorCode: map['errorCode'] as String? ?? '',
-        quantity: map['quantity'] ?? 1,
-        severity: map['severity'] ?? 'Minor',
-        notes: map['notes'] ?? '',
-        resolutionStatus: map['resolutionStatus'] ?? 'Open',
-        attachments: map['attachments'] ?? '',
+        id: (map['id'] as num?)?.toInt(),
+        inspectionDoorId: (map['inspectionDoorId'] as num?)?.toInt() ?? 0,
+        errorId: (map['errorId'] as num?)?.toInt(),
+        errorCode: map['errorCode']?.toString() ?? '',
+        quantity: (map['quantity'] as num?)?.toInt() ?? 1,
+        severity: map['severity']?.toString() ?? 'Minor',
+        notes: map['notes']?.toString() ?? '',
+        resolutionStatus: map['resolutionStatus']?.toString() ?? 'Open',
+        attachments: map['attachments']?.toString() ?? '',
       );
 }
 
