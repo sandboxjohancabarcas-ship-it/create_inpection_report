@@ -9,6 +9,7 @@ import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../widgets/full_screen_photo_viewer.dart';
 import '../widgets/master_portal_home_button.dart';
+import '../utils/error_status_helper.dart';
 import '../utils/photo_name_helper.dart';
 
 class WindowErrorManagementPage extends StatefulWidget {
@@ -139,42 +140,21 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
   }
 
   Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'resolved':
-        return Colors.green;
-      case 'in_progress':
-      case 'in progress':
-        return Colors.orange;
-      case 'open':
-      default:
-        return Colors.red;
-    }
+    if (ErrorStatusHelper.isResolved(status)) return Colors.green;
+    if (ErrorStatusHelper.isInProgress(status)) return Colors.orange;
+    return Colors.red;
   }
 
   IconData _getStatusIcon(String status) {
-    switch (status.toLowerCase()) {
-      case 'resolved':
-        return Icons.check_circle;
-      case 'in_progress':
-      case 'in progress':
-        return Icons.pending;
-      case 'open':
-      default:
-        return Icons.warning;
-    }
+    if (ErrorStatusHelper.isResolved(status)) return Icons.check_circle;
+    if (ErrorStatusHelper.isInProgress(status)) return Icons.pending;
+    return Icons.warning;
   }
 
   String _getStatusDisplay(String status) {
-    switch (status.toLowerCase()) {
-      case 'resolved':
-        return 'Gelöst';
-      case 'in_progress':
-      case 'in progress':
-        return 'In Bearbeitung';
-      case 'open':
-      default:
-        return 'Offen';
-    }
+    if (ErrorStatusHelper.isResolved(status)) return 'Gelöst';
+    if (ErrorStatusHelper.isInProgress(status)) return 'In Bearbeitung';
+    return 'Offen';
   }
 
   Future<String?> _pickImageAsBase64(ImageSource source) async {
@@ -219,6 +199,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
 
   Future<void> _addPhotoToError(
       InspectionWindowError error, ImageSource source) async {
+    if (widget.isReadOnly) return;
     try {
       final base64Str = await _pickImageAsBase64(source);
       if (base64Str == null) return;
@@ -233,6 +214,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
         await DatabaseService.updateInspectionWindowError(updatedError);
       } else {
         await LocalDatabaseService.updateInspectionWindowError(updatedError);
+        await _markWindowAsInspectedIfInspector();
       }
 
       await _loadData();
@@ -256,6 +238,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
 
   Future<void> _deletePhotoFromError(
       InspectionWindowError error, int photoIndex) async {
+    if (widget.isReadOnly) return;
     try {
       List<String> currentPhotos =
           error.attachments.split(',').where((s) => s.isNotEmpty).toList();
@@ -269,6 +252,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
         await DatabaseService.updateInspectionWindowError(updatedError);
       } else {
         await LocalDatabaseService.updateInspectionWindowError(updatedError);
+        await _markWindowAsInspectedIfInspector();
       }
 
       await _loadData();
@@ -335,6 +319,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
   Widget _buildPhotoGallery(InspectionWindowError error) {
     final photos =
         error.attachments.split(',').where((s) => s.isNotEmpty).toList();
+    if (photos.isEmpty && widget.isReadOnly) return const SizedBox.shrink();
 
     return Padding(
       padding: const EdgeInsets.only(top: 8.0),
@@ -470,9 +455,16 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
     String selectedSeverity = 'medium';
     int selectedQuantity = 1;
 
+    // Filter Manager suggestion catalog to Approved entries (parity with Doors)
+    final List<ErrorCatalog> selectableCatalog = widget.isManagerMode
+        ? _catalog
+            .where((e) => e.status.trim().toLowerCase() == 'approved')
+            .toList()
+        : _catalog;
+
     // Extract unique categories from window catalog
     final Set<String> categorySet = {};
-    for (final err in _catalog) {
+    for (final err in selectableCatalog) {
       if (err.category.trim().isNotEmpty && err.category != 'Altdaten') {
         categorySet.add(err.category.trim());
       }
@@ -523,18 +515,19 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
     final codeController = TextEditingController(
         text: proposeNextCode(selectedProvisionalCategory));
 
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, dialogSetState) {
-          final screenWidth = MediaQuery.of(context).size.width;
-          final screenHeight = MediaQuery.of(context).size.height;
-          final dialogWidth = screenWidth > 900 ? 820.0 : screenWidth * 0.95;
-          final dialogHeight = screenHeight * 0.85;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, dialogSetState) {
+            final screenWidth = MediaQuery.of(context).size.width;
+            final screenHeight = MediaQuery.of(context).size.height;
+            final dialogWidth = screenWidth > 900 ? 820.0 : screenWidth * 0.95;
+            final dialogHeight = screenHeight * 0.85;
 
-          // Filter errors based on category and search query
-          final query = searchController.text.trim().toLowerCase();
-          final filteredErrors = _catalog.where((error) {
+            // Filter errors based on category and search query
+            final query = searchController.text.trim().toLowerCase();
+            final filteredErrors = selectableCatalog.where((error) {
             final matchesCategory = selectedCategory == null ||
                 selectedCategory!.isEmpty ||
                 error.category.toLowerCase() == selectedCategory!.toLowerCase();
@@ -826,11 +819,14 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                           dialogSetState(() {
                                             selectedError = err;
                                             selectedSeverity =
-                                                err.severity.isNotEmpty
-                                                    ? err.severity
-                                                    : (isErrNotice
-                                                        ? 'low'
-                                                        : 'medium');
+                                                ErrorStatusHelper
+                                                    .normalizeSeverity(
+                                              err.severity.isNotEmpty
+                                                  ? err.severity
+                                                  : (isErrNotice
+                                                      ? 'low'
+                                                      : 'medium'),
+                                            );
                                           });
                                         },
                                         child: Padding(
@@ -1015,9 +1011,14 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                                   dialogSetState(() {
                                                     selectedError = err;
                                                     selectedSeverity =
-                                                        err.severity.isNotEmpty
-                                                            ? err.severity
-                                                            : 'medium';
+                                                        ErrorStatusHelper
+                                                            .normalizeSeverity(
+                                                      err.severity.isNotEmpty
+                                                          ? err.severity
+                                                          : (isErrNotice
+                                                              ? 'low'
+                                                              : 'medium'),
+                                                    );
                                                   });
                                                 },
                                                 style: ElevatedButton.styleFrom(
@@ -1216,7 +1217,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                             SizedBox(
                               width: 170,
                               child: DropdownButtonFormField<String>(
-                                initialValue: selectedSeverity,
+                                initialValue: ErrorStatusHelper
+                                    .normalizeSeverity(selectedSeverity),
                                 decoration: const InputDecoration(
                                   labelText: 'Schweregrad',
                                   border: OutlineInputBorder(),
@@ -1441,30 +1443,32 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                             },
                                           ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  IconButton(
-                                    icon: Icon(isCustomProvisionalCategory
-                                        ? Icons.list
-                                        : Icons.add),
-                                    tooltip: isCustomProvisionalCategory
-                                        ? 'Vorhandene Kategorien wählen'
-                                        : 'Neue Kategorie anlegen',
-                                    onPressed: () {
-                                      dialogSetState(() {
-                                        isCustomProvisionalCategory =
-                                            !isCustomProvisionalCategory;
-                                        final cat = isCustomProvisionalCategory
-                                            ? customCategoryController.text
-                                                .trim()
-                                            : (selectedProvisionalCategory ??
-                                                'Fenster allgemein');
-                                        codeController.text = proposeNextCode(
-                                            cat.isNotEmpty
-                                                ? cat
-                                                : 'Fenster allgemein');
-                                      });
-                                    },
-                                  ),
+                                  if (categories.isNotEmpty) ...[
+                                    const SizedBox(width: 8),
+                                    IconButton(
+                                      icon: Icon(isCustomProvisionalCategory
+                                          ? Icons.list
+                                          : Icons.add),
+                                      tooltip: isCustomProvisionalCategory
+                                          ? 'Vorhandene Kategorien wählen'
+                                          : 'Neue Kategorie anlegen',
+                                      onPressed: () {
+                                        dialogSetState(() {
+                                          isCustomProvisionalCategory =
+                                              !isCustomProvisionalCategory;
+                                          final cat = isCustomProvisionalCategory
+                                              ? customCategoryController.text
+                                                  .trim()
+                                              : (selectedProvisionalCategory ??
+                                                  'Fenster allgemein');
+                                          codeController.text = proposeNextCode(
+                                              cat.isNotEmpty
+                                                  ? cat
+                                                  : 'Fenster allgemein');
+                                        });
+                                      },
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 12),
@@ -1608,7 +1612,8 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                   SizedBox(
                                     width: 140,
                                     child: DropdownButtonFormField<String>(
-                                      value: selectedSeverity,
+                                      value: ErrorStatusHelper
+                                          .normalizeSeverity(selectedSeverity),
                                       decoration: const InputDecoration(
                                         labelText: 'Schweregrad',
                                         border: OutlineInputBorder(),
@@ -1652,34 +1657,6 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                               ),
                               const SizedBox(height: 12),
 
-                              // Quantity & Notes
-                              Row(
-                                children: [
-                                  const Text('Anzahl: ',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold)),
-                                  IconButton(
-                                    icon:
-                                        const Icon(Icons.remove_circle_outline),
-                                    onPressed: () {
-                                      if (selectedQuantity > 1) {
-                                        dialogSetState(
-                                            () => selectedQuantity--);
-                                      }
-                                    },
-                                  ),
-                                  Text('$selectedQuantity',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16)),
-                                  IconButton(
-                                    icon: const Icon(Icons.add_circle_outline),
-                                    onPressed: () => dialogSetState(
-                                        () => selectedQuantity++),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
                               TextFormField(
                                 controller: notesController,
                                 decoration: const InputDecoration(
@@ -1879,52 +1856,79 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                             ? proposeNextCode(finalCat)
                             : 'REQ-${DateTime.now().millisecondsSinceEpoch}');
 
-                    if (_inspectionWindowId == null) return;
-                    Navigator.pop(context);
+                    final collision = findCollision(requestedCode);
+                    if (collision != null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                              'Code "$requestedCode" ist bereits an "${collision.description}" vergeben. Bitte wählen Sie einen freien Code.'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                      return;
+                    }
 
-                    int? linkedErrorId;
-                    if (!widget.isManagerMode) {
-                      final pendingProposal = ErrorCatalog(
+                    if (_inspectionWindowId == null) return;
+                    final normalizedSev =
+                        ErrorStatusHelper.normalizeSeverity(selectedSeverity);
+
+                    try {
+                      final catalogProposal = ErrorCatalog(
                         code: requestedCode,
                         description: desc,
                         category: finalCat,
-                        severity: selectedSeverity,
-                        status: 'Pending',
+                        severity: normalizedSev,
+                        status: widget.isManagerMode ? 'Approved' : 'Pending',
                         assetType: 'window',
-                        requestedBy: 'Inspector',
+                        requestedBy:
+                            widget.isManagerMode ? 'Manager' : 'Inspector',
                         requestDate: DateTime.now(),
                         sourceInspectionWindowId: _inspectionWindowId,
                       );
-                      linkedErrorId =
-                          await LocalDatabaseService.insertErrorCatalog(
-                              pendingProposal);
+                      final int linkedErrorId = widget.isManagerMode
+                          ? await DatabaseService.insertErrorCatalog(
+                              catalogProposal)
+                          : await LocalDatabaseService.insertErrorCatalog(
+                              catalogProposal);
+
+                      final newError = InspectionWindowError(
+                        inspectionWindowId: _inspectionWindowId!,
+                        errorId: linkedErrorId,
+                        errorCode: requestedCode,
+                        quantity: selectedQuantity,
+                        severity: normalizedSev,
+                        notes: [
+                          desc,
+                          if (notesController.text.trim().isNotEmpty)
+                            notesController.text.trim()
+                        ].join(' | '),
+                        resolutionStatus: 'Open',
+                        attachments: dialogPhotos.join(','),
+                      );
+
+                      if (widget.isManagerMode) {
+                        await DatabaseService.insertInspectionWindowError(
+                            newError);
+                      } else {
+                        await LocalDatabaseService.insertInspectionWindowError(
+                            newError);
+                        await _markWindowAsInspectedIfInspector();
+                      }
+
+                      if (context.mounted) {
+                        Navigator.pop(context);
+                      }
+                      await _loadData();
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          SnackBar(
+                            content: Text('Fehler beim Speichern: $e'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
                     }
-
-                    final newError = InspectionWindowError(
-                      inspectionWindowId: _inspectionWindowId!,
-                      errorId: linkedErrorId,
-                      errorCode: requestedCode,
-                      quantity: selectedQuantity,
-                      severity: selectedSeverity,
-                      notes: [
-                        desc,
-                        if (notesController.text.trim().isNotEmpty)
-                          notesController.text.trim()
-                      ].join(' | '),
-                      resolutionStatus: 'Open',
-                      attachments: dialogPhotos.join(','),
-                    );
-
-                    if (widget.isManagerMode) {
-                      await DatabaseService.insertInspectionWindowError(
-                          newError);
-                    } else {
-                      await LocalDatabaseService.insertInspectionWindowError(
-                          newError);
-                      await _markWindowAsInspectedIfInspector();
-                    }
-
-                    await _loadData();
                   },
                   child: const Text('Provisorisch hinzufügen'),
                 ),
@@ -1962,47 +1966,62 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                     }
 
                     if (_inspectionWindowId == null) return;
-                    Navigator.pop(context);
+                    final normalizedSev =
+                        ErrorStatusHelper.normalizeSeverity(selectedSeverity);
 
-                    final newCatItem = ErrorCatalog(
-                      code: code,
-                      description: desc,
-                      category: finalCat,
-                      severity: selectedSeverity,
-                      status: widget.isManagerMode ? 'Approved' : 'Pending',
-                      assetType: 'window',
-                      requestedBy:
-                          widget.isManagerMode ? 'Manager' : 'Inspector',
-                      requestDate: DateTime.now(),
-                      sourceInspectionWindowId: _inspectionWindowId,
-                    );
+                    try {
+                      final newCatItem = ErrorCatalog(
+                        code: code,
+                        description: desc,
+                        category: finalCat,
+                        severity: normalizedSev,
+                        status: widget.isManagerMode ? 'Approved' : 'Pending',
+                        assetType: 'window',
+                        requestedBy:
+                            widget.isManagerMode ? 'Manager' : 'Inspector',
+                        requestDate: DateTime.now(),
+                        sourceInspectionWindowId: _inspectionWindowId,
+                      );
 
-                    final int insertedCatalogId = widget.isManagerMode
-                        ? await DatabaseService.insertErrorCatalog(newCatItem)
-                        : await LocalDatabaseService.insertErrorCatalog(
-                            newCatItem);
+                      final int insertedCatalogId = widget.isManagerMode
+                          ? await DatabaseService.insertErrorCatalog(newCatItem)
+                          : await LocalDatabaseService.insertErrorCatalog(
+                              newCatItem);
 
-                    final newError = InspectionWindowError(
-                      inspectionWindowId: _inspectionWindowId!,
-                      errorId: insertedCatalogId,
-                      errorCode: code,
-                      quantity: selectedQuantity,
-                      severity: selectedSeverity,
-                      notes: notesController.text.trim(),
-                      resolutionStatus: 'Open',
-                      attachments: dialogPhotos.join(','),
-                    );
+                      final newError = InspectionWindowError(
+                        inspectionWindowId: _inspectionWindowId!,
+                        errorId: insertedCatalogId,
+                        errorCode: code,
+                        quantity: selectedQuantity,
+                        severity: normalizedSev,
+                        notes: notesController.text.trim(),
+                        resolutionStatus: 'Open',
+                        attachments: dialogPhotos.join(','),
+                      );
 
-                    if (widget.isManagerMode) {
-                      await DatabaseService.insertInspectionWindowError(
-                          newError);
-                    } else {
-                      await LocalDatabaseService.insertInspectionWindowError(
-                          newError);
-                      await _markWindowAsInspectedIfInspector();
+                      if (widget.isManagerMode) {
+                        await DatabaseService.insertInspectionWindowError(
+                            newError);
+                      } else {
+                        await LocalDatabaseService.insertInspectionWindowError(
+                            newError);
+                        await _markWindowAsInspectedIfInspector();
+                      }
+
+                      if (context.mounted) {
+                        Navigator.pop(context);
+                      }
+                      await _loadData();
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          SnackBar(
+                            content: Text('Fehler beim Speichern: $e'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
                     }
-
-                    await _loadData();
                   },
                   child: Text(widget.isManagerMode
                       ? 'In Katalog & hinzufügen'
@@ -2013,7 +2032,14 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
           );
         },
       ),
-    );
+      );
+    } finally {
+      notesController.dispose();
+      descriptionController.dispose();
+      customCategoryController.dispose();
+      searchController.dispose();
+      codeController.dispose();
+    }
   }
 
   Future<void> _showEditDialog(InspectionWindowError error) async {
@@ -2039,33 +2065,12 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
       }
     }
 
-    String normalizeSeverity(String raw) {
-      switch (raw.trim().toLowerCase()) {
-        case 'low':
-        case 'minor':
-        case 'niedrig':
-        case 'hinweis':
-        case 'notice':
-          return 'low';
-        case 'high':
-        case 'major':
-        case 'hoch':
-          return 'high';
-        case 'critical':
-        case 'kritisch':
-          return 'critical';
-        case 'medium':
-        case 'mittel':
-        default:
-          return 'medium';
-      }
-    }
-
     String status = normalizeStatus(error.resolutionStatus);
-    String severity = normalizeSeverity(error.severity);
+    String severity = ErrorStatusHelper.normalizeSeverity(error.severity);
     int quantity = error.quantity;
 
-    await showDialog(
+    try {
+      await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setEditState) {
@@ -2197,7 +2202,10 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
           );
         },
       ),
-    );
+      );
+    } finally {
+      notesController.dispose();
+    }
   }
 
   Future<void> _markWindowAsInspectedIfInspector() async {
@@ -2240,8 +2248,10 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
               await DatabaseService.getErrorCatalogItemById(error.errorId!);
         }
         if (currentCatalog == null && error.errorCode.isNotEmpty) {
-          final results =
-              await DatabaseService.searchErrorCatalog(error.errorCode);
+          final results = await DatabaseService.searchErrorCatalog(
+            error.errorCode,
+            assetType: 'window',
+          );
           currentCatalog =
               results.where((e) => e.code == error.errorCode).firstOrNull ??
                   results.firstOrNull;
@@ -2252,8 +2262,10 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
               error.errorId!);
         }
         if (currentCatalog == null && error.errorCode.isNotEmpty) {
-          final results =
-              await LocalDatabaseService.searchErrorCatalog(error.errorCode);
+          final results = await LocalDatabaseService.searchErrorCatalog(
+            error.errorCode,
+            assetType: 'window',
+          );
           currentCatalog =
               results.where((e) => e.code == error.errorCode).firstOrNull ??
                   results.firstOrNull;
@@ -2490,7 +2502,38 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : _errors.isEmpty
+          : Column(
+              children: [
+                if (widget.isReadOnly)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade50,
+                      border: Border.all(color: Colors.orange.shade300),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.lock_clock,
+                            color: Colors.orange.shade900, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Schreibgeschützter Modus: Mängel und Fotos können nicht bearbeitet werden.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.orange.shade900,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: _errors.isEmpty
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -2527,7 +2570,7 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                         (err.errorCode.isNotEmpty && c.code == err.errorCode));
                     final isNotice = _isErrorNotice(err, catalogMatch);
                     final isResolved =
-                        err.resolutionStatus.toLowerCase() == 'resolved';
+                        ErrorStatusHelper.isResolved(err.resolutionStatus);
                     final desc = catalogMatch?.description ??
                         (err.notes.isNotEmpty
                             ? err.notes
@@ -2853,6 +2896,9 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                     );
                   },
                 ),
+                ),
+              ],
+            ),
       floatingActionButton: (!widget.isReadOnly && _errors.isNotEmpty)
           ? FloatingActionButton.extended(
               icon: const Icon(Icons.add),

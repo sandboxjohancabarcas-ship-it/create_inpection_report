@@ -56,6 +56,7 @@ class Window {
     bool? windowFunctionOK,
     bool? hasRaffstore,
     bool? raffstoreOK,
+    bool clearRaffstoreOK = false,
     String? notes,
   }) {
     return Window(
@@ -72,7 +73,7 @@ class Window {
       fittings: fittings ?? this.fittings,
       windowFunctionOK: windowFunctionOK ?? this.windowFunctionOK,
       hasRaffstore: hasRaffstore ?? this.hasRaffstore,
-      raffstoreOK: raffstoreOK ?? this.raffstoreOK,
+      raffstoreOK: clearRaffstoreOK ? null : (raffstoreOK ?? this.raffstoreOK),
       notes: notes ?? this.notes,
     );
   }
@@ -131,10 +132,17 @@ class Window {
     return null;
   }
 
+  static int? _parseNullableInt(dynamic val) {
+    if (val == null) return null;
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    return int.tryParse(val.toString().trim());
+  }
+
   factory Window.fromMap(Map<String, dynamic> map) => Window(
-        id: map['id'],
-        windowAlias: map['windowAlias'],
-        provisionalAlias: map['provisionalAlias'],
+        id: _parseNullableInt(map['id']),
+        windowAlias: map['windowAlias']?.toString(),
+        provisionalAlias: map['provisionalAlias']?.toString(),
         windowNumber: map['windowNumber']?.toString() ?? '',
         floor: map['floor']?.toString() ?? '',
         roomNumber: map['roomNumber']?.toString() ?? '',

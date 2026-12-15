@@ -326,6 +326,62 @@
     "recommendation": "Glasleistendichtung Art.Nr. 284825 liefern und montieren",
     "normReference": "",
     "assetType": "window"
+  },
+  "14.1": {
+    "description": "Raffstore Reibgeräusche bei der Betätigung",
+    "category": "Raffstoreanlagen",
+    "severity": "medium",
+    "recommendation": "",
+    "normReference": "",
+    "assetType": "window"
+  },
+  "14.2": {
+    "description": "Raffstore ohne Funktion",
+    "category": "Raffstoreanlagen",
+    "severity": "medium",
+    "recommendation": "",
+    "normReference": "",
+    "assetType": "window"
+  },
+  "14.3": {
+    "description": "Raffstorereparatur Montage neues Textbandes",
+    "category": "Raffstoreanlagen",
+    "severity": "medium",
+    "recommendation": "",
+    "normReference": "",
+    "assetType": "window"
+  },
+  "14.4": {
+    "description": "Reparatur Leiterkordel",
+    "category": "Raffstoreanlagen",
+    "severity": "medium",
+    "recommendation": "",
+    "normReference": "",
+    "assetType": "window"
+  },
+  "14.20": {
+    "description": "Hinweis: Raffstore ohne Strom",
+    "category": "Raffstoreanlagen",
+    "severity": "low",
+    "recommendation": "",
+    "normReference": "",
+    "assetType": "window"
+  },
+  "14.21": {
+    "description": "Hinweis: Kein Zugang keine Prüfung",
+    "category": "Raffstoreanlagen",
+    "severity": "low",
+    "recommendation": "",
+    "normReference": "",
+    "assetType": "window"
+  },
+  "14.22": {
+    "description": "Hinweis: Steuerung nicht vorhanden",
+    "category": "Raffstoreanlagen",
+    "severity": "low",
+    "recommendation": "",
+    "normReference": "",
+    "assetType": "window"
   }
 }
 

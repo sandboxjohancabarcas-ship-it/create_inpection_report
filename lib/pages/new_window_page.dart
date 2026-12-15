@@ -6,6 +6,8 @@ import '../models/models.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../services/window_options_service.dart';
+import '../utils/date_format_helper.dart';
+import '../utils/inspection_year_utils.dart';
 import '../utils/property_photo_helper.dart';
 import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/editable_dropdown_field.dart';
@@ -16,6 +18,7 @@ import 'window_history_page.dart';
 
 class NewWindowPage extends StatefulWidget {
   final Window? window;
+  final String? initialAlias;
   final int inspectionId;
   final bool isManagerMode;
   final bool isReadOnly;
@@ -23,6 +26,7 @@ class NewWindowPage extends StatefulWidget {
   const NewWindowPage({
     super.key,
     this.window,
+    this.initialAlias,
     required this.inspectionId,
     this.isManagerMode = false,
     this.isReadOnly = false,
@@ -69,10 +73,14 @@ class _NewWindowPageState extends State<NewWindowPage> {
   int? _activeWindowId;
   int _openDefectCount = 0;
   bool _isLoading = true;
+  bool _isDbLocked = false;
+  bool _hasMutatedDb = false;
   String _projectNumber = '';
 
+  bool get _isFormReadOnly => widget.isReadOnly || _isDbLocked;
+
   bool get _canSave {
-    if (widget.isReadOnly) return false;
+    if (_isFormReadOnly) return false;
     if (_windowFunctionOK && _openDefectCount > 0) return false;
     if (!_windowFunctionOK && _openDefectCount == 0) return false;
     return true;
@@ -91,13 +99,19 @@ class _NewWindowPageState extends State<NewWindowPage> {
     projectNumberController = TextEditingController();
     inspectorNameController = TextEditingController();
 
-    _windowNumberCtrl = TextEditingController(text: w?.windowNumber ?? '');
-    _barcodeCtrl = TextEditingController(text: w?.windowAlias ?? '');
+    final initAlias = widget.initialAlias?.trim() ?? '';
+    _windowNumberCtrl = TextEditingController(
+        text: w?.windowNumber ?? (initAlias.isNotEmpty ? initAlias : ''));
+    _barcodeCtrl = TextEditingController(
+        text: w?.windowAlias ?? (initAlias.isNotEmpty ? initAlias : ''));
     _provisionalAliasCtrl = TextEditingController(
-        text: w?.provisionalAlias ?? w?.windowAlias ?? '');
+        text: w?.provisionalAlias ??
+            w?.windowAlias ??
+            (initAlias.isNotEmpty ? initAlias : ''));
     _notesCtrl = TextEditingController(text: w?.notes ?? '');
 
-    if (w?.windowAlias != null && w!.windowAlias!.isNotEmpty) {
+    if ((w?.windowAlias != null && w!.windowAlias!.isNotEmpty) ||
+        initAlias.isNotEmpty) {
       _isBarcodeManuallyEdited = true;
     }
 
@@ -191,11 +205,17 @@ class _NewWindowPageState extends State<NewWindowPage> {
         projectNumberController.text = insp['projectNumber']?.toString() ?? '';
         inspectorNameController.text = insp['inspectorName']?.toString() ?? '';
         if (insp['date'] != null && insp['date'].toString().isNotEmpty) {
-          final parsedDate = DateTime.tryParse(insp['date'].toString());
+          final parsedDate =
+              DateFormatHelper.tryParseFlexible(insp['date'].toString());
           if (parsedDate != null) {
             inspectionDate = parsedDate;
           }
         }
+        _isDbLocked = !InspectionYearUtils.isEditable(
+          isManagerMode: widget.isManagerMode,
+          dateValue: insp['date'],
+          isLocked: insp['isLocked'],
+        );
       }
 
       // Load window photo attachments
@@ -226,6 +246,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
   }
 
   Future<void> _takeWindowPhoto() async {
+    if (_isFormReadOnly) return;
     final alias = _barcodeCtrl.text.trim().isNotEmpty
         ? _barcodeCtrl.text.trim()
         : (_provisionalAliasCtrl.text.trim().isNotEmpty
@@ -252,34 +273,34 @@ class _NewWindowPageState extends State<NewWindowPage> {
       final timeStr = DateFormat('yyyyMMdd_HHmmss').format(result.timestamp);
       final photoEntry = '$timeStr#${result.base64Data}';
 
-      setState(() {
-        _windowPhotos.add(photoEntry);
-      });
+      if (mounted) {
+        setState(() {
+          _windowPhotos.add(photoEntry);
+        });
+      }
 
       if (_activeWindowId != null) {
         final atts = _windowPhotos.join(',');
         if (widget.isManagerMode) {
-          await DatabaseService.updateInspectionWindowStatus(
+          await DatabaseService.updateInspectionWindowAttachments(
             inspectionId: widget.inspectionId,
             windowId: _activeWindowId!,
-            status: _windowFunctionOK ? 'In Ordnung' : 'Mängel',
-            notes: _notesCtrl.text.trim(),
             attachments: atts,
           );
         } else {
-          await LocalDatabaseService.updateInspectionWindowStatus(
+          await LocalDatabaseService.updateInspectionWindowAttachments(
             inspectionId: widget.inspectionId,
             windowId: _activeWindowId!,
-            status: _windowFunctionOK ? 'In Ordnung' : 'Mängel',
-            notes: _notesCtrl.text.trim(),
             attachments: atts,
           );
         }
+        _hasMutatedDb = true;
       }
     }
   }
 
   Future<void> _deleteWindowPhoto(int index) async {
+    if (_isFormReadOnly) return;
     if (index < 0 || index >= _windowPhotos.length) return;
     final confirm = await showDialog<bool>(
       context: context,
@@ -304,28 +325,27 @@ class _NewWindowPageState extends State<NewWindowPage> {
     );
 
     if (confirm == true) {
-      setState(() {
-        _windowPhotos.removeAt(index);
-      });
+      if (mounted) {
+        setState(() {
+          _windowPhotos.removeAt(index);
+        });
+      }
       if (_activeWindowId != null) {
         final atts = _windowPhotos.join(',');
         if (widget.isManagerMode) {
-          await DatabaseService.updateInspectionWindowStatus(
+          await DatabaseService.updateInspectionWindowAttachments(
             inspectionId: widget.inspectionId,
             windowId: _activeWindowId!,
-            status: _windowFunctionOK ? 'In Ordnung' : 'Mängel',
-            notes: _notesCtrl.text.trim(),
             attachments: atts,
           );
         } else {
-          await LocalDatabaseService.updateInspectionWindowStatus(
+          await LocalDatabaseService.updateInspectionWindowAttachments(
             inspectionId: widget.inspectionId,
             windowId: _activeWindowId!,
-            status: _windowFunctionOK ? 'In Ordnung' : 'Mängel',
-            notes: _notesCtrl.text.trim(),
             attachments: atts,
           );
         }
+        _hasMutatedDb = true;
       }
     }
   }
@@ -340,7 +360,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('Fensterfotos (${_windowPhotos.length})'),
-                if (!widget.isReadOnly)
+                if (!_isFormReadOnly)
                   IconButton(
                     icon: const Icon(Icons.add_a_photo, color: Colors.blue),
                     tooltip: 'Neues Foto aufnehmen',
@@ -406,7 +426,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                                       ),
                               ),
                             ),
-                            if (!widget.isReadOnly)
+                            if (!_isFormReadOnly)
                               Positioned(
                                 top: 4,
                                 right: 4,
@@ -557,7 +577,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
   }
 
   Future<void> _scanBarcode() async {
-    if (widget.isReadOnly) return;
+    if (_isFormReadOnly) return;
     final scanned = await BarcodeScannerDialog.show(context,
         title: 'Fenster-Barcode scannen');
     if (scanned != null && scanned.trim().isNotEmpty) {
@@ -574,17 +594,22 @@ class _NewWindowPageState extends State<NewWindowPage> {
   }
 
   Future<bool> _saveWindowData({bool isDraftForErrors = false}) async {
+    if (_isFormReadOnly) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Gesperrte bzw. schreibgeschützte Inspektionen können nicht bearbeitet oder gespeichert werden.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return false;
+    }
+
     if (!isDraftForErrors) {
       if (!_canSave) {
-        if (widget.isReadOnly) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                  'Gesperrte bzw. schreibgeschützte Inspektionen können nicht bearbeitet oder gespeichert werden.'),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        } else if (_windowFunctionOK && _openDefectCount > 0) {
+        if (_windowFunctionOK && _openDefectCount > 0) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -683,6 +708,10 @@ class _NewWindowPageState extends State<NewWindowPage> {
       'date': inspectionDate.toIso8601String().substring(0, 10),
     };
 
+    final String initialStatus = isDraftForErrors
+        ? 'Pending'
+        : (_windowFunctionOK ? 'In Ordnung' : 'Mängel');
+
     if (widget.isManagerMode) {
       await DatabaseService.updateInspection(inspectionData);
       if (_activeWindowId == null) {
@@ -691,7 +720,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
         await DatabaseService.insertInspectionWindow({
           'inspectionId': widget.inspectionId,
           'windowId': newId,
-          'status': _windowFunctionOK ? 'In Ordnung' : 'Mängel',
+          'status': initialStatus,
           'notes': windowData.notes,
           'attachments': photoAttachments,
         });
@@ -706,14 +735,14 @@ class _NewWindowPageState extends State<NewWindowPage> {
         );
       }
     } else {
-      await LocalDatabaseService.updateInspection(inspectionData);
+      // Inspection metadata is read-only for inspectors (preserves German dates & lock flags).
       if (_activeWindowId == null) {
         final newId = await LocalDatabaseService.insertWindow(windowData);
         _activeWindowId = newId;
         await LocalDatabaseService.insertInspectionWindow({
           'inspectionId': widget.inspectionId,
           'windowId': newId,
-          'status': _windowFunctionOK ? 'In Ordnung' : 'Mängel',
+          'status': initialStatus,
           'notes': windowData.notes,
           'attachments': photoAttachments,
         });
@@ -729,15 +758,17 @@ class _NewWindowPageState extends State<NewWindowPage> {
       }
     }
 
+    _hasMutatedDb = true;
     return true;
   }
 
   Future<void> _onManageDefectsPressed() async {
     // If window is not saved yet, persist draft first so errors can be attached
     if (_activeWindowId == null) {
+      if (_isFormReadOnly) return;
       if (!_formKey.currentState!.validate()) return;
       final saved = await _saveWindowData(isDraftForErrors: true);
-      if (!saved || _activeWindowId == null) return;
+      if (!saved || _activeWindowId == null || !mounted) return;
     }
 
     await Navigator.push(
@@ -748,11 +779,12 @@ class _NewWindowPageState extends State<NewWindowPage> {
           windowNumber: _windowNumberCtrl.text.trim(),
           inspectionId: widget.inspectionId,
           isManagerMode: widget.isManagerMode,
-          isReadOnly: widget.isReadOnly,
+          isReadOnly: _isFormReadOnly,
         ),
       ),
     );
 
+    _hasMutatedDb = true;
     await _refreshDefectCount();
   }
 
@@ -780,6 +812,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
         _notesCtrl.clear();
         _windowPhotos = [];
         _windowFunctionOK = true;
+        _raffstoreState = 0;
         _openDefectCount = 0;
       });
     }
@@ -795,7 +828,14 @@ class _NewWindowPageState extends State<NewWindowPage> {
     final title =
         isNew ? 'Neues Fenster erfassen' : 'Fenster ${_windowNumberCtrl.text}';
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          Navigator.pop(context, _hasMutatedDb);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(title),
         actions: [
@@ -824,6 +864,32 @@ class _NewWindowPageState extends State<NewWindowPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_isFormReadOnly)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  border: Border.all(color: Colors.orange.shade300),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_clock, color: Colors.orange.shade900),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Gesperrte Inspektion: Im Lesemodus. Änderungen können nicht gespeichert werden.',
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.orange.shade900,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             // Action buttons (Top)
             Row(
               children: [
@@ -837,13 +903,15 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                     child: Text(
-                        widget.isReadOnly ? 'Schreibgeschützt' : 'Speichern'),
+                        _isFormReadOnly ? 'Schreibgeschützt' : 'Speichern'),
                   ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: _onManageDefectsPressed,
+                    onPressed: (_isFormReadOnly && _activeWindowId == null)
+                        ? null
+                        : _onManageDefectsPressed,
                     style: ElevatedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
@@ -852,7 +920,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                 ),
               ],
             ),
-            if (!widget.isReadOnly &&
+            if (!_isFormReadOnly &&
                 !_windowFunctionOK &&
                 _openDefectCount == 0) ...[
               const SizedBox(height: 10),
@@ -908,7 +976,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     const Divider(height: 20),
                     TextFormField(
                       controller: customerNameController,
-                      enabled: widget.isManagerMode && !widget.isReadOnly,
+                      enabled: widget.isManagerMode && !_isFormReadOnly,
                       decoration: InputDecoration(
                         labelText: 'Kundenname',
                         helperText: !widget.isManagerMode
@@ -921,7 +989,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: customerAddressController,
-                      enabled: widget.isManagerMode && !widget.isReadOnly,
+                      enabled: widget.isManagerMode && !_isFormReadOnly,
                       maxLines: 2,
                       decoration: InputDecoration(
                         labelText: 'Kundenadresse / Objektadresse',
@@ -935,7 +1003,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: contactPersonController,
-                      enabled: widget.isManagerMode && !widget.isReadOnly,
+                      enabled: widget.isManagerMode && !_isFormReadOnly,
                       decoration: InputDecoration(
                         labelText: 'Ansprechpartner',
                         helperText: !widget.isManagerMode
@@ -951,7 +1019,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                         Expanded(
                           child: TextFormField(
                             controller: jobNumberController,
-                            enabled: widget.isManagerMode && !widget.isReadOnly,
+                            enabled: widget.isManagerMode && !_isFormReadOnly,
                             decoration: InputDecoration(
                               labelText: 'Auftragsnummer',
                               helperText: !widget.isManagerMode
@@ -966,7 +1034,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                         Expanded(
                           child: TextFormField(
                             controller: projectNumberController,
-                            enabled: widget.isManagerMode && !widget.isReadOnly,
+                            enabled: widget.isManagerMode && !_isFormReadOnly,
                             decoration: InputDecoration(
                               labelText: 'Projektnummer',
                               helperText: !widget.isManagerMode
@@ -985,7 +1053,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                         Expanded(
                           child: TextFormField(
                             controller: inspectorNameController,
-                            enabled: widget.isManagerMode && !widget.isReadOnly,
+                            enabled: widget.isManagerMode && !_isFormReadOnly,
                             decoration: InputDecoration(
                               labelText: 'Inspektor / Prüfer',
                               helperText: !widget.isManagerMode
@@ -999,7 +1067,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: InkWell(
-                            onTap: (widget.isManagerMode && !widget.isReadOnly)
+                            onTap: (widget.isManagerMode && !_isFormReadOnly)
                                 ? () async {
                                     final picked = await showDatePicker(
                                       context: context,
@@ -1063,7 +1131,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                           ],
                         ),
                         OutlinedButton.icon(
-                          onPressed: (widget.isReadOnly && _windowPhotos.isEmpty)
+                          onPressed: (_isFormReadOnly && _windowPhotos.isEmpty)
                               ? null
                               : () => _windowPhotos.isEmpty
                                   ? _takeWindowPhoto()
@@ -1085,7 +1153,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     // Fenster Nr. (combined floor + window number)
                     TextFormField(
                       controller: _windowNumberCtrl,
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       decoration: const InputDecoration(
                         labelText: 'Fenster Nr. *',
                         hintText: 'z. B. 03-044',
@@ -1105,7 +1173,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     // Alias (Generated/Provisional Alias — Manager editable, Inspector read-only)
                     TextFormField(
                       controller: _provisionalAliasCtrl,
-                      enabled: widget.isManagerMode && !widget.isReadOnly,
+                      enabled: widget.isManagerMode && !_isFormReadOnly,
                       decoration: InputDecoration(
                         labelText: 'Alias',
                         hintText: 'z. B. F-000000-03-044',
@@ -1122,7 +1190,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
                     TextFormField(
                       controller: _barcodeCtrl,
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       maxLength: 32,
                       onChanged: (val) {
                         if (val.trim().isEmpty) {
@@ -1142,7 +1210,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                           icon: const Icon(Icons.qr_code_scanner,
                               color: Colors.deepPurple),
                           tooltip: 'Barcode / QR-Code scannen',
-                          onPressed: widget.isReadOnly ? null : _scanBarcode,
+                          onPressed: _isFormReadOnly ? null : _scanBarcode,
                         ),
                       ),
                     ),
@@ -1151,7 +1219,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       label: 'Etage',
                       currentValue: _floor,
                       options: WindowOptionsService.getStringOptions('floor'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       onChanged: (val) => setState(() => _floor = val),
                     ),
                     const SizedBox(height: 8),
@@ -1160,7 +1228,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _roomNumber,
                       options:
                           WindowOptionsService.getStringOptions('roomNumber'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       onChanged: (val) => setState(() => _roomNumber = val),
                     ),
                     const SizedBox(height: 8),
@@ -1169,7 +1237,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _roomDesignation,
                       options: WindowOptionsService.getStringOptions(
                           'roomDesignation'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       onChanged: (val) =>
                           setState(() => _roomDesignation = val),
                     ),
@@ -1206,7 +1274,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _windowType,
                       options:
                           WindowOptionsService.getStringOptions('windowType'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       onChanged: (val) => setState(() => _windowType = val),
                     ),
                     const SizedBox(height: 8),
@@ -1215,7 +1283,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _material,
                       options:
                           WindowOptionsService.getStringOptions('material'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       onChanged: (val) => setState(() => _material = val),
                     ),
                     const SizedBox(height: 8),
@@ -1224,7 +1292,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _wingDimensions,
                       options: WindowOptionsService.getStringOptions(
                           'wingDimensions'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       onChanged: (val) => setState(() => _wingDimensions = val),
                     ),
                     const SizedBox(height: 8),
@@ -1233,7 +1301,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       currentValue: _fittings,
                       options:
                           WindowOptionsService.getStringOptions('fittings'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       onChanged: (val) => setState(() => _fittings = val),
                     ),
                   ],
@@ -1274,7 +1342,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                       value: _windowFunctionOK,
                       activeThumbColor: Colors.green,
                       inactiveThumbColor: Colors.red,
-                      onChanged: widget.isReadOnly
+                      onChanged: _isFormReadOnly
                           ? null
                           : (val) {
                               if (val && _openDefectCount > 0) {
@@ -1302,7 +1370,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                         ButtonSegment(value: 2, label: Text('Defekt')),
                       ],
                       selected: {_raffstoreState},
-                      onSelectionChanged: widget.isReadOnly
+                      onSelectionChanged: _isFormReadOnly
                           ? null
                           : (newSet) {
                               setState(() => _raffstoreState = newSet.first);
@@ -1339,8 +1407,8 @@ class _NewWindowPageState extends State<NewWindowPage> {
                     TextFormField(
                       controller: _notesCtrl,
                       maxLines: 3,
-                      enabled: !widget.isReadOnly,
-                      readOnly: widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      readOnly: _isFormReadOnly,
                       decoration: const InputDecoration(
                         hintText: 'Freie Notizen zum Fenster oder Zustand...',
                         border: OutlineInputBorder(),
@@ -1353,7 +1421,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
             const SizedBox(height: 16),
 
             // Validation Warning Hints (as in door inspection)
-            if (!widget.isReadOnly &&
+            if (!_isFormReadOnly &&
                 _windowFunctionOK &&
                 _openDefectCount > 0) ...[
               Padding(
@@ -1367,7 +1435,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
                   ),
                 ),
               ),
-            ] else if (!widget.isReadOnly &&
+            ] else if (!_isFormReadOnly &&
                 !_windowFunctionOK &&
                 _openDefectCount == 0) ...[
               Padding(
@@ -1384,7 +1452,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
             ],
             const SizedBox(height: 16),
 
-            if (!widget.isReadOnly) ...[
+            if (!_isFormReadOnly) ...[
               OutlinedButton.icon(
                 icon: const Icon(Icons.add_task),
                 label: const Text('Speichern & Nächstes Fenster'),
@@ -1398,6 +1466,7 @@ class _NewWindowPageState extends State<NewWindowPage> {
           ],
         ),
       ),
+    ),
     );
   }
 }

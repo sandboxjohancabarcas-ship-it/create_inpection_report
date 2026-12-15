@@ -10,6 +10,7 @@ import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/services/rwa_excel_importer.dart';
 import 'package:wartungstool/services/window_options_service.dart';
 import 'package:wartungstool/utils/building_section_helper.dart';
+import 'package:wartungstool/utils/error_status_helper.dart';
 
 class ExcelImportResult {
   final int sheetsProcessed;
@@ -2268,10 +2269,23 @@ class ExcelDataImporter {
     for (int r = 0; r < table.maxRows && r < 2; r++) {
       final row = table.rows[r];
 
-      // 1. Scan for cell matching "objekt:" or "objeckt:"
+      // 1. Scan for cell matching "objekt:" or "objeckt:" (including pipe-delimited metadata bars)
       for (int i = 0; i < row.length; i++) {
         final cellStr = _toStr(_cell(row, i)).trim();
         if (cellStr.isEmpty) continue;
+
+        if (cellStr.contains('|')) {
+          for (final seg in cellStr.split('|')) {
+            final s = seg.trim();
+            final segMatch = RegExp(r'^objec?kt:?\s*(.*)$', caseSensitive: false)
+                .firstMatch(s);
+            if (segMatch != null) {
+              final inlineAddr = segMatch.group(1)!.trim();
+              if (inlineAddr.isNotEmpty) return inlineAddr;
+            }
+          }
+          continue;
+        }
 
         final match = RegExp(r'^objec?kt:?\s*(.*)$', caseSensitive: false)
             .firstMatch(cellStr);
@@ -2667,9 +2681,23 @@ class ExcelDataImporter {
           final cellText = _toStr(_cell(row, 0)).trim();
           if (cellText.isEmpty) continue;
 
+          final cellLower = cellText.toLowerCase();
+          // Skip sheet title / column header rows
+          if (cellLower == 'fehlerliste' ||
+              cellLower == 'fehlerliste codes' ||
+              cellLower == 'code' ||
+              cellLower == 'codes' ||
+              cellLower == 'fehlercode' ||
+              cellLower == 'beschreibung' ||
+              cellLower == 'mangel' ||
+              cellLower == 'fehler' ||
+              cellLower.startsWith('fehlerliste ')) {
+            continue;
+          }
+
           // Header switch for Wood windows: e.g. "Holzfenster"
-          if (cellText.toLowerCase() == 'holzfenster' ||
-              cellText.toLowerCase().startsWith('holzfenster')) {
+          if (cellLower == 'holzfenster' ||
+              cellLower.startsWith('holzfenster')) {
             currentCategory = 'Holzfenster';
             continue;
           }
@@ -2778,17 +2806,74 @@ class ExcelDataImporter {
       }
 
       // Parse metadata from header area / row 0 (and row 1)
-      // Windows are exempt from per-sheet job number resolution: always use job number from file name
+      // Windows prefer job number from file name, falling back to Row 0 metadata bar when exported
       String sClient = '';
       String sObject = _extractObjectAddressFromWindowSheet(table);
       String sJobNum = fileNameJobNumber;
       String sDateStr = '';
+      String sProject = '';
+      String sContactPerson = '';
+      String sInspectorName = '';
 
       if (table.maxRows > 0) {
         final r0 = table.rows[0];
         for (int i = 0; i < r0.length; i++) {
           final cellStr = _toStr(_cell(r0, i)).trim();
           if (cellStr.isEmpty) continue;
+
+          // Handle pipe-delimited exported metadata bar:
+          // "Kunde: ... | Objekt: ... | Datum: ... | Auftragsnr.: ... | Projekt: ... | Kontakt Person vor Ort: ... | Service Techniker: ..."
+          if (cellStr.contains('|')) {
+            for (final rawSeg in cellStr.split('|')) {
+              final seg = rawSeg.trim();
+              if (seg.isEmpty) continue;
+              final segLower = seg.toLowerCase();
+              if (segLower.startsWith('kunde:')) {
+                final val = seg.substring(6).trim();
+                if (val.isNotEmpty) sClient = val;
+              } else if (segLower.startsWith('objekt:') ||
+                  segLower.startsWith('objeckt:')) {
+                final val = seg
+                    .replaceFirst(
+                        RegExp(r'^objec?kt:?\s*', caseSensitive: false), '')
+                    .trim();
+                if (val.isNotEmpty && sObject.isEmpty) sObject = val;
+              } else if (segLower.startsWith('datum:')) {
+                final val = seg.substring(6).trim();
+                if (val.isNotEmpty) sDateStr = val;
+              } else if (segLower.startsWith('auftragsnr') ||
+                  segLower.startsWith('auftrag:')) {
+                final val = seg
+                    .replaceFirst(
+                        RegExp(r'^auftrags?(?:nr\.?)?:?\s*',
+                            caseSensitive: false),
+                        '')
+                    .trim();
+                if (val.isNotEmpty && sJobNum.isEmpty) {
+                  sJobNum = normalizeJobNumber(val);
+                }
+              } else if (segLower.startsWith('projekt:')) {
+                final val = seg.substring(8).trim();
+                if (val.isNotEmpty) sProject = val;
+              } else if (segLower.startsWith('kontakt')) {
+                final colonIdx = seg.indexOf(':');
+                if (colonIdx >= 0) {
+                  final val = seg.substring(colonIdx + 1).trim();
+                  if (val.isNotEmpty) sContactPerson = val;
+                }
+              } else if (segLower.startsWith('service techniker') ||
+                  segLower.startsWith('prüfer') ||
+                  segLower.startsWith('monteur')) {
+                final colonIdx = seg.indexOf(':');
+                if (colonIdx >= 0) {
+                  final val = seg.substring(colonIdx + 1).trim();
+                  if (val.isNotEmpty) sInspectorName = val;
+                }
+              }
+            }
+            continue;
+          }
+
           final cellLower = cellStr.toLowerCase();
 
           if (cellLower.startsWith('kunde:')) {
@@ -2835,7 +2920,9 @@ class ExcelDataImporter {
 
       if (sDateStr.isNotEmpty) {
         final dMatch =
-            RegExp(r'(\d{2})\.(\d{2})\.(\d{4})').firstMatch(sDateStr);
+            RegExp(r'(\d{1,2})\.(\d{1,2})\.(\d{4})').firstMatch(sDateStr);
+        final isoMatch =
+            RegExp(r'(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(sDateStr);
         if (dMatch != null) {
           final y = int.parse(dMatch.group(3)!);
           final m = int.parse(dMatch.group(2)!);
@@ -2843,13 +2930,22 @@ class ExcelDataImporter {
           sheetDate = DateTime(sheetYear ?? y, m, d);
           sDateStr =
               '${sheetDate.year}-${sheetDate.month.toString().padLeft(2, '0')}-${sheetDate.day.toString().padLeft(2, '0')}';
+        } else if (isoMatch != null) {
+          final y = int.parse(isoMatch.group(1)!);
+          final m = int.parse(isoMatch.group(2)!);
+          final d = int.parse(isoMatch.group(3)!);
+          sheetDate = DateTime(sheetYear ?? y, m, d);
+          sDateStr =
+              '${sheetDate.year}-${sheetDate.month.toString().padLeft(2, '0')}-${sheetDate.day.toString().padLeft(2, '0')}';
         } else {
           sheetDate =
               DateTime.tryParse(sDateStr) ?? DateTime(sheetYear ?? 2024, 1, 1);
+          sDateStr =
+              '${sheetDate.year}-${sheetDate.month.toString().padLeft(2, '0')}-${sheetDate.day.toString().padLeft(2, '0')}';
         }
       } else if (sheetYear != null) {
         final fileDateMatch =
-            RegExp(r'(\d{2})\.(\d{2})\.(\d{4})').firstMatch(fileName);
+            RegExp(r'(\d{1,2})\.(\d{1,2})\.(\d{4})').firstMatch(fileName);
         if (fileDateMatch != null) {
           final m = int.parse(fileDateMatch.group(2)!);
           final d = int.parse(fileDateMatch.group(1)!);
@@ -2873,6 +2969,9 @@ class ExcelDataImporter {
         'clientName': sClient,
         'objectAddress': sObject,
         'jobNumber': sJobNum,
+        'projectNumber': sProject,
+        'contactPerson': sContactPerson,
+        'inspectorName': sInspectorName,
       });
     }
 
@@ -2910,6 +3009,15 @@ class ExcelDataImporter {
           RegExp(r'(P-\d+)', caseSensitive: false).firstMatch(fileName);
       if (projMatch != null) {
         effectiveProj = projMatch.group(1)!.toUpperCase();
+      }
+    }
+    if (effectiveProj.isEmpty) {
+      for (final ws in windowSheetsToProcess) {
+        final barProj = (ws['projectNumber'] ?? '').toString().trim();
+        if (barProj.isNotEmpty) {
+          effectiveProj = barProj;
+          break;
+        }
       }
     }
     if (effectiveProj.isEmpty) effectiveProj = 'P-000000';
@@ -3009,8 +3117,14 @@ class ExcelDataImporter {
           objectAddress = canonicalObjectAddress;
         }
       }
-      // Windows always take the job number strictly from the file name
-      final String jobNumber = fileNameJobNumber;
+      // Windows prefer the job number from the file name, falling back to Row 0 metadata bar
+      final String sheetBarJob = (sInfo['jobNumber'] ?? '').toString().trim();
+      final String jobNumber =
+          fileNameJobNumber.isNotEmpty ? fileNameJobNumber : sheetBarJob;
+      final String sheetContactPerson =
+          (sInfo['contactPerson'] ?? '').toString().trim();
+      final String sheetInspectorName =
+          (sInfo['inspectorName'] ?? '').toString().trim();
 
       if (clientName.isEmpty && fallbackClient.isNotEmpty) {
         clientName = fallbackClient;
@@ -3033,6 +3147,39 @@ class ExcelDataImporter {
           'Verarbeite Fenster-Arbeitsblatt "$sName" (Jahr/Datum: $dateStr, Kopfzeile: Index $headerRowIndex): '
           'Kunde="$effectiveClient", Objekt="$objectAddress", Gebäudeteil="$sheetBuildingSection", Auftrag="$jobNumber"');
 
+      // Check whether DB already holds a strictly newer window inspection for this project/object
+      // so historical re-imports never clobber newer master window properties.
+      bool canUpdateMasterWindow = sheetIndex == 0;
+      if (canUpdateMasterWindow) {
+        final String normSec =
+            BuildingSectionHelper.normalize(sheetBuildingSection);
+        List<Map<String, dynamic>> newerCheck = [];
+        if (effectiveProj != 'P-000000' && effectiveProj.trim().isNotEmpty) {
+          newerCheck = await db.rawQuery(
+            "SELECT MAX(date) AS maxDate FROM inspections "
+            "WHERE LOWER(COALESCE(assetType, 'door')) = 'window' "
+            "AND LOWER(TRIM(COALESCE(projectNumber, ''))) = LOWER(?) "
+            "AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?)",
+            [effectiveProj.trim(), normSec],
+          );
+        } else if (objectAddress.trim().isNotEmpty) {
+          newerCheck = await db.rawQuery(
+            "SELECT MAX(date) AS maxDate FROM inspections "
+            "WHERE LOWER(COALESCE(assetType, 'door')) = 'window' "
+            "AND LOWER(TRIM(COALESCE(objectAddress, ''))) = LOWER(?) "
+            "AND LOWER(TRIM(COALESCE(buildingSection, ''))) = LOWER(?)",
+            [objectAddress.trim(), normSec],
+          );
+        }
+        final existingMaxDate =
+            newerCheck.isNotEmpty ? newerCheck.first['maxDate']?.toString() : null;
+        if (existingMaxDate != null &&
+            existingMaxDate.isNotEmpty &&
+            existingMaxDate.compareTo(dateStr) > 0) {
+          canUpdateMasterWindow = false;
+        }
+      }
+
       // Create Inspection for this year/sheet
       final inspectionData = <String, dynamic>{
         'clientName': effectiveClient,
@@ -3043,6 +3190,8 @@ class ExcelDataImporter {
         'projectNumber': effectiveProj,
         'orderType': 'Wartung',
         'assetType': 'window',
+        if (sheetContactPerson.isNotEmpty) 'contactPerson': sheetContactPerson,
+        if (sheetInspectorName.isNotEmpty) 'inspectorName': sheetInspectorName,
       };
 
       // Idempotently find or create Inspection for this year/sheet
@@ -3156,24 +3305,35 @@ class ExcelDataImporter {
             !isDefectText(h)) {
           colJalousie = c;
         }
-        if (h.contains('anmerkung') ||
-            h.contains('beschreibung der mängel') ||
-            h.contains('beschreibung') ||
-            h.contains('bemerkung') ||
-            h.contains('notiz')) {
+        if (h == 'anmerkung' ||
+            h == 'anmerkungen' ||
+            h.startsWith('anmerkung') ||
+            h == 'beschreibung der mängel' ||
+            h.startsWith('beschreibung der mängel') ||
+            h == 'beschreibung' ||
+            h == 'bemerkung' ||
+            h == 'bemerkungen' ||
+            h.startsWith('bemerkung') ||
+            h == 'notiz' ||
+            h == 'notizen') {
           colNotes = c;
         }
       }
 
-      // Check row above header (e.g. row 0) for "anmerkung" if colNotes not found in headerRow
+      // Check row above header (e.g. row 0 or 1) for "anmerkung" if colNotes not found in headerRow
       if (colNotes == -1 && headerRowIndex > 0) {
         final rAbove = table.rows[headerRowIndex - 1];
         for (int c = 0; c < rAbove.length; c++) {
           final cellAbove = _toStr(_cell(rAbove, c)).trim().toLowerCase();
-          if (cellAbove.contains('anmerkung') ||
-              cellAbove.contains('beschreibung') ||
-              cellAbove.contains('bemerkung') ||
-              cellAbove.contains('notiz')) {
+          if (cellAbove == 'anmerkung' ||
+              cellAbove == 'anmerkungen' ||
+              cellAbove.startsWith('anmerkung') ||
+              cellAbove == 'beschreibung der mängel' ||
+              cellAbove == 'beschreibung' ||
+              cellAbove == 'bemerkung' ||
+              cellAbove == 'bemerkungen' ||
+              cellAbove == 'notiz' ||
+              cellAbove == 'notizen') {
             colNotes = c;
             break;
           }
@@ -3229,17 +3389,62 @@ class ExcelDataImporter {
           }
         }
 
+        // Parse structured code prefix (e.g. "9.1 Öffnungssperre...", "WIN_224310 ...", "F-1.1 ...")
+        // and trailing Art.NR suffix (e.g. "Anschlagdichtung defekt Art.NR:224310") for roundtrip matching.
+        String parsedHeaderCode = '';
+        String parsedHeaderDesc = headerText;
+        final leadingCodeMatch = RegExp(
+          r'^((?:\d+(?:\.\d+)+)|(?:WIN_[A-Za-z0-9_]+)|(?:W-[A-Za-z0-9_\.\-]+)|(?:[A-Z]+-\d+(?:\.\d+)*))\s+(.+)$',
+          caseSensitive: false,
+        ).firstMatch(headerText);
+        if (leadingCodeMatch != null) {
+          parsedHeaderCode = leadingCodeMatch.group(1)!.trim();
+          parsedHeaderDesc = leadingCodeMatch.group(2)!.trim();
+        }
+        final artNrMatch = RegExp(
+          r'Art\.?\s*NR\.?\s*[:\-]?\s*(\d{5,})',
+          caseSensitive: false,
+        ).firstMatch(headerText);
+        final artNrCode = artNrMatch?.group(1)?.trim() ?? '';
+
         ErrorCatalog? match;
-        // 1. Try matching by exact or clean description first
+        // 1. Try matching by exact description (full header or stripped description)
         for (final cat in catalogList) {
-          if (cat.description.trim().toLowerCase() ==
-              headerText.toLowerCase()) {
+          final catDescLower = cat.description.trim().toLowerCase();
+          if (catDescLower == headerText.toLowerCase() ||
+              (parsedHeaderDesc != headerText &&
+                  catDescLower == parsedHeaderDesc.toLowerCase())) {
             match = cat;
             break;
           }
         }
 
-        // 2. Only if NOT matched by description, check if colCode is a structured error code (e.g. "9.1", "WIN_...", NOT a plain integer like "1", "2")
+        // 2. Match by structured code parsed from the header prefix
+        if (match == null && parsedHeaderCode.isNotEmpty) {
+          for (final cat in catalogList) {
+            if (cat.code.trim().toLowerCase() ==
+                    parsedHeaderCode.toLowerCase() &&
+                cat.assetType.toLowerCase() == 'window') {
+              match = cat;
+              break;
+            }
+          }
+        }
+
+        // 3. Match by Art.NR code (e.g. "224310" or "WIN_224310")
+        if (match == null && artNrCode.isNotEmpty) {
+          for (final cat in catalogList) {
+            final cLower = cat.code.trim().toLowerCase();
+            if ((cLower == artNrCode.toLowerCase() ||
+                    cLower == 'win_${artNrCode.toLowerCase()}') &&
+                cat.assetType.toLowerCase() == 'window') {
+              match = cat;
+              break;
+            }
+          }
+        }
+
+        // 4. Only if NOT matched yet, check if colCode is a structured error code (e.g. "9.1", "WIN_...", NOT a plain integer like "1", "2")
         if (match == null &&
             colCode.isNotEmpty &&
             !RegExp(r'^\d+$').hasMatch(colCode)) {
@@ -3254,7 +3459,11 @@ class ExcelDataImporter {
 
         if (match == null) {
           String codeToUse = '';
-          if (colCode.isNotEmpty && !RegExp(r'^\d+$').hasMatch(colCode)) {
+          String descToUse = headerText;
+          if (parsedHeaderCode.isNotEmpty) {
+            codeToUse = parsedHeaderCode;
+            descToUse = parsedHeaderDesc;
+          } else if (colCode.isNotEmpty && !RegExp(r'^\d+$').hasMatch(colCode)) {
             codeToUse = colCode;
           }
 
@@ -3284,15 +3493,15 @@ class ExcelDataImporter {
             }
           }
 
-          final category = _determineWindowDefectCategory(headerText);
+          final category = _determineWindowDefectCategory(descToUse);
           final newEntry = ErrorCatalog(
             code: codeToUse,
-            description: headerText,
+            description: descToUse,
             category: category,
             severity: 'medium',
             recommendation: 'Prüfen / Instandsetzen',
             assetType: 'window',
-            status: 'Approved',
+            status: 'Pending',
           );
           final insertedId = await DatabaseService.insertErrorCatalog(newEntry);
           try {
@@ -3301,9 +3510,9 @@ class ExcelDataImporter {
           match =
               newEntry.copyWith(errorId: insertedId > 0 ? insertedId : null);
           catalogList.add(match);
-          newCatalogProposals.add('$codeToUse: $headerText ($category)');
+          newCatalogProposals.add('$codeToUse: $descToUse ($category)');
           logs.add(
-              'Neuer Fenster-Katalogfehler aus Spalte $c angelegt: $codeToUse - $headerText ($category)');
+              'Neuer Fenster-Katalogfehler (Vorschlag) aus Spalte $c angelegt: $codeToUse - $descToUse ($category)');
         }
 
         defectColumnMap[c] = match;
@@ -3402,7 +3611,6 @@ class ExcelDataImporter {
           if (raffStr.isNotEmpty &&
               raffStr != '-' &&
               raffStr != '/' &&
-              raffStr != 'nein' &&
               raffStr != 'nicht vorhanden' &&
               raffStr != 'kein raffstore' &&
               raffStr != 'keine' &&
@@ -3419,6 +3627,7 @@ class ExcelDataImporter {
               hasRaffstore = true;
               raffstoreOK = true;
             } else if (raffStr == 'n' ||
+                raffStr == 'nein' ||
                 raffStr == '0' ||
                 raffStr == 'false' ||
                 raffStr == 'defekt' ||
@@ -3431,7 +3640,7 @@ class ExcelDataImporter {
               raffstoreOK = true;
             }
           } else {
-            // If there is no value in this parameter (or explicitly 'nein'/'nicht vorhanden'), set as "nicht vorhanden"
+            // Empty / '-' / 'nicht vorhanden' -> no Raffstore installed
             hasRaffstore = false;
             raffstoreOK = null;
           }
@@ -3495,17 +3704,55 @@ class ExcelDataImporter {
             raffstoreOK = null;
           }
 
-          final effectiveWinNum = (floor.isNotEmpty &&
+          String effectiveWinNum = (floor.isNotEmpty &&
                   !winNum.contains('-') &&
                   !winNum.contains('.'))
               ? '${floor.replaceAll(' ', '')}-$winNum'
               : winNum;
 
-          final alias = Window.generateAlias(
+          String alias = Window.generateAlias(
             projectNumber: effectiveProj,
             buildingSection: sheetBuildingSection,
             windowNumber: effectiveWinNum,
           );
+
+          // Handle numeric-floor alias roundtrip: e.g. exported "03-044" splits into
+          // Fenster Nr.="044" + Etage="3.OG". Match existing "F-proj-03-044" in cache
+          // before creating a duplicate "F-proj-3.OG-044" window!
+          Window? existingWindow = windowCache[alias];
+          if (existingWindow == null &&
+              floor.isNotEmpty &&
+              !winNum.contains('-') &&
+              !winNum.contains('.')) {
+            final cleanFloor = floor.trim().toUpperCase();
+            final List<String> numPrefixes = [];
+            final ogMatch =
+                RegExp(r'^(\d+)\.?\s*OG$').firstMatch(cleanFloor);
+            if (ogMatch != null) {
+              final n = int.tryParse(ogMatch.group(1)!);
+              if (n != null) {
+                numPrefixes.add(n.toString().padLeft(2, '0'));
+                numPrefixes.add(n.toString());
+              }
+            } else if (cleanFloor == 'EG') {
+              numPrefixes.add('00');
+              numPrefixes.add('0');
+            }
+            for (final pref in numPrefixes) {
+              final candNum = '$pref-$winNum';
+              final candAlias = Window.generateAlias(
+                projectNumber: effectiveProj,
+                buildingSection: sheetBuildingSection,
+                windowNumber: candNum,
+              );
+              if (windowCache.containsKey(candAlias)) {
+                existingWindow = windowCache[candAlias];
+                alias = candAlias;
+                effectiveWinNum = existingWindow!.windowNumber;
+                break;
+              }
+            }
+          }
 
           if (floor.isNotEmpty) WindowOptionsService.addOption('floor', floor);
           if (roomNum.isNotEmpty) {
@@ -3527,12 +3774,11 @@ class ExcelDataImporter {
             WindowOptionsService.addOption('fittings', fittings);
           }
 
-          final existingWindow = windowCache[alias];
           int windowId;
           if (existingWindow != null && existingWindow.id != null) {
             windowId = existingWindow.id!;
-            // If this is the newest sheet, update latest master properties
-            if (sheetIndex == 0) {
+            // Only update master properties when this is the newest sheet and no newer DB inspection exists
+            if (canUpdateMasterWindow) {
               final updated = existingWindow.copyWith(
                 floor: floor.isNotEmpty ? floor : existingWindow.floor,
                 roomNumber:
@@ -3552,6 +3798,7 @@ class ExcelDataImporter {
                 windowFunctionOK: windowFunctionOK,
                 hasRaffstore: hasRaffstore,
                 raffstoreOK: raffstoreOK,
+                clearRaffstoreOK: !hasRaffstore || raffstoreOK == null,
                 notes: notes.isNotEmpty ? notes : existingWindow.notes,
               );
               await txn.update(
@@ -3596,30 +3843,31 @@ class ExcelDataImporter {
           int inspWinId;
           if (sheetWindowJunctions.containsKey(windowId)) {
             inspWinId = sheetWindowJunctions[windowId]!;
+            final updateJunction = <String, dynamic>{'status': status};
+            if (notes.isNotEmpty) updateJunction['notes'] = notes;
             await txn.update(
               'inspection_windows',
-              {
-                'status': status,
-                'notes': notes,
-              },
+              updateJunction,
               where: 'id = ?',
               whereArgs: [inspWinId],
             );
           } else {
             final existingJunctionRow = await txn.query(
               'inspection_windows',
-              columns: ['id'],
+              columns: ['id', 'notes'],
               where: 'inspectionId = ? AND windowId = ?',
               whereArgs: [inspectionId, windowId],
               limit: 1,
             );
             if (existingJunctionRow.isNotEmpty) {
               inspWinId = existingJunctionRow.first['id'] as int;
+              final existingJNotes =
+                  existingJunctionRow.first['notes']?.toString() ?? '';
               await txn.update(
                 'inspection_windows',
                 {
                   'status': status,
-                  'notes': notes,
+                  'notes': notes.isNotEmpty ? notes : existingJNotes,
                 },
                 where: 'id = ?',
                 whereArgs: [inspWinId],
@@ -3656,7 +3904,7 @@ class ExcelDataImporter {
             if (catError.code.isNotEmpty) {
               existingWinErr = await txn.query(
                 'inspection_window_errors',
-                columns: ['id'],
+                columns: ['id', 'notes', 'attachments', 'resolutionStatus'],
                 where: 'inspectionWindowId = ? AND errorCode = ?',
                 whereArgs: [inspWinId, catError.code],
                 limit: 1,
@@ -3665,19 +3913,36 @@ class ExcelDataImporter {
             if (existingWinErr.isEmpty && catError.errorId != null) {
               existingWinErr = await txn.query(
                 'inspection_window_errors',
-                columns: ['id'],
+                columns: ['id', 'notes', 'attachments', 'resolutionStatus'],
                 where: 'inspectionWindowId = ? AND errorId = ?',
                 whereArgs: [inspWinId, catError.errorId],
                 limit: 1,
               );
             }
             if (existingWinErr.isNotEmpty) {
+              final existingRow = existingWinErr.first;
+              final existingResStatus =
+                  existingRow['resolutionStatus']?.toString() ?? 'Open';
+              final existingErrNotes = existingRow['notes']?.toString() ?? '';
+              final existingAttachments =
+                  existingRow['attachments']?.toString();
               final updateErrData = winError.toMap()..remove('id');
+              // Preserve inspector photos, notes, and resolved status on re-import
+              if (existingErrNotes.isNotEmpty) {
+                updateErrData['notes'] = existingErrNotes;
+              }
+              if (existingAttachments != null &&
+                  existingAttachments.isNotEmpty) {
+                updateErrData['attachments'] = existingAttachments;
+              }
+              if (ErrorStatusHelper.isResolved(existingResStatus)) {
+                updateErrData['resolutionStatus'] = existingResStatus;
+              }
               await txn.update(
                 'inspection_window_errors',
                 updateErrData,
                 where: 'id = ?',
-                whereArgs: [existingWinErr.first['id']],
+                whereArgs: [existingRow['id']],
               );
             } else {
               await txn.insert(

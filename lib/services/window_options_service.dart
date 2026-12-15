@@ -10,6 +10,11 @@ class WindowOptionsService {
   static Map<String, dynamic> _options = {};
   static bool _loaded = false;
   static bool _isTestMode = false;
+  static Future<void>? _loadFuture;
+
+  static Map<String, dynamic> _deepCopyOptions(Map<String, dynamic> source) {
+    return json.decode(json.encode(source)) as Map<String, dynamic>;
+  }
 
   static final Map<String, dynamic> _defaultFallbackOptions = {
     "floor": {
@@ -117,6 +122,19 @@ class WindowOptionsService {
   /// Loads options from dynamic temp file (in debug mode), external JSON file, or falls back to defaults.
   static Future<void> load() async {
     if (_isTestMode) return;
+    if (_loadFuture != null) {
+      await _loadFuture;
+      return;
+    }
+    _loadFuture = _loadInternal();
+    try {
+      await _loadFuture;
+    } finally {
+      _loadFuture = null;
+    }
+  }
+
+  static Future<void> _loadInternal() async {
     try {
       final dbPath = await getDatabasesPath();
       final externalDir = Directory(join(dirname(dbPath), 'WartungsTool'));
@@ -127,7 +145,7 @@ class WindowOptionsService {
         if (await tempFile.exists()) {
           final content = await tempFile.readAsString();
           _options = json.decode(content) as Map<String, dynamic>;
-          _mergeFallbackDefaults();
+          _mergeFallbackDefaults(addMissingKeysOnly: true);
           _loaded = true;
           return;
         }
@@ -139,7 +157,7 @@ class WindowOptionsService {
         if (await externalFile.exists()) {
           final content = await externalFile.readAsString();
           _options = json.decode(content) as Map<String, dynamic>;
-          _mergeFallbackDefaults();
+          _mergeFallbackDefaults(addMissingKeysOnly: true);
           _loaded = true;
           return;
         }
@@ -155,7 +173,9 @@ class WindowOptionsService {
         return;
       }
     } catch (e) {
-      print('[WindowOptions] Error loading external options: $e');
+      if (kDebugMode) {
+        print('[WindowOptions] Error loading external options: $e');
+      }
     }
 
     try {
@@ -166,15 +186,15 @@ class WindowOptionsService {
       return;
     } catch (_) {}
 
-    _options = Map<String, dynamic>.from(_defaultFallbackOptions);
+    _options = _deepCopyOptions(_defaultFallbackOptions);
     _loaded = true;
   }
 
-  static void _mergeFallbackDefaults() {
+  static void _mergeFallbackDefaults({bool addMissingKeysOnly = false}) {
     _defaultFallbackOptions.forEach((key, defaultVal) {
       if (!_options.containsKey(key)) {
-        _options[key] = Map<String, dynamic>.from(defaultVal);
-      } else {
+        _options[key] = _deepCopyOptions({'v': defaultVal})['v'];
+      } else if (!addMissingKeysOnly) {
         final currentEntry = _options[key];
         if (currentEntry is Map && defaultVal is Map) {
           final defaultOpts = defaultVal['options'];
@@ -193,20 +213,30 @@ class WindowOptionsService {
     });
   }
 
+  /// Resets the load status (useful for unit tests).
+  static void reset() {
+    _options = {};
+    _loaded = false;
+    _loadFuture = null;
+    _isTestMode = false;
+  }
+
   /// Sets custom mock options (useful for unit tests).
   static void setMockOptions(Map<String, dynamic> mockData) {
-    _options = mockData;
+    _options = _deepCopyOptions(mockData);
     _loaded = true;
+    _loadFuture = null;
     _isTestMode = true;
   }
 
   /// Adds a new option value to the list for a given property key if it doesn't already exist.
-  static void addOption(String key, String value) {
+  /// Returns true if added, false if skipped or duplicate.
+  static bool addOption(String key, String value) {
     final val = value.trim();
-    if (val.isEmpty || val == '?') return;
+    if (val.isEmpty || val == '?') return false;
 
     if (!_loaded || _options.isEmpty) {
-      _options = Map<String, dynamic>.from(_defaultFallbackOptions);
+      _options = _deepCopyOptions(_defaultFallbackOptions);
       _loaded = true;
     }
 
@@ -215,7 +245,7 @@ class WindowOptionsService {
         "options": ["?", val],
         "default": "?"
       };
-      return;
+      return true;
     }
 
     final List<dynamic> currentList = List.from(_options[key]['options'] ?? []);
@@ -223,7 +253,9 @@ class WindowOptionsService {
     if (!exists) {
       currentList.add(val);
       _options[key]['options'] = currentList;
+      return true;
     }
+    return false;
   }
 
   /// Updates/renames an existing option value for a given property key.
@@ -242,8 +274,18 @@ class WindowOptionsService {
     }
 
     if (index != -1) {
+      for (int i = 0; i < currentList.length; i++) {
+        if (i == index) continue;
+        if (currentList[i].toString().trim().toLowerCase() == newVal.toLowerCase()) {
+          return false;
+        }
+      }
       currentList[index] = newVal;
       _options[key]['options'] = currentList;
+      final currentDefault = _options[key]['default']?.toString().trim() ?? '';
+      if (currentDefault.toLowerCase() == oldVal.toLowerCase()) {
+        _options[key]['default'] = newVal;
+      }
       return true;
     }
     return false;
@@ -260,6 +302,10 @@ class WindowOptionsService {
 
     if (currentList.length < beforeLength) {
       _options[key]['options'] = currentList;
+      final currentDefault = _options[key]['default']?.toString().trim() ?? '';
+      if (currentDefault.toLowerCase() == val.toLowerCase()) {
+        _options[key]['default'] = currentList.isNotEmpty ? currentList.first : '?';
+      }
       return true;
     }
     return false;
@@ -267,6 +313,7 @@ class WindowOptionsService {
 
   /// Persists the current options to storage.
   static Future<bool> save() async {
+    if (_isTestMode) return true;
     if (_options.isEmpty) return false;
     try {
       final dbPath = await getDatabasesPath();
@@ -277,7 +324,7 @@ class WindowOptionsService {
       final encoder = const JsonEncoder.withIndent('  ');
       final content = encoder.convert(_options);
 
-      if (kDebugMode || _isTestMode) {
+      if (kDebugMode) {
         final tempFile = File(join(externalDir.path, 'temp_window_properties.json'));
         await tempFile.writeAsString(content);
       } else {
@@ -286,7 +333,9 @@ class WindowOptionsService {
       }
       return true;
     } catch (e) {
-      print('[WindowOptions] Error saving options to file: $e');
+      if (kDebugMode) {
+        print('[WindowOptions] Error saving options to file: $e');
+      }
       return false;
     }
   }
@@ -329,7 +378,7 @@ class WindowOptionsService {
 
   /// Resets options to default fallback options.
   static void resetToDefaults() {
-    _options = Map<String, dynamic>.from(_defaultFallbackOptions);
+    _options = _deepCopyOptions(_defaultFallbackOptions);
     _loaded = true;
   }
 }

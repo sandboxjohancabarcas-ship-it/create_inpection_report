@@ -2342,19 +2342,23 @@ class ExcelExportService {
     final String contactPerson = _cleanText(insp['contactPerson']);
     final String inspectorName = _cleanText(insp['inspectorName']);
 
-    final String sheetName = dateStr.isNotEmpty
-        ? 'Fensterliste ${dateStr.replaceAll('-', '.')}'
-        : 'Fensterliste';
+    final String sheetName = _sanitizeSheetName(
+      dateStr.isNotEmpty
+          ? 'Fensterliste ${dateStr.replaceAll('-', '.')}'
+          : 'Fensterliste',
+      fallback: 'Fensterliste',
+    );
     final sheet = excel[sheetName];
     if (excel.sheets.containsKey('Sheet1')) {
       excel.delete('Sheet1');
     }
 
-    // Collect all distinct defects across windows in this inspection
+    // Collect all distinct open, billable (non-resolved, non-Hinweis) defects across windows
     final Map<String, String> defectMap = {};
     for (final w in windows) {
       final errors = w['errors'] as List<Map<String, dynamic>>? ?? [];
       for (final e in errors) {
+        if (!_isBillableOpenDefect(e)) continue;
         final code = _cleanText(e['errorCode'] ?? e['code']);
         final desc = _cleanText(e['errorDesc'] ?? e['description']);
         final key = code.isNotEmpty ? code : desc;
@@ -2690,9 +2694,30 @@ class ExcelExportService {
       final w = windows[r];
       final errors = w['errors'] as List<Map<String, dynamic>>? ?? [];
       final Map<String, int> windowDefectQtyMap = {};
+      final List<String> noticeParts = [];
       for (final e in errors) {
+        if (ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+          continue;
+        }
         final code = _cleanText(e['errorCode'] ?? e['code']);
         final desc = _cleanText(e['errorDesc'] ?? e['description']);
+        final cat = _cleanText(e['errorCat'] ?? e['category']);
+        final errNotes = _cleanText(e['notes']);
+        if (ErrorStatusHelper.isNotice(
+          errorCode: code,
+          severity: _cleanText(e['severity']),
+          description: desc,
+          category: cat,
+          notes: errNotes,
+        )) {
+          final noticeText = desc.isNotEmpty
+              ? (code.isNotEmpty ? 'Hinweis ($code): $desc' : 'Hinweis: $desc')
+              : (errNotes.isNotEmpty ? 'Hinweis: $errNotes' : '');
+          if (noticeText.isNotEmpty) {
+            noticeParts.add(noticeText);
+          }
+          continue;
+        }
         final key = code.isNotEmpty ? code : desc;
         final qty = (e['quantity'] as num?)?.toInt() ?? 1;
         if (key.isNotEmpty) {
@@ -2700,7 +2725,7 @@ class ExcelExportService {
         }
       }
 
-      // Compile window notes including junction notes
+      // Compile window notes including junction notes and advisory Hinweis notices
       final List<String> noteParts = [];
       final jNotes = _cleanNoteText(w['junctionNotes'], 80);
       final wNotes = _cleanNoteText(w['notes'], 80);
@@ -2709,6 +2734,12 @@ class ExcelExportService {
       }
       if (wNotes.isNotEmpty && wNotes != jNotes) {
         noteParts.add(wNotes);
+      }
+      final existingNotesLower = noteParts.join(' ').toLowerCase();
+      for (final notice in noticeParts) {
+        if (!existingNotesLower.contains(notice.toLowerCase())) {
+          noteParts.add(notice);
+        }
       }
       final combinedNotes = noteParts.join('; ');
 
@@ -2723,18 +2754,35 @@ class ExcelExportService {
           ? _cleanText(w['roomDesignation'])
           : _cleanText(w['sonstiges']);
 
-      final bool isOk = (w['isOK'] == 1 || w['isOK'] == true || w['isOK'] == '1' ||
-                         w['windowFunctionOK'] == 1 || w['windowFunctionOK'] == true || w['windowFunctionOK'] == '1');
-      final okStr = isOk ? 'J' : 'N';
+      final junctionStatus =
+          (w['junctionStatus'] ?? '').toString().trim().toLowerCase();
+      final bool masterOk = (w['isOK'] == 1 ||
+          w['isOK'] == true ||
+          w['isOK'] == '1' ||
+          w['windowFunctionOK'] == 1 ||
+          w['windowFunctionOK'] == true ||
+          w['windowFunctionOK'] == '1');
+      final String okStr = (junctionStatus == 'failed' ||
+              junctionStatus == 'haserrors' ||
+              junctionStatus == 'defects' ||
+              junctionStatus == 'mängel' ||
+              junctionStatus == 'maengel')
+          ? 'N'
+          : (junctionStatus == 'passed' ||
+                  junctionStatus == 'ok' ||
+                  junctionStatus == 'in ordnung')
+              ? 'J'
+              : (masterOk ? 'J' : 'N');
 
       final bool hasRaffstore = (w['hasRaffstore'] == 1 || w['hasRaffstore'] == true || w['hasRaffstore'] == '1');
       final bool raffstoreOk = (w['raffstoreOK'] == 1 || w['raffstoreOK'] == true || w['raffstoreOK'] == '1');
       final String raffstoreStr = hasRaffstore ? (raffstoreOk ? 'Ja' : 'Nein') : '';
+      final roomNumText = (w['roomNumber']?.toString().trim() ?? '');
 
       final windowValues = [
         windowNumVal,
         floorVal,
-        _cleanText(w['roomNumber'].toString().isNotEmpty ? w['roomNumber'] : '-'),
+        _cleanText(roomNumText.isNotEmpty ? roomNumText : '-'),
         _wrapText(sonstigesVal, 40),
         _wrapText(_cleanText(w['windowType']), 30),
         _wrapText(_cleanText(w['material']), 30),
@@ -2999,14 +3047,17 @@ class ExcelExportService {
     final file = File(outputPath);
     await file.parent.create(recursive: true);
     final rawBytes = excel.save();
-    if (rawBytes != null) {
-      final finalBytes = _injectPrintHeaderAndLogo(
-        rawBytes,
-        sheetName: sheetName,
-        headerTitle: 'Prüfprotokol Fenster',
-      );
-      await file.writeAsBytes(finalBytes);
+    if (rawBytes == null) {
+      throw StateError('Fenster Excel-Export konnte nicht serialisiert werden.');
     }
+    final logoBytes = await _loadLogoBytes();
+    final finalBytes = _injectPrintHeaderAndLogo(
+      rawBytes,
+      sheetName: sheetName,
+      headerTitle: 'Prüfprotokoll Fenster',
+      logoBytesOverride: logoBytes,
+    );
+    await file.writeAsBytes(finalBytes);
     return file;
   }
 

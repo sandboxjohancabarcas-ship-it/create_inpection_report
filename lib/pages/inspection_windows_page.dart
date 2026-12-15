@@ -10,6 +10,7 @@ import '../services/craftnote_sync_service.dart';
 import '../utils/file_export_helper.dart';
 import '../utils/inspection_year_utils.dart';
 import '../widgets/barcode_scanner_dialog.dart';
+import '../widgets/craftnote_test_mode_switch.dart';
 import '../widgets/edit_inspection_dialog.dart';
 import '../widgets/master_portal_home_button.dart';
 import 'new_window_page.dart';
@@ -43,11 +44,13 @@ class InspectionWindowsPage extends StatefulWidget {
 }
 
 class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
+  List<Window> _allWindows = [];
   List<Window> _windows = [];
   Map<int, DoorErrorSummary> _errorSummaries = {};
   Map<int, String> _windowInspectionStatuses = {};
   InspectionWindowFilter _filter = InspectionWindowFilter.all;
   bool _isLoading = true;
+  bool _isSyncing = false;
   final Set<int> _selectedWindowIds = {};
   final TextEditingController _searchController = TextEditingController();
   String? _inspectionDate;
@@ -88,8 +91,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
 
   Future<void> _loadWindows({bool isInitial = false}) async {
     if (isInitial || _windows.isEmpty) {
-      setState(() => _isLoading = true);
+      if (mounted) setState(() => _isLoading = true);
     }
+    List<Window> allWindows;
     List<Window> windows;
     Map<int, DoorErrorSummary> errorSummaries;
     Map<int, String> statuses;
@@ -111,21 +115,32 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
       isLocked: isLocked,
     );
 
+    final searchText = _searchController.text.trim();
     if (widget.isManagerMode) {
-      windows = await DatabaseService.getWindowsByInspectionIds(
+      allWindows = await DatabaseService.getWindowsByInspectionIds(
         [widget.inspectionId],
-        query: _searchController.text,
       );
+      windows = searchText.isEmpty
+          ? allWindows
+          : await DatabaseService.getWindowsByInspectionIds(
+              [widget.inspectionId],
+              query: searchText,
+            );
       errorSummaries =
           await DatabaseService.getWindowErrorSummariesForInspection(
               widget.inspectionId);
       statuses = await DatabaseService.getWindowInspectionStatuses(
           widget.inspectionId);
     } else {
-      windows = await LocalDatabaseService.getWindowsByInspectionIds(
+      allWindows = await LocalDatabaseService.getWindowsByInspectionIds(
         [widget.inspectionId],
-        query: _searchController.text,
       );
+      windows = searchText.isEmpty
+          ? allWindows
+          : await LocalDatabaseService.getWindowsByInspectionIds(
+              [widget.inspectionId],
+              query: searchText,
+            );
       errorSummaries =
           await LocalDatabaseService.getWindowErrorSummariesForInspection(
               widget.inspectionId);
@@ -135,12 +150,55 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
 
     if (mounted) {
       setState(() {
+        _allWindows = allWindows;
         _windows = windows;
         _errorSummaries = errorSummaries;
         _windowInspectionStatuses = statuses;
         _isLoading = false;
       });
     }
+  }
+
+  List<Window> get _filteredWindows {
+    return _windows.where((window) {
+      if (_filter == InspectionWindowFilter.inspected &&
+          !_isWindowInspected(window)) {
+        return false;
+      }
+      if (_filter == InspectionWindowFilter.pending &&
+          _isWindowInspected(window)) {
+        return false;
+      }
+      final summary = _errorSummaries[window.id] ??
+          const DoorErrorSummary(
+              totalErrors: 0, openErrors: 0, resolvedErrors: 0);
+      if (_filter == InspectionWindowFilter.openDefects) {
+        if (!(summary.openDefects > 0 && summary.resolvedDefects == 0)) {
+          return false;
+        }
+      }
+      if (_filter == InspectionWindowFilter.partiallyResolved) {
+        if (!(summary.openDefects > 0 && summary.resolvedDefects > 0)) {
+          return false;
+        }
+      }
+      if (_filter == InspectionWindowFilter.fullyResolved) {
+        if (!(summary.openDefects == 0 && summary.resolvedDefects > 0)) {
+          return false;
+        }
+      }
+      if (_filter == InspectionWindowFilter.noticesOnly) {
+        if (!(summary.defectCount == 0 && summary.noticeCount > 0)) {
+          return false;
+        }
+      }
+      if (_filter == InspectionWindowFilter.errorFree) {
+        if (!_isWindowInspected(window) || summary.totalErrors > 0) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
   }
 
   bool _isWindowInspected(Window window) {
@@ -231,6 +289,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     }
 
     if (mounted) {
+      await _loadWindows();
+      if (!mounted) return;
       _showDismissibleSnackBar(
         SnackBar(
           duration: const Duration(seconds: 5),
@@ -255,7 +315,6 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           ),
         ),
       );
-      await _loadWindows();
     }
   }
 
@@ -305,7 +364,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     if (scanned == null || scanned.trim().isEmpty) return;
 
     final token = scanned.trim().toLowerCase();
-    final match = _windows.where((w) {
+    final searchPool = _allWindows.isNotEmpty ? _allWindows : _windows;
+    final match = searchPool.where((w) {
       final aliasMatch = w.windowAlias?.toLowerCase() == token ||
           w.provisionalAlias?.toLowerCase() == token;
       final numMatch = w.windowNumber.toLowerCase() == token;
@@ -355,21 +415,14 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
       if (action == 'assign' && mounted) {
         _showAssignBarcodeDialog(scanned.trim());
       } else if (action == 'create' && mounted) {
-        final newWin = Window(
-          windowNumber: scanned.trim(),
-          floor: '',
-          roomNumber: '',
-          windowType: '',
-          material: '',
-          windowAlias: scanned.trim(),
-        );
-        _openWindowDetails(newWin);
+        _openWindowDetails(null, initialAlias: scanned.trim());
       }
     }
   }
 
   void _showAssignBarcodeDialog(String scannedAlias) {
     if (!_isEditable) return;
+    final assignPool = _allWindows.isNotEmpty ? _allWindows : _windows;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -378,9 +431,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           width: double.maxFinite,
           child: ListView.builder(
             shrinkWrap: true,
-            itemCount: _windows.length,
+            itemCount: assignPool.length,
             itemBuilder: (context, index) {
-              final window = _windows[index];
+              final window = assignPool[index];
               return ListTile(
                 leading: const Icon(Icons.window_outlined, color: Colors.teal),
                 title: Text('Fenster ${window.windowNumber}'),
@@ -519,12 +572,13 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
     );
   }
 
-  Future<void> _openWindowDetails(Window? window) async {
-    final result = await Navigator.push<bool>(
+  Future<void> _openWindowDetails(Window? window, {String? initialAlias}) async {
+    await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => NewWindowPage(
           window: window,
+          initialAlias: initialAlias,
           inspectionId: widget.inspectionId,
           isManagerMode: widget.isManagerMode,
           isReadOnly: !_isEditable,
@@ -532,7 +586,7 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
       ),
     );
 
-    if (result == true) {
+    if (mounted) {
       await _loadWindows();
     }
   }
@@ -581,11 +635,33 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
   }
 
   Future<void> _exportWindowJobPackage() async {
+    if (_isSyncing) return;
+    final allPool = _allWindows.isNotEmpty ? _allWindows : _windows;
+    if (allPool.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Keine Fenster in diesem Auftrag vorhanden.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
+    final canProceed = await FileExportHelper.confirmUnprocessedDoors(
+      context: context,
+      doors: allPool,
+      statuses: _windowInspectionStatuses,
+      actionName: 'Fenster-Paket-Export',
+      assetPluralLabel: 'Fenster',
+      assetSingularLabel: 'Fenster',
+    );
+    if (!canProceed || !mounted) return;
+
+    setState(() => _isSyncing = true);
     String? tempPath;
     try {
-      if (_windows.isEmpty) {
-        throw Exception('Keine Fenster in diesem Auftrag vorhanden.');
-      }
       final inspData =
           await LocalDatabaseService.getInspectionById(widget.inspectionId);
       final defaultFileName = FileExportHelper.buildPackageFileName(
@@ -632,16 +708,44 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           if (await tf.exists()) await tf.delete();
         } catch (_) {}
       }
+      if (mounted) setState(() => _isSyncing = false);
     }
   }
 
   Future<void> _uploadWindowToCraftnote() async {
+    if (_isSyncing) return;
+    if (!_isEditable) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Gesperrte oder abgeschlossene Inspektionen können nicht erneut übertragen werden.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
+    final allWindows = widget.isManagerMode
+        ? await DatabaseService.getWindowsByInspectionIds([widget.inspectionId])
+        : await LocalDatabaseService.getWindowsByInspectionIds(
+            [widget.inspectionId]);
+    final checkPool = allWindows.isNotEmpty ? allWindows : _allWindows;
+    if (!mounted) return;
+    final canProceed = await FileExportHelper.confirmUnprocessedDoors(
+      context: context,
+      doors: checkPool,
+      statuses: _windowInspectionStatuses,
+      actionName: 'Craftnote-Export',
+      assetPluralLabel: 'Fenster',
+      assetSingularLabel: 'Fenster',
+    );
+    if (!canProceed || !mounted) return;
+
+    setState(() => _isSyncing = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      messenger.showSnackBar(
-        const SnackBar(
-            content: Text('Fenster-Auftrag wird an Craftnote übertragen...')),
-      );
       final res = await CraftnoteSyncService().completeAndUploadFromLocalDb(
         inspectionId: widget.inspectionId,
       );
@@ -678,6 +782,7 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           ],
         ),
       );
+      await _loadWindows();
     } catch (e) {
       if (mounted) {
         messenger.showSnackBar(
@@ -687,6 +792,8 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isSyncing = false);
     }
   }
 
@@ -1028,7 +1135,7 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                     ],
                   ),
                   Text(
-                    'ID: ${widget.inspectionId} • ${_windows.length} Fenster',
+                    'ID: ${widget.inspectionId} • ${_allWindows.isNotEmpty ? _allWindows.length : _windows.length} Fenster',
                     style: const TextStyle(
                         fontSize: 12, fontWeight: FontWeight.normal),
                   ),
@@ -1036,18 +1143,31 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
               ),
         actions: isSelectionMode
             ? [
-                IconButton(
-                  icon: Icon(_selectedWindowIds.length == _windows.length
-                      ? Icons.check_box
-                      : Icons.check_box_outline_blank),
-                  onPressed: () {
-                    setState(() {
-                      if (_selectedWindowIds.length == _windows.length) {
-                        _selectedWindowIds.clear();
-                      } else {
-                        _selectedWindowIds.addAll(_windows.map((w) => w.id!));
-                      }
-                    });
+                Builder(
+                  builder: (context) {
+                    final visibleIds = _filteredWindows
+                        .map((w) => w.id)
+                        .whereType<int>()
+                        .toSet();
+                    final allVisibleSelected = visibleIds.isNotEmpty &&
+                        visibleIds
+                            .every((id) => _selectedWindowIds.contains(id));
+                    return IconButton(
+                      icon: Icon(allVisibleSelected
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank),
+                      onPressed: () {
+                        setState(() {
+                          if (allVisibleSelected) {
+                            _selectedWindowIds.removeAll(visibleIds);
+                          } else {
+                            _selectedWindowIds
+                              ..clear()
+                              ..addAll(visibleIds);
+                          }
+                        });
+                      },
+                    );
                   },
                 ),
               ]
@@ -1137,15 +1257,26 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                   onPressed: _exportToExcel,
                 ),
                 if (!widget.isManagerMode) ...[
+                  CraftnoteTestModeSwitch(
+                    compact: true,
+                    onChanged: (_) => setState(() {}),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.save_alt, color: Colors.teal),
                     tooltip: 'Ergebnis-Paket (.db) exportieren',
-                    onPressed: _exportWindowJobPackage,
+                    onPressed: _isSyncing ? null : _exportWindowJobPackage,
                   ),
                   IconButton(
-                    icon: const Icon(Icons.cloud_upload, color: Colors.blue),
-                    tooltip: 'Ergebnis an Craftnote senden',
-                    onPressed: _uploadWindowToCraftnote,
+                    icon: Icon(
+                      Icons.cloud_upload,
+                      color: _isEditable ? Colors.blue : Colors.grey,
+                    ),
+                    tooltip: _isEditable
+                        ? 'Inspektion abschließen & an Craftnote senden'
+                        : 'Gesperrte Inspektion (Upload deaktiviert)',
+                    onPressed: (_isSyncing || !_isEditable)
+                        ? null
+                        : _uploadWindowToCraftnote,
                   ),
                 ],
                 MasterPortalHomeButton(isManagerMode: widget.isManagerMode),
@@ -1216,12 +1347,13 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
             ),
 
           // Progress & Filter Header Card (Inspector & Manager)
-          if (!_isLoading && _windows.isNotEmpty && !isSelectionMode) ...[
+          if (!_isLoading && _allWindows.isNotEmpty && !isSelectionMode) ...[
             Builder(
               builder: (context) {
-                final totalCount = _windows.length;
+                final statsPool = _allWindows;
+                final totalCount = statsPool.length;
                 final inspectedCount =
-                    _windows.where((w) => _isWindowInspected(w)).length;
+                    statsPool.where((w) => _isWindowInspected(w)).length;
                 final pendingCount = totalCount - inspectedCount;
 
                 int totalJobDefects = 0;
@@ -1234,7 +1366,7 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 int windowsNoticesOnly = 0;
                 int windowsErrorFreeCount = 0;
 
-                for (final w in _windows) {
+                for (final w in statsPool) {
                   final s = _errorSummaries[w.id] ??
                       const DoorErrorSummary(
                           totalErrors: 0, openErrors: 0, resolvedErrors: 0);
@@ -1599,43 +1731,7 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                 ? const Center(child: CircularProgressIndicator())
                 : Builder(
                     builder: (context) {
-                      final displayWindows = _windows.where((window) {
-                        if (_filter == InspectionWindowFilter.inspected &&
-                            !_isWindowInspected(window)) {
-                          return false;
-                        }
-                        if (_filter == InspectionWindowFilter.pending &&
-                            _isWindowInspected(window)) {
-                          return false;
-                        }
-                        final summary = _errorSummaries[window.id] ??
-                            const DoorErrorSummary(
-                                totalErrors: 0,
-                                openErrors: 0,
-                                resolvedErrors: 0);
-                        if (_filter == InspectionWindowFilter.openDefects) {
-                          if (!(summary.openDefects > 0 &&
-                              summary.resolvedDefects == 0)) return false;
-                        }
-                        if (_filter ==
-                            InspectionWindowFilter.partiallyResolved) {
-                          if (!(summary.openDefects > 0 &&
-                              summary.resolvedDefects > 0)) return false;
-                        }
-                        if (_filter == InspectionWindowFilter.fullyResolved) {
-                          if (!(summary.openDefects == 0 &&
-                              summary.resolvedDefects > 0)) return false;
-                        }
-                        if (_filter == InspectionWindowFilter.noticesOnly) {
-                          if (!(summary.defectCount == 0 &&
-                              summary.noticeCount > 0)) return false;
-                        }
-                        if (_filter == InspectionWindowFilter.errorFree) {
-                          if (!_isWindowInspected(window) ||
-                              summary.totalErrors > 0) return false;
-                        }
-                        return true;
-                      }).toList();
+                      final displayWindows = _filteredWindows;
 
                       if (displayWindows.isEmpty) {
                         return Center(
@@ -1835,7 +1931,9 @@ class _InspectionWindowsPageState extends State<InspectionWindowsPage> {
                                   await _openWindowDetails(window);
                                 }
                               },
-                              onLongPress: () => _toggleSelection(window.id!),
+                              onLongPress: widget.isManagerMode
+                                  ? null
+                                  : () => _toggleSelection(window.id!),
                             ),
                           );
                         },
