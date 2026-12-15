@@ -43,9 +43,13 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
     _groupedConflicts = {};
     for (final conflict in widget.conflicts) {
       final door = conflict.incomingDoor;
-      final key = door.doorAlias?.isNotEmpty == true
-          ? door.doorAlias!
-          : 'NO-ALIAS-${door.doorNumber}-${door.floor}';
+      final alias = door.doorAlias?.trim() ?? '';
+      final provAlias = door.provisionalAlias?.trim() ?? '';
+      final key = alias.isNotEmpty
+          ? alias
+          : (provAlias.isNotEmpty
+              ? provAlias
+              : 'NO-ALIAS-${door.id ?? ""}-${door.doorNumber}-${door.floor}');
 
       if (!_groupedConflicts.containsKey(key)) {
         _groupedConflicts[key] = [];
@@ -391,14 +395,14 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
                             dense: true,
                             title: const Text('Beide behalten (Importierte Tür unter neuem Alias speichern)'),
                             value: DoorResolutionAction.keepBoth,
-                            groupValue: doorLevelAction ?? DoorResolutionAction.keepBoth,
+                            groupValue: doorLevelAction,
                             onChanged: (val) {
                               setState(() {
                                 _doorLevelActions[key] = val;
                               });
                             },
                           ),
-                          if (doorLevelAction == null || doorLevelAction == DoorResolutionAction.keepBoth)
+                          if (doorLevelAction == DoorResolutionAction.keepBoth)
                             Padding(
                               padding: const EdgeInsets.only(left: 32, right: 16, bottom: 8),
                               child: TextField(
@@ -514,7 +518,9 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
                           onChanged: (val) {
                             setState(() {
                               if (_doorLevelActions[key] ==
-                                  DoorResolutionAction.skip) {
+                                      DoorResolutionAction.skip ||
+                                  _doorLevelActions[key] ==
+                                      DoorResolutionAction.keepBoth) {
                                 _doorLevelActions[key] = null;
                               }
                               _fieldActions[conflict] = val!;
@@ -618,22 +624,6 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
   }
 
   void _applyResolutions() async {
-    // Validate custom aliases & custom input text
-    for (final key in _doorKeys) {
-      if (_doorLevelActions[key] == DoorResolutionAction.keepBoth) {
-        final val = _newAliasControllers[key]!.text.trim();
-        if (val.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Bitte geben Sie einen neuen Alias für die Tür ${_groupedConflicts[key]!.first.incomingDoor.doorAlias ?? key} ein.'),
-              backgroundColor: Colors.red,
-            ),
-          );
-          return;
-        }
-      }
-    }
-
     // Build representative map per door so deduplicated UI choices propagate
     // to every duplicate conflict sharing the same (fieldName, ruleCode).
     final Map<String, Map<String, DoorConflict>> repByDoorAndField = {};
@@ -644,6 +634,70 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
         repMap.putIfAbsent(conflictKey, () => conflict);
       }
       repByDoorAndField[key] = repMap;
+    }
+
+    // Validate custom aliases (non-empty + unique across dialog and DB) & custom input text
+    final Set<String> seenNewAliases = {};
+    for (final key in _doorKeys) {
+      final doorLevelAction = _doorLevelActions[key];
+      if (doorLevelAction == DoorResolutionAction.skip) continue;
+
+      if (doorLevelAction == DoorResolutionAction.keepBoth) {
+        final val = _newAliasControllers[key]!.text.trim();
+        final doorLabel =
+            _groupedConflicts[key]!.first.incomingDoor.doorAlias ?? key;
+        if (val.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                  'Bitte geben Sie einen neuen Alias für die Tür $doorLabel ein.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+        final lowerVal = val.toLowerCase();
+        if (!seenNewAliases.add(lowerVal)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                  'Der neue Alias "$val" wurde mehrfach vergeben. Bitte eindeutige Aliase wählen.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+        final existingWithAlias = await DatabaseService.findDoorByBarcode(val);
+        if (!mounted) return;
+        if (existingWithAlias != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                  'Der Alias "$val" existiert bereits in der Datenbank (Tür ${existingWithAlias.doorNumber}). Bitte anderen Alias wählen.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+      }
+
+      // Validate non-empty customInput values
+      final repMap = repByDoorAndField[key]!;
+      for (final rep in repMap.values) {
+        if (_fieldActions[rep] == DoorResolutionAction.customInput) {
+          final customVal = _fieldCustomControllers[rep]?.text.trim() ?? '';
+          if (customVal.isEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                    'Bitte geben Sie einen benutzerdefinierten Wert für "${rep.fieldLabel}" ein.'),
+                backgroundColor: Colors.red,
+              ),
+            );
+            return;
+          }
+        }
+      }
     }
 
     // Check if there are safety-relevant changes accepted
@@ -736,68 +790,72 @@ class _DoorConflictReviewPageState extends State<DoorConflictReviewPage> {
 
   Future<bool?> _showSafetyConfirmationDialog() async {
     final textController = TextEditingController();
-    return showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 28),
-              SizedBox(width: 8),
-              Text('Sicherheitsfreigabe erforderlich'),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Sie haben sich entschieden, überschreibende Daten für sicherheitsrelevante '
-                'Türfunktionen (z. B. Fluchtwegsteuerung, Panikfunktion, DIN-Anschlag) zu übernehmen. '
-                'Dies kann rechtliche Haftungsfolgen nach sich ziehen, falls die physikalischen Türen vor Ort nicht übereinstimmen.',
-                style: TextStyle(fontSize: 14),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Bitte bestätigen Sie diese Freigabe, indem Sie "BESTÄTIGEN" in Großbuchstaben eingeben:',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: textController,
-                decoration: const InputDecoration(
-                  hintText: 'BESTÄTIGEN',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+    try {
+      return await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 28),
+                SizedBox(width: 8),
+                Text('Sicherheitsfreigabe erforderlich'),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Sie haben sich entschieden, überschreibende Daten für sicherheitsrelevante '
+                  'Türfunktionen (z. B. Fluchtwegsteuerung, Panikfunktion, DIN-Anschlag) zu übernehmen. '
+                  'Dies kann rechtliche Haftungsfolgen nach sich ziehen, falls die physikalischen Türen vor Ort nicht übereinstimmen.',
+                  style: TextStyle(fontSize: 14),
                 ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Bitte bestätigen Sie diese Freigabe, indem Sie "BESTÄTIGEN" in Großbuchstaben eingeben:',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: textController,
+                  decoration: const InputDecoration(
+                    hintText: 'BESTÄTIGEN',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Abbrechen'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  if (textController.text.trim() == 'BESTÄTIGEN') {
+                    Navigator.pop(context, true);
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Bitte geben Sie das Wort "BESTÄTIGEN" exakt ein.'),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.orange.shade800, foregroundColor: Colors.white),
+                child: const Text('Freigeben & Fortfahren'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Abbrechen'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (textController.text.trim() == 'BESTÄTIGEN') {
-                  Navigator.pop(context, true);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Bitte geben Sie das Wort "BESTÄTIGEN" exakt ein.'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              },
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.orange.shade800, foregroundColor: Colors.white),
-              child: const Text('Freigeben & Fortfahren'),
-            ),
-          ],
-        );
-      },
-    );
+          );
+        },
+      );
+    } finally {
+      textController.dispose();
+    }
   }
 }

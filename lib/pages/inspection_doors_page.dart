@@ -44,6 +44,7 @@ class InspectionDoorsPage extends StatefulWidget {
 }
 
 class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
+  List<Door> _allDoors = [];
   List<Door> _doors = [];
   Map<int, DoorErrorSummary> _errorSummaries = {};
   Map<int, String> _doorInspectionStatuses = {};
@@ -90,8 +91,9 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
 
   Future<void> _loadDoors({bool isInitial = false}) async {
     if (isInitial || _doors.isEmpty) {
-      setState(() => _isLoading = true);
+      if (mounted) setState(() => _isLoading = true);
     }
+    List<Door> allDoors;
     List<Door> doors;
     Map<int, DoorErrorSummary> errorSummaries;
     Map<int, String> statuses;
@@ -113,20 +115,31 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
       isLocked: isLocked,
     );
 
+    final searchText = _searchController.text.trim();
     if (widget.isManagerMode) {
-      doors = await DatabaseService.getDoorsByInspectionIds(
+      allDoors = await DatabaseService.getDoorsByInspectionIds(
         [widget.inspectionId],
-        query: _searchController.text,
       );
+      doors = searchText.isEmpty
+          ? allDoors
+          : await DatabaseService.getDoorsByInspectionIds(
+              [widget.inspectionId],
+              query: searchText,
+            );
       errorSummaries = await DatabaseService.getDoorErrorSummariesForInspection(
           widget.inspectionId);
       statuses =
           await DatabaseService.getDoorInspectionStatuses(widget.inspectionId);
     } else {
-      doors = await LocalDatabaseService.getDoorsByInspectionId(
+      allDoors = await LocalDatabaseService.getDoorsByInspectionId(
         widget.inspectionId,
-        query: _searchController.text,
       );
+      doors = searchText.isEmpty
+          ? allDoors
+          : await LocalDatabaseService.getDoorsByInspectionId(
+              widget.inspectionId,
+              query: searchText,
+            );
       errorSummaries =
           await LocalDatabaseService.getDoorErrorSummariesForInspection(
               widget.inspectionId);
@@ -134,7 +147,9 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
           widget.inspectionId);
     }
 
+    if (!mounted) return;
     setState(() {
+      _allDoors = allDoors;
       _doors = doors;
       _errorSummaries = errorSummaries;
       _doorInspectionStatuses = statuses;
@@ -521,7 +536,8 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
     if (scanned == null || scanned.trim().isEmpty || !mounted) return;
 
     final cleanScan = scanned.trim().toLowerCase();
-    final matchingDoor = _doors.firstWhereOrNull(
+    final searchPool = _allDoors.isNotEmpty ? _allDoors : _doors;
+    final matchingDoor = searchPool.firstWhereOrNull(
       (d) =>
           (d.doorAlias?.trim().toLowerCase() == cleanScan) ||
           (d.provisionalAlias?.trim().toLowerCase() == cleanScan) ||
@@ -591,6 +607,7 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
 
   void _showAssignBarcodeDialog(String scannedAlias) {
     if (!_isEditable) return;
+    final assignPool = _allDoors.isNotEmpty ? _allDoors : _doors;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -599,9 +616,9 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
           width: double.maxFinite,
           child: ListView.builder(
             shrinkWrap: true,
-            itemCount: _doors.length,
+            itemCount: assignPool.length,
             itemBuilder: (context, index) {
-              final door = _doors[index];
+              final door = assignPool[index];
               return ListTile(
                 leading:
                     const Icon(Icons.door_front_door, color: Colors.deepPurple),
@@ -778,8 +795,14 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
     );
   }
 
-  Widget _buildErrorStatusBadge(DoorErrorSummary summary) {
+  Widget _buildErrorStatusBadge(
+    DoorErrorSummary summary, {
+    bool isInspected = true,
+  }) {
     if (summary.totalErrors == 0) {
+      if (!widget.isManagerMode && !isInspected) {
+        return const SizedBox.shrink();
+      }
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
@@ -1072,7 +1095,7 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                     ],
                   ),
                   Text(
-                    'ID: ${widget.inspectionId} • ${_doors.length} Tür(en)',
+                    'ID: ${widget.inspectionId} • ${_allDoors.isNotEmpty ? _allDoors.length : _doors.length} Tür(en)',
                     style: const TextStyle(
                         fontSize: 12, fontWeight: FontWeight.normal),
                   ),
@@ -1272,12 +1295,13 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
             ),
 
           // Progress & Filter Header Card (Inspector & Manager)
-          if (!_isLoading && _doors.isNotEmpty && !isSelectionMode) ...[
+          if (!_isLoading && _allDoors.isNotEmpty && !isSelectionMode) ...[
             Builder(
               builder: (context) {
-                final totalCount = _doors.length;
+                final statsPool = _allDoors;
+                final totalCount = statsPool.length;
                 final inspectedCount =
-                    _doors.where((d) => _isDoorInspected(d)).length;
+                    statsPool.where((d) => _isDoorInspected(d)).length;
                 final pendingCount = totalCount - inspectedCount;
 
                 int totalJobDefects = 0;
@@ -1290,7 +1314,7 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                 int doorsNoticesOnly = 0;
                 int doorsErrorFreeCount = 0;
 
-                for (final d in _doors) {
+                for (final d in statsPool) {
                   final s = _errorSummaries[d.id] ??
                       const DoorErrorSummary(
                           totalErrors: 0, openErrors: 0, resolvedErrors: 0);
@@ -1728,7 +1752,10 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
                                     ),
                                   ),
                                   if (!isSelectionMode)
-                                    _buildErrorStatusBadge(summary),
+                                    _buildErrorStatusBadge(
+                                      summary,
+                                      isInspected: isInspected,
+                                    ),
                                 ],
                               ),
                               subtitle: Padding(

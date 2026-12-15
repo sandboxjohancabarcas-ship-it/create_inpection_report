@@ -8353,8 +8353,11 @@ class DatabaseService {
         hasBlockingConflict = true;
       }
 
-      // Step 1 — Internal logical validation (V01–V13), zero DB calls
-      if (validateLogic) {
+      // Step 1 — Internal logical validation (V01–V13), zero DB calls.
+      // Only gate new (unapproved) doors; doors already saved/approved in Master DB
+      // are checked against existingDoor via detectConflicts so re-importing after
+      // Manager approval cannot trigger an infinite review loop.
+      if (validateLogic && existingDoor == null) {
         final issues = DoorValidator.validateDoor(incoming);
         final criticalOrError = issues
             .where((i) =>

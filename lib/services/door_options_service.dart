@@ -10,6 +10,7 @@ import 'package:wartungstool/models/door.dart';
 class DoorOptionsService {
   static Map<String, dynamic> _options = {};
   static bool _loaded = false;
+  static Future<void>? _loadFuture;
 
   static final Map<String, dynamic> _defaultFallbackOptions = {
     "doorType": {
@@ -59,7 +60,7 @@ class DoorOptionsService {
       "default": "?"
     },
     "closingSequenceSystem": {
-      "options": ["?", "Nein", "EMF", "EMR", "GSR mech.", "GSR-EMF 1", "GSR-EMF 2", "GSR-EMF 1G", "GSR-EMR 1", "GSR-EMR 2", "GSR-EMR 1G", "GSR/BG", "GSR-EMF 2/BG", "GSR-EMR 2/BG", "GSR-RF1", "G-N", "G-EMF", "G-EMR", "GSR-RF 1"],
+      "options": ["?", "Nein", "EMF", "EMR", "GSR mech.", "GSR-EMF 1", "GSR-EMF 2", "GSR-EMF 1G", "GSR-EMR 1", "GSR-EMR 2", "GSR-EMR 1G", "GSR/BG", "GSR-EMF 2/BG", "GSR-EMR 2/BG", "GSR-RF1", "G-N", "G-EMF", "G-EMR"],
       "default": "?"
     },
     "lockDimensions": {
@@ -92,7 +93,7 @@ class DoorOptionsService {
         "65/72/9/24-235FR",
         "35/92/9/28-270F",
         "30/72/9/24-245U",
-        "30/92/9/24-270Ff",
+        "30/92/9/24-270F",
         "35/92/9/24-270F",
         "65/72/9/20-235FR",
         "30/92/9/28-270F"
@@ -150,6 +151,19 @@ class DoorOptionsService {
   /// Loads options from dynamic temp file (in debug mode), external JSON file, or falls back to project/asset defaults.
   static Future<void> load() async {
     if (_isTestMode) return;
+    if (_loadFuture != null) {
+      await _loadFuture;
+      return;
+    }
+    _loadFuture = _loadInternal();
+    try {
+      await _loadFuture;
+    } finally {
+      _loadFuture = null;
+    }
+  }
+
+  static Future<void> _loadInternal() async {
     try {
       final dbPath = await getDatabasesPath();
       final externalDir = Directory(join(dirname(dbPath), 'WartungsTool'));
@@ -304,20 +318,23 @@ class DoorOptionsService {
   static void reset() {
     _options = {};
     _loaded = false;
+    _loadFuture = null;
     _isTestMode = false;
   }
 
   /// Sets custom mock options (useful for unit tests).
   static void setMockOptions(Map<String, dynamic> mockData) {
-    _options = mockData;
+    _options = _deepCopyOptions(mockData);
     _loaded = true;
+    _loadFuture = null;
     _isTestMode = true;
   }
 
   /// Adds a new option value to the list for a given property key if it doesn't already exist.
-  static void addOption(String key, String value) {
+  /// Returns true if a new option was added, false if skipped or duplicate.
+  static bool addOption(String key, String value) {
     final val = value.trim();
-    if (val.isEmpty || val == '?') return;
+    if (val.isEmpty || val == '?') return false;
 
     if (!_loaded || _options.isEmpty) {
       _options = _deepCopyOptions(_defaultFallbackOptions);
@@ -329,7 +346,7 @@ class DoorOptionsService {
         "options": ["?", val],
         "default": "?"
       };
-      return;
+      return true;
     }
 
     final List<dynamic> currentList = List.from(_options[key]['options'] ?? []);
@@ -337,12 +354,16 @@ class DoorOptionsService {
         ? (e['value']?.toString().trim().toLowerCase() == val.toLowerCase())
         : (e.toString().trim().toLowerCase() == val.toLowerCase()));
     if (!exists) {
-      currentList.add(val);
+      final usesMapFormat =
+          key == 'closerType' || currentList.any((e) => e is Map);
+      currentList.add(usesMapFormat ? {'value': val, 'label': val} : val);
       if (key.startsWith('lintelHeight')) {
         currentList.sort(compareOptions);
       }
       _options[key]['options'] = currentList;
+      return true;
     }
+    return false;
   }
 
   /// Updates/renames an existing option value for a given property key.
@@ -369,22 +390,35 @@ class DoorOptionsService {
     }
 
     if (index != -1) {
+      // Prevent creating a duplicate when renaming into another existing option
+      for (int i = 0; i < currentList.length; i++) {
+        if (i == index) continue;
+        final item = currentList[i];
+        final itemVal =
+            (item is Map ? item['value'] : item)?.toString().trim() ?? '';
+        if (itemVal.toLowerCase() == newVal.toLowerCase()) {
+          return false;
+        }
+      }
+
       final existingItem = currentList[index];
       if (existingItem is Map) {
-        final existingLabel = existingItem['label']?.toString().trim() ?? '';
-        final existingValue = existingItem['value']?.toString().trim() ?? '';
-        final preservedLabel =
-            (existingLabel.isNotEmpty && existingLabel != existingValue)
-                ? existingLabel
-                : newVal;
         currentList[index] = {
           'value': newVal,
-          'label': preservedLabel,
+          'label': newVal,
         };
       } else {
         currentList[index] = newVal;
       }
+      if (key.startsWith('lintelHeight')) {
+        currentList.sort(compareOptions);
+      }
       _options[key]['options'] = currentList;
+
+      final currentDefault = _options[key]['default']?.toString().trim() ?? '';
+      if (currentDefault.toLowerCase() == oldVal.toLowerCase()) {
+        _options[key]['default'] = newVal;
+      }
       return true;
     }
     return false;
@@ -407,6 +441,15 @@ class DoorOptionsService {
 
     if (currentList.length < initialLength) {
       _options[key]['options'] = currentList;
+      final currentDefault = _options[key]['default']?.toString().trim() ?? '';
+      if (currentDefault.toLowerCase() == val.toLowerCase()) {
+        if (currentList.isNotEmpty) {
+          final first = currentList.first;
+          _options[key]['default'] = first is Map ? first['value'] : first;
+        } else {
+          _options[key]['default'] = '?';
+        }
+      }
       return true;
     }
     return false;
@@ -415,6 +458,9 @@ class DoorOptionsService {
   /// Saves current options to dynamic temp file (in debug mode) or external JSON file on disk.
   /// Never modifies git-tracked default files in the project root.
   static Future<bool> saveOptions() async {
+    if (_isTestMode) {
+      return true;
+    }
     if (_options.isEmpty) {
       print('[DoorOptions] Skipping save: _options is empty.');
       return false;
@@ -428,8 +474,8 @@ class DoorOptionsService {
       final encoder = const JsonEncoder.withIndent('  ');
       final content = encoder.convert(_options);
 
-      if (kDebugMode || _isTestMode) {
-        // In debug / test mode, write ONLY to dynamically created temp files
+      if (kDebugMode) {
+        // In debug mode, write ONLY to dynamically created temp files
         final tempFile = File(join(externalDir.path, 'temp_door_properties.json'));
         await tempFile.writeAsString(content);
         print('[DoorOptions] (Debug) Saved dynamic options to ${tempFile.path}');
@@ -509,11 +555,15 @@ class DoorOptionsService {
       'doorType': door.doorType,
       'material': door.material,
       'dinConfiguration': door.dinConfiguration,
+      'closerType': door.closerType,
       'closingSequenceSystem': door.closingSequenceSystem,
       'lockDimensions': door.lockDimensions,
+      'escapeDoorControl': door.escapeDoorControl,
       'accessControl': door.accessControl,
       'fittingType': door.fittingType,
       'panicFunction': door.panicFunction,
+      'lintelHeightInsideValue': door.lintelHeightInsideValue ?? '',
+      'lintelHeightOutsideValue': door.lintelHeightOutsideValue ?? '',
     };
 
     for (final entry in dropdownValues.entries) {

@@ -191,58 +191,62 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
 
   Future<void> _openNotesInputDialog(TextEditingController controller) async {
     final tempController = TextEditingController(text: controller.text);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.edit_note, color: Colors.blue),
-            SizedBox(width: 8),
-            Text('Notizen zum Fehler'),
-          ],
-        ),
-        content: SizedBox(
-          width: MediaQuery.of(context).size.width > 600
-              ? 550
-              : MediaQuery.of(context).size.width * 0.9,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+    try {
+      final result = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Row(
             children: [
-              const Text(
-                'Geben Sie hier detaillierte Beobachtungen und Notizen zum Fehler ein:',
-                style: TextStyle(fontSize: 13, color: Colors.black54),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: tempController,
-                autofocus: true,
-                maxLines: 8,
-                minLines: 4,
-                decoration: const InputDecoration(
-                  hintText:
-                      'Detaillierte Fehlerbeschreibung, Fundort, Ursache, Bemerkungen...',
-                  border: OutlineInputBorder(),
-                ),
-              ),
+              Icon(Icons.edit_note, color: Colors.blue),
+              SizedBox(width: 8),
+              Text('Notizen zum Fehler'),
             ],
           ),
+          content: SizedBox(
+            width: MediaQuery.of(context).size.width > 600
+                ? 550
+                : MediaQuery.of(context).size.width * 0.9,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Geben Sie hier detaillierte Beobachtungen und Notizen zum Fehler ein:',
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: tempController,
+                  autofocus: true,
+                  maxLines: 8,
+                  minLines: 4,
+                  decoration: const InputDecoration(
+                    hintText:
+                        'Detaillierte Fehlerbeschreibung, Fundort, Ursache, Bemerkungen...',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Abbrechen'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.pop(context, tempController.text),
+              icon: const Icon(Icons.check),
+              label: const Text('Übernehmen'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Abbrechen'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => Navigator.pop(context, tempController.text),
-            icon: const Icon(Icons.check),
-            label: const Text('Übernehmen'),
-          ),
-        ],
-      ),
-    );
-    if (result != null) {
-      controller.text = result;
+      );
+      if (result != null) {
+        controller.text = result;
+      }
+    } finally {
+      tempController.dispose();
     }
   }
 
@@ -385,7 +389,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
     }
   }
 
-  void _showAddErrorDialog() {
+  Future<void> _showAddErrorDialog() async {
     final notesController = TextEditingController();
     final codeController = TextEditingController();
     final descriptionController = TextEditingController();
@@ -417,7 +421,8 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
       categoryController.text = selectedProvisionalCategory;
     }
 
-    showDialog(
+    try {
+      await showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, dialogSetState) {
@@ -1718,7 +1723,7 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                       severity: severityController.text,
                       recommendation: recommendationController.text.trim(),
                       normReference: normReferenceController.text.trim(),
-                      status: 'Pending',
+                      status: widget.isManagerMode ? 'Approved' : 'Pending',
                       assetType: 'door',
                       sourceInspectionDoorId: _inspectionDoorId,
                     );
@@ -1776,10 +1781,13 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                         _loadData();
 
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                                'Provisorischer Fehler wurde hinzugefügt und zur Genehmigung eingereicht'),
-                            backgroundColor: Colors.orange,
+                          SnackBar(
+                            content: Text(widget.isManagerMode
+                                ? 'Neuer Katalogfehler wurde hinzugefügt und freigegeben'
+                                : 'Provisorischer Fehler wurde hinzugefügt und zur Genehmigung eingereicht'),
+                            backgroundColor: widget.isManagerMode
+                                ? Colors.green
+                                : Colors.orange,
                           ),
                         );
                       }
@@ -1802,7 +1810,18 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
           );
         },
       ),
-    );
+      );
+    } finally {
+      notesController.dispose();
+      codeController.dispose();
+      descriptionController.dispose();
+      categoryController.dispose();
+      severityController.dispose();
+      recommendationController.dispose();
+      normReferenceController.dispose();
+      searchController.dispose();
+      customCategoryController.dispose();
+    }
   }
 
   void _showErrorDetails(InspectionDoorError error) async {
@@ -1825,8 +1844,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
               await DatabaseService.getErrorCatalogItemById(error.errorId!);
         }
         if (currentCatalog == null && error.errorCode.isNotEmpty) {
-          final results =
-              await DatabaseService.searchErrorCatalog(error.errorCode);
+          final results = await DatabaseService.searchErrorCatalog(
+            error.errorCode,
+            assetType: 'door',
+          );
           currentCatalog =
               results.where((e) => e.code == error.errorCode).firstOrNull ??
                   results.firstOrNull;
@@ -1837,8 +1858,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
               error.errorId!);
         }
         if (currentCatalog == null && error.errorCode.isNotEmpty) {
-          final results =
-              await LocalDatabaseService.searchErrorCatalog(error.errorCode);
+          final results = await LocalDatabaseService.searchErrorCatalog(
+            error.errorCode,
+            assetType: 'door',
+          );
           currentCatalog =
               results.where((e) => e.code == error.errorCode).firstOrNull ??
                   results.firstOrNull;
@@ -2045,7 +2068,9 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
                                 : availableErrors;
                             final errorCatalog = lookupPool.firstWhere(
                               (e) =>
-                                  e.errorId == error.errorId ||
+                                  (error.errorId != null &&
+                                      error.errorId! > 0 &&
+                                      e.errorId == error.errorId) ||
                                   (error.errorCode.isNotEmpty &&
                                       e.code == error.errorCode),
                               orElse: () => ErrorCatalog(
@@ -2216,12 +2241,14 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
     );
   }
 
-  void _showEditDialog(InspectionDoorError error) {
+  Future<void> _showEditDialog(InspectionDoorError error) async {
     final lookupPool =
         _allCatalogErrors.isNotEmpty ? _allCatalogErrors : availableErrors;
     final errorCatalog = lookupPool.firstWhere(
       (e) =>
-          e.errorId == error.errorId ||
+          (error.errorId != null &&
+              error.errorId! > 0 &&
+              e.errorId == error.errorId) ||
           (error.errorCode.isNotEmpty && e.code == error.errorCode),
       orElse: () => ErrorCatalog(
         code: error.errorCode.isNotEmpty ? error.errorCode : 'Unbekannt',
@@ -2238,9 +2265,13 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
             ? 'in_progress'
             : 'open';
 
-    if (!mounted) return;
+    if (!mounted) {
+      notesController.dispose();
+      return;
+    }
 
-    showDialog(
+    try {
+      await showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, editSetState) => AlertDialog(
@@ -2345,7 +2376,10 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
           ],
         ),
       ),
-    );
+      );
+    } finally {
+      notesController.dispose();
+    }
   }
 
   void _deleteError(InspectionDoorError error) {

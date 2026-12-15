@@ -4,6 +4,7 @@ import '../models/door.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../widgets/master_portal_home_button.dart';
+import '../utils/date_format_helper.dart';
 import '../utils/error_status_helper.dart';
 
 /// Single Door History View ("Tür-Akte" / Patient Clinical Record)
@@ -463,16 +464,37 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
         final item = historyItems[index];
         final Map<String, dynamic> insp = item['inspection'];
         final List<Map<String, dynamic>> errors = item['errors'];
-        final int errorCount = item['errorCount'];
+
+        int openDefectCount = 0;
+        int noticeCount = 0;
+        for (final e in errors) {
+          final isNotice = ErrorStatusHelper.isNotice(
+            errorCode: e['errorCode']?.toString(),
+            description: e['catalogDescription']?.toString(),
+            notes: e['notes']?.toString(),
+            category: (e['catalogCategory'] ?? e['errorCat'] ?? e['category'])
+                ?.toString(),
+            severity: e['severity']?.toString(),
+          );
+          if (isNotice) {
+            noticeCount++;
+            continue;
+          }
+          if (!ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+            openDefectCount++;
+          }
+        }
+        final bool hasOnlyResolvedDefects =
+            openDefectCount == 0 && (errors.length - noticeCount) > 0;
 
         final String rawDate = insp['date'] ?? '';
         String formattedDate = rawDate;
-        try {
-          if (rawDate.isNotEmpty) {
-            final parsed = DateTime.parse(rawDate);
-            formattedDate = DateFormat('dd.MM.yyyy HH:mm').format(parsed);
-          }
-        } catch (_) {}
+        final parsedDate = DateFormatHelper.tryParseFlexible(rawDate);
+        if (parsedDate != null) {
+          formattedDate = rawDate.contains(':')
+              ? DateFormat('dd.MM.yyyy HH:mm').format(parsedDate)
+              : DateFormat('dd.MM.yyyy').format(parsedDate);
+        }
 
         final String inspector = insp['inspectorName'] ?? 'Unbekannt';
         final String client = insp['clientName'] ?? '';
@@ -481,12 +503,10 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
         final String orderType = insp['orderType']?.toString() ?? 'Wartung';
         final String rawRepairDate = insp['repairDate']?.toString() ?? '';
         String formattedRepairDate = '';
-        try {
-          if (rawRepairDate.isNotEmpty) {
-            final parsedRep = DateTime.parse(rawRepairDate);
-            formattedRepairDate = DateFormat('dd.MM.yyyy').format(parsedRep);
-          }
-        } catch (_) {}
+        final parsedRep = DateFormatHelper.tryParseFlexible(rawRepairDate);
+        if (parsedRep != null) {
+          formattedRepairDate = DateFormat('dd.MM.yyyy').format(parsedRep);
+        }
 
         final bool isErledigt = orderType == 'Erledigt';
         final bool isReparatur = orderType == 'Reparatur';
@@ -515,7 +535,11 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
                       ? Colors.teal.shade50
                       : (isReparatur
                           ? Colors.orange.shade50
-                          : (errorCount > 0 ? Colors.red.shade50 : Colors.green.shade50)),
+                          : (openDefectCount > 0
+                              ? Colors.red.shade50
+                              : (noticeCount > 0
+                                  ? Colors.blueGrey.shade50
+                                  : Colors.green.shade50))),
                   borderRadius: const BorderRadius.only(
                     topLeft: Radius.circular(12),
                     topRight: Radius.circular(12),
@@ -528,12 +552,20 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
                           ? Icons.verified_outlined
                           : (isReparatur
                               ? Icons.handyman_outlined
-                              : (errorCount > 0 ? Icons.error_outline : Icons.check_circle_outline)),
+                              : (openDefectCount > 0
+                                  ? Icons.error_outline
+                                  : (noticeCount > 0
+                                      ? Icons.info_outline
+                                      : Icons.check_circle_outline))),
                       color: isErledigt
                           ? Colors.teal.shade800
                           : (isReparatur
                               ? Colors.orange.shade800
-                              : (errorCount > 0 ? Colors.red.shade700 : Colors.green.shade700)),
+                              : (openDefectCount > 0
+                                  ? Colors.red.shade700
+                                  : (noticeCount > 0
+                                      ? Colors.blueGrey.shade700
+                                      : Colors.green.shade700))),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -594,11 +626,23 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
                     Chip(
                       backgroundColor: isErledigt
                           ? Colors.teal.shade700
-                          : (errorCount > 0 ? Colors.red : Colors.green),
+                          : (openDefectCount > 0
+                              ? Colors.red
+                              : (hasOnlyResolvedDefects
+                                  ? Colors.teal.shade600
+                                  : (noticeCount > 0
+                                      ? Colors.blueGrey.shade600
+                                      : Colors.green))),
                       label: Text(
                         isErledigt
                             ? 'Erledigt'
-                            : (errorCount > 0 ? '$errorCount Mängel' : 'Mängelfrei'),
+                            : (openDefectCount > 0
+                                ? '$openDefectCount Mängel'
+                                : (hasOnlyResolvedDefects
+                                    ? 'Behoben'
+                                    : (noticeCount > 0
+                                        ? '$noticeCount Hinweis${noticeCount == 1 ? '' : 'e'}'
+                                        : 'Mängelfrei'))),
                         style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -653,29 +697,64 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
                       ),
                       const SizedBox(height: 8),
                       ...errors.map((e) {
-                        final String code = e['errorCode'] ?? '';
-                        final String desc = e['catalogDescription'] ?? e['notes'] ?? 'Keine Beschreibung';
-                        final String severity = (e['severity'] ?? 'medium').toLowerCase();
-                        final String resStatus = (e['resolutionStatus'] ?? 'open').toLowerCase();
+                        final String code = e['errorCode']?.toString() ?? '';
+                        final String rawCatDesc =
+                            (e['catalogDescription']?.toString() ?? '').trim();
+                        final String rawNotes =
+                            (e['notes']?.toString() ?? '').trim();
+                        final String desc = rawCatDesc.isNotEmpty
+                            ? rawCatDesc
+                            : (rawNotes.isNotEmpty
+                                ? rawNotes
+                                : 'Keine Beschreibung');
+                        final String severity =
+                            (e['severity']?.toString() ?? 'medium').toLowerCase();
+                        final String resStatus =
+                            (e['resolutionStatus']?.toString() ?? 'open')
+                                .toLowerCase();
 
                         final bool isResolved =
                             ErrorStatusHelper.isResolved(resStatus);
+                        final bool isNotice = ErrorStatusHelper.isNotice(
+                          errorCode: code,
+                          description: rawCatDesc,
+                          notes: rawNotes,
+                          category: (e['catalogCategory'] ??
+                                  e['errorCat'] ??
+                                  e['category'])
+                              ?.toString(),
+                          severity: severity,
+                        );
 
                         return Container(
                           margin: const EdgeInsets.only(bottom: 6),
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: isResolved ? Colors.grey.shade50 : Colors.red.shade50.withValues(alpha: 0.5),
+                            color: isResolved
+                                ? Colors.grey.shade50
+                                : (isNotice
+                                    ? Colors.blueGrey.shade50
+                                    : Colors.red.shade50.withValues(alpha: 0.5)),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                              color: isResolved ? Colors.grey.shade300 : Colors.red.shade200,
+                              color: isResolved
+                                  ? Colors.grey.shade300
+                                  : (isNotice
+                                      ? Colors.blueGrey.shade200
+                                      : Colors.red.shade200),
                             ),
                           ),
                           child: Row(
                             children: [
                               Icon(
-                                isResolved ? Icons.check_circle : Icons.warning,
-                                color: isResolved ? Colors.grey : Colors.red,
+                                isResolved
+                                    ? Icons.check_circle
+                                    : (isNotice
+                                        ? Icons.info_outline
+                                        : Icons.warning),
+                                color: isResolved
+                                    ? Colors.grey
+                                    : (isNotice ? Colors.blueGrey : Colors.red),
                                 size: 18,
                               ),
                               const SizedBox(width: 8),
@@ -729,11 +808,19 @@ class _DoorHistoryPageState extends State<DoorHistoryPage> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: isResolved ? Colors.grey.shade300 : (severity == 'high' || severity == 'critical' ? Colors.red : Colors.orange),
+                                  color: isResolved
+                                      ? Colors.grey.shade300
+                                      : (isNotice
+                                          ? Colors.blueGrey.shade600
+                                          : (severity == 'high' || severity == 'critical'
+                                              ? Colors.red
+                                              : Colors.orange)),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
-                                  isResolved ? 'Beholfen' : severity.toUpperCase(),
+                                  isResolved
+                                      ? 'Behoben'
+                                      : (isNotice ? 'HINWEIS' : severity.toUpperCase()),
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.bold,

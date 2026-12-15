@@ -17,6 +17,7 @@ import '../widgets/create_project_dialog.dart';
 import '../widgets/craftnote_job_picker_modal.dart';
 import '../widgets/app_log_dialog.dart';
 import '../services/craftnote_sync_service.dart';
+import 'main_navigation_page.dart';
 import 'inspection_doors_page.dart';
 import 'inspection_windows_page.dart';
 import 'inspection_rwa_page.dart';
@@ -41,21 +42,39 @@ class _DoorListPageState extends State<DoorListPage> {
   int _pendingUploadCount = 0;
   final CraftnoteSyncService _craftnoteSyncService = CraftnoteSyncService();
   Timer? _autoSyncTimer;
+  bool _autoSyncPausedForIdle = false;
+
+  bool get _isTabHiddenOnDesktop =>
+      Platform.isWindows && MainNavigationPage.activeTabNotifier.value != 2;
 
   @override
   void initState() {
     super.initState();
+    MainNavigationPage.activeTabNotifier.addListener(_onMainTabChanged);
     loadInspections();
     // Periodically verify if pending uploads can be automatically synchronized
     _autoSyncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (_pendingUploadCount > 0 && !_isSyncing && mounted) {
+      if (_pendingUploadCount > 0 &&
+          !_isSyncing &&
+          !_autoSyncPausedForIdle &&
+          !_isTabHiddenOnDesktop &&
+          mounted) {
         _autoProcessOfflineQueue();
       }
     });
   }
 
+  void _onMainTabChanged() {
+    if (!mounted) return;
+    if (MainNavigationPage.activeTabNotifier.value == 2) {
+      _autoSyncPausedForIdle = false;
+      loadInspections();
+    }
+  }
+
   @override
   void dispose() {
+    MainNavigationPage.activeTabNotifier.removeListener(_onMainTabChanged);
     _autoSyncTimer?.cancel();
     _searchController.dispose();
     super.dispose();
@@ -70,17 +89,29 @@ class _DoorListPageState extends State<DoorListPage> {
     final pendingList = await LocalDatabaseService.getPendingCraftnoteUploads();
 
     if (mounted) {
+      final visibleIds = results
+          .map((r) => r['inspectionId'])
+          .whereType<int>()
+          .toSet();
+      final prevPendingCount = _pendingUploadCount;
       setState(() {
         inspections = results;
+        _selectedIds.removeWhere((id) => !visibleIds.contains(id));
         _pendingUploadCount = pendingList.length;
+        if (_pendingUploadCount != prevPendingCount) {
+          _autoSyncPausedForIdle = false;
+        }
         _clients = ['Alle', ...clientList];
         if (!_clients.contains(_selectedClient)) {
           _selectedClient = 'Alle';
         }
       });
 
-      // Automatically trigger offline queue processing when online
-      if (pendingList.isNotEmpty && !_isSyncing) {
+      // Automatically trigger offline queue processing when online and active
+      if (pendingList.isNotEmpty &&
+          !_isSyncing &&
+          !_autoSyncPausedForIdle &&
+          !_isTabHiddenOnDesktop) {
         _autoProcessOfflineQueue();
       }
     }
@@ -97,6 +128,10 @@ class _DoorListPageState extends State<DoorListPage> {
       final report = await _craftnoteSyncService.processPendingUploadQueue(
         isBackgroundAutoSync: true,
       );
+      if (report.processed == 0 && !report.hasChanges) {
+        // All remaining items were skipped (mode-mismatched or exhausted retries)
+        _autoSyncPausedForIdle = true;
+      }
       if (report.hasChanges && mounted) {
         if (report.succeeded > 0) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -145,6 +180,7 @@ class _DoorListPageState extends State<DoorListPage> {
 
   Future<void> _handleProcessOfflineQueue() async {
     if (_isSyncing || _isAutoSyncing) return;
+    _autoSyncPausedForIdle = false;
     setState(() => _isSyncing = true);
     try {
       final report = await _craftnoteSyncService.processPendingUploadQueue();
@@ -257,9 +293,24 @@ class _DoorListPageState extends State<DoorListPage> {
                               : () async {
                                   await LocalDatabaseService
                                       .deleteCraftnoteUploadQueueItem(item.id!);
+                                  if (item.inspectionId != null) {
+                                    await LocalDatabaseService
+                                        .updateInspectionCraftnoteStatus(
+                                      item.inspectionId!,
+                                      syncStatus: 'none',
+                                    );
+                                  }
+                                  try {
+                                    final pkgFile = File(item.packageFilePath);
+                                    if (await pkgFile.exists()) {
+                                      await pkgFile.delete();
+                                    }
+                                  } catch (_) {}
                                   final updated = await LocalDatabaseService
                                       .getPendingCraftnoteUploads();
-                                  setDialogState(() => items = updated);
+                                  if (ctx.mounted) {
+                                    setDialogState(() => items = updated);
+                                  }
                                   await loadInspections();
                                 },
                         ),
@@ -312,15 +363,17 @@ class _DoorListPageState extends State<DoorListPage> {
 
   /// Handles both single and bulk deletion of local inspections, blocking locked ones.
   Future<void> _handleDeleteDoors(List<int> ids) async {
-    if (ids.isEmpty) return;
+    if (ids.isEmpty || _isSyncing) return;
 
     final lockedIds = <int>[];
     final deletableIds = <int>[];
     for (final id in ids) {
-      final insp = inspections.firstWhere(
-        (i) => i['inspectionId'] == id,
-        orElse: () => <String, dynamic>{},
-      );
+      // Look up authoritatively in Local DB so hidden-filter inspections can never bypass lock checks
+      final insp = await LocalDatabaseService.getInspectionById(id) ??
+          inspections.firstWhere(
+            (i) => i['inspectionId'] == id,
+            orElse: () => <String, dynamic>{},
+          );
       if (insp.isNotEmpty &&
           !InspectionYearUtils.isEditable(
             isManagerMode: false,
@@ -332,6 +385,7 @@ class _DoorListPageState extends State<DoorListPage> {
         deletableIds.add(id);
       }
     }
+    if (!mounted) return;
 
     if (deletableIds.isEmpty) {
       if (mounted) {
@@ -413,6 +467,7 @@ class _DoorListPageState extends State<DoorListPage> {
 
         final bool hasInspections =
             await LocalDatabaseService.hasInspectionsToSave();
+        if (!mounted) return;
 
         final String? action = await showDialog<String>(
           context: context,
@@ -441,17 +496,21 @@ class _DoorListPageState extends State<DoorListPage> {
 
         String? savedBackupPath;
         if (hasInspections) {
-          final workingDbPath = await LocalDatabaseService.getWorkingDbPath();
-          final workingDbFile = File(workingDbPath);
           final timeStr = DateFormat('ddMMyyyy_HHmmss').format(DateTime.now());
           final tag = action == 'replace' ? 'pre_replace' : 'pre_merge';
           final defaultFileName =
               'Sicherheitskopie_WartungsTool_${tag}_$timeStr.db';
 
+          // Use WAL-checkpointed safety snapshot instead of reading live .db while WAL is active
+          final snapshotFile =
+              await LocalDatabaseService.createSafetyBackup(tag: tag);
+          final sourceBackupFile = snapshotFile ??
+              File(await LocalDatabaseService.getWorkingDbPath());
+
           savedBackupPath = await FileExportHelper.saveFileSafely(
             defaultFileName: defaultFileName,
             dialogTitle: 'Sicherheitskopie der aktuellen Daten speichern unter',
-            sourceFile: workingDbFile,
+            sourceFile: sourceBackupFile,
             allowedExtensions: ['db'],
           );
 
@@ -526,16 +585,74 @@ class _DoorListPageState extends State<DoorListPage> {
     }
   }
 
+  /// Confirms unprocessed assets (Doors, Windows, or RWA) per inspection.
+  Future<bool> _confirmUnprocessedAssetsForInspections(
+    Iterable<int> inspectionIds, {
+    required String actionName,
+  }) async {
+    for (final inspId in inspectionIds) {
+      final insp = await LocalDatabaseService.getInspectionById(inspId);
+      final assetType =
+          (insp?['assetType']?.toString() ?? 'door').trim().toLowerCase();
+      if (assetType == 'window') {
+        final windows =
+            await LocalDatabaseService.getWindowsByInspectionId(inspId);
+        final statuses =
+            await LocalDatabaseService.getWindowInspectionStatuses(inspId);
+        if (!mounted) return false;
+        final canProceed = await FileExportHelper.confirmUnprocessedDoors(
+          context: context,
+          doors: windows,
+          statuses: statuses,
+          actionName: actionName,
+          assetPluralLabel: 'Fenster',
+          assetSingularLabel: 'Fenster',
+        );
+        if (!canProceed || !mounted) return false;
+      } else if (assetType == 'rwa') {
+        final rwas =
+            await LocalDatabaseService.getRwaSystemsByInspectionId(inspId);
+        final junctions =
+            await LocalDatabaseService.getInspectionRwasByInspectionId(inspId);
+        final statuses = <int, String>{
+          for (final j in junctions)
+            if (j['rwaSystemId'] is int)
+              j['rwaSystemId'] as int: (j['status'] ?? 'Pending').toString(),
+        };
+        if (!mounted) return false;
+        final canProceed = await FileExportHelper.confirmUnprocessedDoors(
+          context: context,
+          doors: rwas,
+          statuses: statuses,
+          actionName: actionName,
+          assetPluralLabel: 'RWA-Anlagen',
+          assetSingularLabel: 'RWA-Anlage',
+        );
+        if (!canProceed || !mounted) return false;
+      } else {
+        final doors = await LocalDatabaseService.getDoorsByInspectionId(inspId);
+        final statuses =
+            await LocalDatabaseService.getDoorInspectionStatuses(inspId);
+        if (!mounted) return false;
+        final canProceed = await FileExportHelper.confirmUnprocessedDoors(
+          context: context,
+          doors: doors,
+          statuses: statuses,
+          actionName: actionName,
+        );
+        if (!canProceed || !mounted) return false;
+      }
+    }
+    return true;
+  }
+
   /// Triggers the selective export for the inspector results (Doors, Windows, and RWA).
   Future<void> _handleSelectiveExport() async {
-    if (_selectedIds.isEmpty) return;
+    if (_selectedIds.isEmpty || _isSyncing) return;
 
     setState(() => _isSyncing = true);
     String? tempExportPath;
     try {
-      // Resolve all Doors/Windows/RWA belonging to the selected inspections
-      List<Door> doorsToExport = [];
-      Map<int, String> doorStatuses = {};
       int totalAssetCount = 0;
 
       for (int inspId in _selectedIds) {
@@ -552,11 +669,7 @@ class _DoorListPageState extends State<DoorListPage> {
           totalAssetCount += rwas.length;
         } else {
           final doors = await LocalDatabaseService.getDoorsByInspectionId(inspId);
-          doorsToExport.addAll(doors);
           totalAssetCount += doors.length;
-          final inspStatuses =
-              await LocalDatabaseService.getDoorInspectionStatuses(inspId);
-          doorStatuses.addAll(inspStatuses);
         }
       }
 
@@ -565,15 +678,11 @@ class _DoorListPageState extends State<DoorListPage> {
             'Keine Prüfobjekte (Türen, Fenster oder RWA-Anlagen) in den gewählten Aufträgen gefunden.');
       }
 
-      if (doorsToExport.isNotEmpty) {
-        final canProceed = await FileExportHelper.confirmUnprocessedDoors(
-          context: context,
-          doors: doorsToExport,
-          statuses: doorStatuses,
-          actionName: 'Paket-Export',
-        );
-        if (!canProceed) return;
-      }
+      final canProceed = await _confirmUnprocessedAssetsForInspections(
+        _selectedIds.toList(),
+        actionName: 'Paket-Export',
+      );
+      if (!canProceed || !mounted) return;
 
       Map<String, dynamic>? inspData;
       if (_selectedIds.isNotEmpty) {
@@ -634,34 +743,64 @@ class _DoorListPageState extends State<DoorListPage> {
   /// Exports the selected inspection(s) directly to Craftnote without browsing projects.
   /// Automatically resolves project by Auftragsnummer and routes to Wartungslisten and Fotomaterial.
   Future<void> _handleCraftnoteExport() async {
-    if (_selectedIds.isEmpty) return;
+    if (_selectedIds.isEmpty || _isSyncing) return;
 
-    // Warn before uploading if any selected Door inspection still has unprocessed doors
-    for (final id in _selectedIds) {
-      final insp = inspections.firstWhere(
-        (m) => m['inspectionId'] == id,
-        orElse: () => <String, dynamic>{},
-      );
-      final assetType = (insp['assetType'] ?? 'door').toString().toLowerCase();
-      if (assetType == 'door') {
-        final doors = await LocalDatabaseService.getDoorsByInspectionId(id);
-        final statuses =
-            await LocalDatabaseService.getDoorInspectionStatuses(id);
-        if (!mounted) return;
-        final proceed = await FileExportHelper.confirmUnprocessedDoors(
-          context: context,
-          doors: doors,
-          statuses: statuses,
-          actionName: 'Craftnote-Export',
-        );
-        if (!proceed || !mounted) return;
+    final selectedSnapshot = _selectedIds.toList();
+
+    // Enforce lock & prior-year editability before uploading to Craftnote
+    final lockedIds = <int>[];
+    final uploadableIds = <int>[];
+    for (final id in selectedSnapshot) {
+      final insp = await LocalDatabaseService.getInspectionById(id) ??
+          inspections.firstWhere(
+            (m) => m['inspectionId'] == id,
+            orElse: () => <String, dynamic>{},
+          );
+      if (insp.isNotEmpty &&
+          !InspectionYearUtils.isEditable(
+            isManagerMode: false,
+            dateValue: insp['date'],
+            isLocked: insp['isLocked'],
+          )) {
+        lockedIds.add(id);
+      } else {
+        uploadableIds.add(id);
       }
     }
+    if (!mounted) return;
+
+    if (uploadableIds.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Gesperrte oder Vorjahres-Aufträge können nicht erneut an Craftnote gesendet werden.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    if (lockedIds.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              '${lockedIds.length} gesperrte(r) Auftrag/Aufträge wurden vom Craftnote-Export ausgeschlossen.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
+
+    // Warn before uploading if any selected inspection (Doors, Windows, RWA) has unprocessed assets
+    final canProceed = await _confirmUnprocessedAssetsForInspections(
+      uploadableIds,
+      actionName: 'Craftnote-Export',
+    );
+    if (!canProceed || !mounted) return;
 
     setState(() => _isSyncing = true);
     final results = <CraftnoteSyncResult>[];
     try {
-      for (final id in _selectedIds) {
+      for (final id in uploadableIds) {
         final res = await _craftnoteSyncService.completeAndUploadFromLocalDb(
           inspectionId: id,
         );
@@ -885,8 +1024,15 @@ class _DoorListPageState extends State<DoorListPage> {
                 IconButton(
                   icon: const Icon(Icons.info_outline),
                   tooltip: 'App-Info & Version',
-                  onPressed: () =>
-                      AppVersionDialog.show(context, isManager: false),
+                  onPressed: () async {
+                    final restored = await AppVersionDialog.show(
+                      context,
+                      isManager: false,
+                    );
+                    if (restored == true && mounted) {
+                      loadInspections();
+                    }
+                  },
                 ),
               ],
       ),
@@ -921,7 +1067,10 @@ class _DoorListPageState extends State<DoorListPage> {
                               selected: isSelected,
                               onSelected: (selected) {
                                 if (selected) {
-                                  setState(() => _selectedClient = client);
+                                  setState(() {
+                                    _selectedClient = client;
+                                    _selectedIds.clear();
+                                  });
                                   loadInspections();
                                 }
                               },
@@ -1100,13 +1249,15 @@ class _DoorListPageState extends State<DoorListPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   IconButton(
-                    onPressed: () => _handleDeleteDoors(_selectedIds.toList()),
+                    onPressed: _isSyncing
+                        ? null
+                        : () => _handleDeleteDoors(_selectedIds.toList()),
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
                     tooltip: 'Auswahl löschen',
                   ),
                   const VerticalDivider(),
                   TextButton.icon(
-                    onPressed: _handleSelectiveExport,
+                    onPressed: _isSyncing ? null : _handleSelectiveExport,
                     icon: const Icon(Icons.save_alt),
                     label: const Text('Lokal (.db)'),
                   ),
@@ -1153,12 +1304,59 @@ class _DoorListPageState extends State<DoorListPage> {
             );
             if (choice == null || !mounted) return;
             if (choice == 'followup') {
-              targetInspId = inspections.first['inspectionId'] as int?;
+              if (inspections.length == 1) {
+                targetInspId = inspections.first['inspectionId'] as int?;
+              } else {
+                targetInspId = await showDialog<int>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Basis-Auftrag auswählen'),
+                    content: SizedBox(
+                      width: double.maxFinite,
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: inspections.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, idx) {
+                          final item = inspections[idx];
+                          final inspId = item['inspectionId'] as int?;
+                          final client = item['clientName']?.toString() ?? 'Unbekannt';
+                          final job = item['jobNumber']?.toString() ?? '';
+                          final date = item['date']?.toString() ?? '';
+                          final section = item['buildingSection']?.toString() ?? '';
+                          return ListTile(
+                            title: Text(
+                              client,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              [
+                                if (job.isNotEmpty) 'Auftrag: $job',
+                                if (section.isNotEmpty) section,
+                                if (date.isNotEmpty) date,
+                              ].join(' • '),
+                            ),
+                            onTap: () => Navigator.pop(ctx, inspId),
+                          );
+                        },
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, null),
+                        child: const Text('Abbrechen'),
+                      ),
+                    ],
+                  ),
+                );
+                if (targetInspId == null || !mounted) return;
+              }
             } else {
               targetInspId = null;
             }
           }
 
+          if (!mounted) return;
           final created = await CreateProjectDialog.show(
             context,
             isInspectorMode: true,

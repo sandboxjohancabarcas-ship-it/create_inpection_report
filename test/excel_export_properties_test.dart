@@ -110,16 +110,16 @@ void main() {
       expect(row2Headers[21], 'Sturzhöhe auf Bandseite innen über 1m');
       expect(row2Headers[22], 'Sturzhöhe auf Bandgegenseite außen über 1m');
       expect(row2Headers[23], 'Zutrittskontrolle');
-      expect(row2Headers[24], 'Fluchtürsteuerung \n Türwächter');
+      expect(row2Headers[24], 'Fluchttürsteuerung \n Türwächter');
       expect(row2Headers[25], 'Fluchtwegsituation');
-      expect(row2Headers[26], 'Fluchwegbeschilderung vorhanden?');
+      expect(row2Headers[26], 'Fluchtwegbeschilderung vorhanden?');
       expect(row2Headers[27], 'Blindzylinder');
       expect(row2Headers[28], 'PZ-Zylinder');
       expect(row2Headers[29], 'Beschlagart');
       expect(row2Headers[30], 'Panikfunktion B / E / usw.');
       expect(row2Headers[31], 'Fluchtrichtung eingehalten');
       expect(row2Headers[32], 'Vollpanik (Standflügel)');
-      expect(row2Headers[33], 'Tür einschl. Komponenten in ordendlicher Funktion');
+      expect(row2Headers[33], 'Tür einschl. Komponenten in ordentlicher Funktion');
 
       // Verify Data Row (Row 3)
       final row3Data = table.rows[3].map((e) => e?.toString() ?? '').toList();

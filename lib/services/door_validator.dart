@@ -111,10 +111,12 @@ class DoorValidator {
     final issues = <DoorValidationIssue>[];
 
     // V01: Panic function set → escapeDoorControl must be active
-    if (door.panicFunction.isNotEmpty &&
-        door.panicFunction.toLowerCase() != 'keine' &&
-        door.panicFunction.toLowerCase() != 'nein' &&
-        !hasEscapeDoorControl(door)) {
+    final lowerPanic = door.panicFunction.trim().toLowerCase();
+    final hasPanic = lowerPanic.isNotEmpty &&
+        lowerPanic != 'keine' &&
+        lowerPanic != 'nein' &&
+        lowerPanic != '?';
+    if (hasPanic && !hasEscapeDoorControl(door)) {
       issues.add(const DoorValidationIssue(
         field: 'escapeDoorControl',
         ruleCode: 'V01',
@@ -150,7 +152,12 @@ class DoorValidator {
     }
 
     // V04: Two-wing door → closing sequence must be set
-    if (door.wingCount >= 2 && door.closingSequenceSystem.trim().isEmpty) {
+    final lowerClosingSeq = door.closingSequenceSystem.trim().toLowerCase();
+    final missingClosingSeq = lowerClosingSeq.isEmpty ||
+        lowerClosingSeq == '?' ||
+        lowerClosingSeq == 'nein' ||
+        lowerClosingSeq == 'keine';
+    if (door.wingCount >= 2 && missingClosingSeq) {
       issues.add(const DoorValidationIssue(
         field: 'closingSequenceSystem',
         ruleCode: 'V04',
@@ -190,7 +197,7 @@ class DoorValidator {
     if ((lowerType.contains('t30') ||
             lowerType.contains('t60') ||
             lowerType.contains('t90') ||
-            lowerType.contains('rs')) &&
+            RegExp(r'\brs\b|rauchschutz').hasMatch(lowerType)) &&
         !hasEscapeDoorControl(door)) {
       issues.add(DoorValidationIssue(
         field: 'escapeDoorControl',
@@ -215,9 +222,7 @@ class DoorValidator {
     }
 
     // V09: Escape direction NOT respected + panic function present → critical
-    if (!door.escapeDirectionRespected &&
-        door.panicFunction.isNotEmpty &&
-        door.panicFunction.toLowerCase() != 'keine') {
+    if (!door.escapeDirectionRespected && hasPanic) {
       issues.add(const DoorValidationIssue(
         field: 'escapeDirectionRespected',
         ruleCode: 'V09',
@@ -225,7 +230,7 @@ class DoorValidator {
             'Fluchtrichtung nicht eingehalten bei Tür mit Panikfunktion. '
             'LBO §35 und DIN EN 179: Fluchttüren müssen in Fluchtrichtung öffnen. '
             'Sofortige Prüfung erforderlich.',
-        severity: ValidationSeverity.warning,
+        severity: ValidationSeverity.critical,
       ));
     }
 
@@ -351,6 +356,8 @@ class DoorValidator {
         incoming.pzCylinder, existing.pzCylinder);
     checkSafety('fullPanicStandWing', 'Panik Standflügel vollständig',
         incoming.fullPanicStandWing, existing.fullPanicStandWing);
+    checkSafetyString('panicFunction', 'Panikfunktion',
+        incoming.panicFunction, existing.panicFunction);
 
     bool isEquivalentEmpty(String val) {
       final v = val.trim().toLowerCase();
@@ -400,7 +407,6 @@ class DoorValidator {
     checkTech('roomDesignation', 'Raumbezeichnung',
         incoming.roomDesignation, existing.roomDesignation);
     checkTech('fittingType', 'Beschlagstyp', incoming.fittingType, existing.fittingType);
-    checkTech('panicFunction', 'Panikfunktion', incoming.panicFunction, existing.panicFunction);
     checkTech('accessControl', 'Zutrittskontrolle',
         incoming.accessControl, existing.accessControl);
 
@@ -413,12 +419,12 @@ class DoorValidator {
     if (options.isEmpty) return null;
 
     String normalize(String s) =>
-        s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '').replaceAll('x', '');
+        s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
     final cleanIncoming = normalize(incomingVal);
     if (cleanIncoming.isEmpty) return null;
 
-    // 1. Exact alphanumeric match (ignoring separators and dimensional 'x')
+    // 1. Exact alphanumeric match (ignoring punctuation/whitespace)
     for (final opt in options) {
       if (opt == '?' || opt.toLowerCase() == 'nein') continue;
       if (normalize(opt) == cleanIncoming) {
@@ -426,25 +432,27 @@ class DoorValidator {
       }
     }
 
-    // 2. Score candidates by similarity and Levenshtein distance
+    // 2. Score candidates by length-proportional Levenshtein distance
     String? bestMatch;
     int minDistance = 999;
 
     for (final opt in options) {
       if (opt == '?' || opt.toLowerCase() == 'nein') continue;
       final cleanOpt = normalize(opt);
+      if (cleanOpt.isEmpty) continue;
+      final minLen = cleanOpt.length < cleanIncoming.length
+          ? cleanOpt.length
+          : cleanIncoming.length;
+      final maxDist = minLen < 3 ? 0 : (minLen ~/ 3).clamp(1, 3);
+      if (maxDist == 0) continue;
       final dist = _levenshtein(cleanOpt, cleanIncoming);
-      if (dist < minDistance) {
+      if (dist <= maxDist && dist < minDistance) {
         minDistance = dist;
         bestMatch = opt;
       }
     }
 
-    if (minDistance <= 4) {
-      return bestMatch;
-    }
-
-    return null;
+    return bestMatch;
   }
 
   static int _levenshtein(String s, String t) {
@@ -489,6 +497,7 @@ class DoorValidator {
       'material': 'Material',
       'manufacturer': 'Hersteller',
       'dinConfiguration': 'DIN-Konfiguration',
+      'closerType': 'Schließerart',
       'closingSequenceSystem': 'Schließfolgesystem',
       'lockDimensions': 'Schlossabmessungen',
       'accessControl': 'Zutrittskontrolle',
@@ -506,6 +515,7 @@ class DoorValidator {
       'material': incoming.material,
       'manufacturer': incoming.manufacturer,
       'dinConfiguration': incoming.dinConfiguration,
+      'closerType': incoming.closerType,
       'closingSequenceSystem': incoming.closingSequenceSystem,
       'lockDimensions': incoming.lockDimensions,
       'accessControl': incoming.accessControl,
@@ -523,6 +533,7 @@ class DoorValidator {
       'material': existing.material,
       'manufacturer': existing.manufacturer,
       'dinConfiguration': existing.dinConfiguration,
+      'closerType': existing.closerType,
       'closingSequenceSystem': existing.closingSequenceSystem,
       'lockDimensions': existing.lockDimensions,
       'accessControl': existing.accessControl,
@@ -551,7 +562,14 @@ class DoorValidator {
       }
 
       final existingOptions = DoorOptionsService.getStringOptions(key);
-      final exists = existingOptions.any((opt) => opt.trim().toLowerCase() == val.toLowerCase());
+      bool exists = existingOptions
+          .any((opt) => opt.trim().toLowerCase() == val.toLowerCase());
+      if (!exists && key == 'closerType') {
+        final mapOptions = DoorOptionsService.getMapOptions(key);
+        exists = mapOptions.any((m) =>
+            (m['value'] ?? '').trim().toLowerCase() == val.toLowerCase() ||
+            (m['label'] ?? '').trim().toLowerCase() == val.toLowerCase());
+      }
 
       if (!exists) {
         final closest = findClosestOption(key, val);

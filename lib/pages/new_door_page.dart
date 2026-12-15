@@ -565,13 +565,14 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
     return false;
   }
 
-  void _openNotesDialog() {
+  Future<void> _openNotesDialog() async {
     final dialogController = TextEditingController(text: notesController.text);
     final bool readOnly = _isFormReadOnly;
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: Row(
           children: [
@@ -675,9 +676,11 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
               onPressed: () {
-                setState(() {
-                  notesController.text = dialogController.text;
-                });
+                if (mounted) {
+                  setState(() {
+                    notesController.text = dialogController.text;
+                  });
+                }
                 Navigator.of(ctx).pop();
               },
             ),
@@ -689,7 +692,10 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
           ],
         ],
       ),
-    );
+      );
+    } finally {
+      dialogController.dispose();
+    }
   }
 
   // Build a Door object from form fields
@@ -905,7 +911,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       } else {
         final updatedDoor = door.copyWith(id: _activeDoor!.id);
         await DatabaseService.updateDoor(updatedDoor);
-        if (effectiveInspectionId != null && updatedDoor.id != null) {
+        if (updatedDoor.id != null) {
           await DatabaseService.updateInspectionDoorStatus(
             inspectionId: effectiveInspectionId,
             doorId: updatedDoor.id!,
@@ -939,7 +945,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       } else {
         final updatedDoor = door.copyWith(id: _activeDoor!.id);
         await LocalDatabaseService.updateDoor(updatedDoor);
-        if (effectiveInspectionId != null && updatedDoor.id != null) {
+        if (updatedDoor.id != null) {
           await LocalDatabaseService.updateInspectionDoorStatus(
             inspectionId: effectiveInspectionId,
             doorId: updatedDoor.id!,
@@ -1236,7 +1242,7 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
       BuildContext context, String currentYearStr) async {
     final DateTime now = DateTime.now();
     final int currentYearInt = int.tryParse(currentYearStr) ?? now.year;
-    int selectedYear = currentYearInt;
+    final int selectedYear = currentYearInt.clamp(1900, now.year + 2);
 
     return showDialog<String>(
       context: context,
@@ -1389,8 +1395,10 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                             await DatabaseService.updateInspection(
                                 inspectionData);
                           } else {
+                            inspectionData['assetType'] = 'door';
                             final id = await DatabaseService.insertInspection(
                                 inspectionData);
+                            currentInspectionId = id;
                             if (mounted) {
                               setState(() => currentInspectionId = id);
                             }
@@ -1407,15 +1415,14 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                                 : null,
                           });
                         } else {
-                          if (currentInspectionId != null) {
-                            inspectionData['inspectionId'] =
-                                currentInspectionId;
-                            await LocalDatabaseService.updateInspection(
-                                inspectionData);
-                          } else {
+                          // Inspection metadata is read-only for inspectors; only create a new local
+                          // inspection if none is bound yet (preserves German dates & lock flags).
+                          if (currentInspectionId == null) {
+                            inspectionData['assetType'] = 'door';
                             final id =
                                 await LocalDatabaseService.insertInspection(
                                     inspectionData);
+                            currentInspectionId = id;
                             if (mounted) {
                               setState(() => currentInspectionId = id);
                             }
@@ -1432,11 +1439,13 @@ class _DoorInspectionFormState extends State<DoorInspectionForm> {
                                 : null,
                           });
                         }
+                        if (!mounted) return;
                         setState(() {
                           _activeDoor = door.copyWith(id: insertedDoorId);
                         });
                       }
 
+                      if (!mounted) return;
                       if (_activeDoor != null && currentInspectionId != null) {
                         await Navigator.push(
                           context,

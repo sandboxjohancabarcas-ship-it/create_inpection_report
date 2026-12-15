@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:wartungstool/models/door_conflict.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/excel_data_importer.dart';
 
@@ -35,8 +36,17 @@ void main() {
 
       await DatabaseService.checkAndInitializeCatalog();
 
-      // FIRST IMPORT
-      final result1 = await ExcelDataImporter.importFromFile(testFile);
+      // FIRST IMPORT (mirror Manager conflict-approval workflow from BatchMigrationDialog)
+      var result1 = await ExcelDataImporter.importFromFile(testFile);
+      if (result1.hasDoorConflicts) {
+        for (final c in result1.doorConflicts) {
+          c.resolution = c.type == DoorConflictType.newDropdownOption
+              ? DoorResolutionAction.addToMasterOptions
+              : DoorResolutionAction.acceptIncoming;
+        }
+        await DatabaseService.applyDoorConflictResolutions(result1.doorConflicts);
+        result1 = await ExcelDataImporter.importFromFile(testFile);
+      }
       expect(result1.doorsImported, greaterThan(0));
 
       final initialInspections = await DatabaseService.getAllInspections();

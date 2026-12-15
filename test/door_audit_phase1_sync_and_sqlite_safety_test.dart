@@ -338,7 +338,10 @@ void main() {
       expect(configFile.existsSync(), isTrue);
       final parsed =
           jsonDecode(configFile.readAsStringSync()) as Map<String, dynamic>;
-      expect(parsed['isTestMode'], isTrue);
+      final persistedTestMode =
+          (parsed['debug'] as Map<String, dynamic>?)?['isTestMode'] ??
+              parsed['isTestMode'];
+      expect(persistedTestMode, isTrue);
     });
 
     test(

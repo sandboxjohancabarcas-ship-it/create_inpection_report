@@ -181,7 +181,7 @@ class Door {
 
   Map<String, dynamic> toMap() => {
         // Door specifications
-        'id': id,
+        if (id != null) 'id': id,
         'pos': pos,
         'doorAlias': doorAlias,
         'provisionalAlias': provisionalAlias,
@@ -253,45 +253,63 @@ class Door {
     return str;
   }
 
+  static int _parseInt(dynamic val, [int fallback = 0]) {
+    if (val == null) return fallback;
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    return int.tryParse(val.toString().trim()) ?? fallback;
+  }
+
+  static int? _parseNullableInt(dynamic val) {
+    if (val == null) return null;
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    return int.tryParse(val.toString().trim());
+  }
+
+  static String? _parseNullableString(dynamic val) {
+    if (val == null) return null;
+    return val.toString();
+  }
+
   factory Door.fromMap(Map<String, dynamic> map) => Door(
         // Door specifications
-        id: map['id'],
-        pos: map['pos'] ?? 0,
-        doorAlias: map['doorAlias'],
-        provisionalAlias: map['provisionalAlias'],
-        doorNumber: map['doorNumber'] ?? '',
-        floor: map['floor'] ?? '',
-        roomNumber: map['roomNumber'] ?? '',
-        roomDesignation: map['roomDesignation'] ?? '',
-        doorType: map['doorType'] ?? '',
-        wingCount: map['wingCount'] ?? 1,
-        material: map['material'] ?? '',
-        manufacturer: map['manufacturer'] ?? '',
-        dinConfiguration: map['dinConfiguration'] ?? '',
-        closerType: map['closerType'] ?? '',
-        closingSequenceSystem: map['closingSequenceSystem'] ?? '',
-        lockDimensions: map['lockDimensions'] ?? '',
+        id: _parseNullableInt(map['id']),
+        pos: _parseInt(map['pos'], 0),
+        doorAlias: _parseNullableString(map['doorAlias']),
+        provisionalAlias: _parseNullableString(map['provisionalAlias']),
+        doorNumber: map['doorNumber']?.toString() ?? '',
+        floor: map['floor']?.toString() ?? '',
+        roomNumber: map['roomNumber']?.toString() ?? '',
+        roomDesignation: map['roomDesignation']?.toString() ?? '',
+        doorType: map['doorType']?.toString() ?? '',
+        wingCount: _parseInt(map['wingCount'], 1),
+        material: map['material']?.toString() ?? '',
+        manufacturer: map['manufacturer']?.toString() ?? '',
+        dinConfiguration: map['dinConfiguration']?.toString() ?? '',
+        closerType: map['closerType']?.toString() ?? '',
+        closingSequenceSystem: map['closingSequenceSystem']?.toString() ?? '',
+        lockDimensions: map['lockDimensions']?.toString() ?? '',
         closerOnHingeSide: _parseBool(map['closerOnHingeSide']),
         closerOnOppositeSide: _parseBool(map['closerOnOppositeSide']),
-        lintelHeightInsideOver1m: _parseBool(map['lintelHeightInsideOver1m']) ||
-            _parseBool(map['lintelHeightUnder1m']),
+        lintelHeightInsideOver1m: _parseBool(map['lintelHeightInsideOver1m']),
         lintelHeightOutsideOver1m:
             _parseBool(map['lintelHeightOutsideOver1m']) ||
                 _parseBool(map['lintelHeightOver1m']),
         escapeDoorControl: _parseEscapeDoorControl(map['escapeDoorControl']),
-        accessControl: map['accessControl'] ?? '',
+        accessControl: map['accessControl']?.toString() ?? '',
         escapeRouteSituation: _parseBool(map['escapeRouteSituation']),
         escapeRouteSignage: _parseBool(map['escapeRouteSignage']),
         blindCylinder: _parseBool(map['blindCylinder']),
         pzCylinder: _parseBool(map['pzCylinder']),
-        fittingType: map['fittingType'] ?? '',
-        panicFunction: map['panicFunction'] ?? '',
+        fittingType: map['fittingType']?.toString() ?? '',
+        panicFunction: map['panicFunction']?.toString() ?? '',
         escapeDirectionRespected: _parseBool(map['escapeDirectionRespected']),
         fullPanicStandWing: _parseBool(map['fullPanicStandWing']),
         doorFunctionOK: _parseBool(map['doorFunctionOK']),
-        approvalNumber: map['approvalNumber'] ?? '?',
-        manufacturerNumber: map['manufacturerNumber'] ?? '?',
-        dopNumber: map['dopNumber'] ?? '?',
+        approvalNumber: map['approvalNumber']?.toString() ?? '?',
+        manufacturerNumber: map['manufacturerNumber']?.toString() ?? '?',
+        dopNumber: map['dopNumber']?.toString() ?? '?',
         lintelHeightInsideValue: map['lintelHeightInsideValue'] is int
             ? '${map['lintelHeightInsideValue']}m'
             : map['lintelHeightInsideValue']?.toString() ??
@@ -301,8 +319,8 @@ class Door {
         lintelHeightOutsideValue: map['lintelHeightOutsideValue'] is int
             ? '${map['lintelHeightOutsideValue']}m'
             : map['lintelHeightOutsideValue']?.toString(),
-        manufactureYear: map['manufactureYear'] ?? '?',
-        fsaDriveAcceptanceDate: map['fsaDriveAcceptanceDate'],
+        manufactureYear: map['manufactureYear']?.toString() ?? '?',
+        fsaDriveAcceptanceDate: _parseNullableString(map['fsaDriveAcceptanceDate']),
         notes: map['notes']?.toString() ?? '',
       );
 

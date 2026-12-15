@@ -331,12 +331,16 @@ class ExcelDataImporter {
 
   static int _countDoorRowsInSheet(SpreadsheetTable sheet) {
     final headerRowIndex = _findDoorHeaderRowIndex(sheet);
+    final headerRow =
+        headerRowIndex < sheet.rows.length ? sheet.rows[headerRowIndex] : [];
+    final int fixedCols = _detectDoorFixedColumnCount(headerRow);
+    final int doorNumCol = fixedCols == 34 ? 2 : 1;
     int count = 0;
     for (int r = headerRowIndex + 1; r < sheet.maxRows; r++) {
       final row = sheet.rows[r];
       if (row.isEmpty) continue;
       final posVal = _toStr(_cell(row, 0));
-      final doorNumVal = _toStr(_cell(row, 1));
+      final doorNumVal = _toStr(_cell(row, doorNumCol));
       if ((posVal.isEmpty && doorNumVal.isEmpty) ||
           _isSummaryOrFooterText(posVal) ||
           _isSummaryOrFooterText(doorNumVal)) {
@@ -956,6 +960,20 @@ class ExcelDataImporter {
       });
     }
 
+    // Evaluate isWorkbookLatest against workQueue so older-sheet-only imports
+    // still undergo error catalog conflict review instead of silently bypassing it.
+    final hasLatestInQueue = workQueue.any((w) =>
+        w['isWorkbookLatest'] == true &&
+        w['cloneMode'] != NewInspectionCloneMode.wartung);
+    if (!hasLatestInQueue && workQueue.isNotEmpty) {
+      final firstCandidate = workQueue
+          .where((w) => w['cloneMode'] != NewInspectionCloneMode.wartung)
+          .firstOrNull;
+      if (firstCandidate != null) {
+        firstCandidate['isWorkbookLatest'] = true;
+      }
+    }
+
     logs.add(
         'Reihenfolge der verarbeiteten Blätter (neueste zuerst): ${workQueue.map((ds) => '${ds['displayName']} (${ds['meta']['date']}, Auftrag: ${ds['meta']['jobNumber']})').join(', ')}');
 
@@ -1099,6 +1117,7 @@ class ExcelDataImporter {
           if (isConflict) {
             final alreadyInConflict = allCatalogConflicts.any((cf) =>
                 cf.code.toLowerCase() == code.toLowerCase() ||
+                cf.description.toLowerCase() == desc.toLowerCase() ||
                 cf.description.toLowerCase() == headerStr.toLowerCase());
 
             if (!alreadyInConflict) {
@@ -1110,10 +1129,10 @@ class ExcelDataImporter {
 
               allCatalogConflicts.add(ImportConflict(
                 code: code,
-                description: headerStr,
+                description: desc,
                 incoming: ErrorCatalog(
                   code: code,
-                  description: headerStr,
+                  description: desc,
                   category: cat,
                   severity: sev,
                   status: 'Proposed',
@@ -1282,25 +1301,15 @@ class ExcelDataImporter {
       final errorColumns = <int, String>{}; // colIndex -> code
       int notesColumnIndex = -1;
 
-      // 1. Scan Row 2 of Excel (Dart index 1) for explicit "Anmerkung" header column
-      if (sheet.maxRows > 1) {
-        final row2 = sheet.rows[1];
-        for (int c = 0; c < row2.length; c++) {
-          final val = _cell(row2, c);
-          if (val == null) continue;
-          final headerStr = val.toString().trim().toLowerCase();
-          if (headerStr == 'anmerkung' || headerStr.startsWith('anmerkung')) {
-            notesColumnIndex = c;
-            break;
-          }
-        }
-      }
-
-      // Fallback: If not found in Row 2, check Row 1 (Dart index 0)
-      if (notesColumnIndex == -1 && sheet.maxRows > 0) {
-        final row1 = sheet.rows[0];
-        for (int c = 0; c < row1.length; c++) {
-          final val = _cell(row1, c);
+      // 1. Scan headerRow, Row 2 (Dart index 1), and Row 1 (Dart index 0) for explicit "Anmerkung" header column
+      for (final candidateRow in <List<dynamic>>[
+        headerRow,
+        if (sheet.maxRows > 1 && headerRowIndex != 1) sheet.rows[1],
+        if (sheet.maxRows > 0 && headerRowIndex != 0) sheet.rows[0],
+      ]) {
+        if (notesColumnIndex != -1) break;
+        for (int c = 0; c < candidateRow.length; c++) {
+          final val = _cell(candidateRow, c);
           if (val == null) continue;
           final headerStr = val.toString().trim().toLowerCase();
           if (headerStr == 'anmerkung' || headerStr.startsWith('anmerkung')) {
@@ -1351,6 +1360,9 @@ class ExcelDataImporter {
         if (headerStr.isEmpty) continue;
         if (headerStr.toLowerCase() == 'anmerkung' ||
             headerStr.toLowerCase().startsWith('anmerkung')) {
+          if (notesColumnIndex == -1) {
+            notesColumnIndex = c;
+          }
           break; // Stop at notes column
         }
 
@@ -1360,8 +1372,8 @@ class ExcelDataImporter {
         if (match != null) {
           code = match.group(1)!;
         } else {
-          // Check if header matches an existing catalog item by description
-          final exactCatalogMatch = catalog
+          // Check if header matches an existing official catalog item (excluding Altdaten) by description
+          final exactCatalogMatch = officialCatalog
               .where((e) =>
                   e.description.trim().toLowerCase() ==
                       headerStr.toLowerCase() ||
@@ -1652,19 +1664,42 @@ class ExcelDataImporter {
           .where((a) => a.isNotEmpty)
           .toSet();
 
-      // ── Link errors and inspection records for clean (non-conflicted) doors in sheet ──
+      // ── Prepare clean doors & catalog lookups before transactional sheet linking ──
+      final bool isLatestSheet = isWorkbookLatest;
+      final Set<int> consumedCleanDoorIndices = {};
+      final List<Map<String, dynamic>> preparedDoorLinks = [];
+      final Map<String, ErrorCatalog?> exactApprovedCache = {};
+      final Map<String, ErrorCatalog> legacyErrorCache = {};
+
       for (int di = 0; di < sheetDoors.length; di++) {
         final door = sheetDoors[di];
         final alias = door.doorAlias?.trim() ?? '';
 
         // Resolve the actual DB id for this door from mergeResult.cleanDoors
-        Door? inserted = mergeResult.cleanDoors
-            .where((d) => (d.doorAlias?.trim() ?? '') == alias)
-            .firstOrNull;
+        // Guard duplicate empty-alias rows by matching pos/doorNumber/floor when alias is empty.
+        Door? inserted;
+        for (int ci = 0; ci < mergeResult.cleanDoors.length; ci++) {
+          if (consumedCleanDoorIndices.contains(ci)) continue;
+          final cand = mergeResult.cleanDoors[ci];
+          final candAlias = cand.doorAlias?.trim() ?? '';
+          final matched = alias.isNotEmpty
+              ? (candAlias == alias)
+              : (candAlias.isEmpty &&
+                  cand.pos == door.pos &&
+                  cand.doorNumber == door.doorNumber &&
+                  cand.floor == door.floor);
+          if (matched) {
+            inserted = cand;
+            consumedCleanDoorIndices.add(ci);
+            break;
+          }
+        }
 
         // If this door was held back due to conflicts (excluded from cleanDoors),
         // do NOT insert it into `doors` or link it into `inspection_doors`.
-        if (inserted == null && conflictedAliases.contains(alias)) {
+        if (inserted == null &&
+            alias.isNotEmpty &&
+            conflictedAliases.contains(alias)) {
           continue;
         }
 
@@ -1706,18 +1741,241 @@ class ExcelDataImporter {
           junctionNotes = doorNote;
         }
 
-        final junctionId = await DatabaseService.insertInspectionDoor({
-          'inspectionId': inspectionId,
-          'doorId': doorId,
-          'status': junctionStatus,
-          'notes': junctionNotes,
-        });
-        totalDoorsImported++;
-        sheetDoorsCount++;
-        int doorErrorsCount = 0;
+        // Pre-resolve error catalog entries for this door row outside the SQLite transaction
+        final List<Map<String, dynamic>> resolvedDoorErrors = [];
+        if (cloneMode != NewInspectionCloneMode.wartung) {
+          final dbForLookup = await DatabaseService.getDb();
+          for (var entry in errorColumns.entries) {
+            final cIndex = entry.key;
+            final code = entry.value;
+            if (skippedCodes.contains(code)) continue;
+            final targetCode = resolvedCodes[code] ?? code;
+            final rawHeader = _toStr(_cell(headerRow, cIndex));
 
-        // For Option 1.2 Wartung clone mode: do NOT copy historical defects (0 errors)
-        if (cloneMode == NewInspectionCloneMode.wartung) {
+            if (cIndex < row.length && row[cIndex] != null) {
+              final qty = _toErrorQty(row[cIndex]);
+              if (qty > 0) {
+                if (isLatestSheet) {
+                  // Exact asset-scoped door catalog lookup (never fuzzy unscoped LIKE)
+                  ErrorCatalog? catalogItem = officialCatalog
+                      .where(
+                        (e) =>
+                            e.code.toLowerCase() == targetCode.toLowerCase() ||
+                            e.description.trim().toLowerCase() ==
+                                targetCode.toLowerCase(),
+                      )
+                      .firstOrNull;
+                  catalogItem ??= catalog
+                      .where(
+                        (e) =>
+                            e.status == 'Approved' &&
+                            e.assetType.toLowerCase() != 'window' &&
+                            e.assetType.toLowerCase() != 'rwa' &&
+                            (e.code.toLowerCase() == targetCode.toLowerCase() ||
+                                e.description.trim().toLowerCase() ==
+                                    targetCode.toLowerCase()),
+                      )
+                      .firstOrNull;
+
+                  if (catalogItem == null) {
+                    final cacheKey = targetCode.toLowerCase();
+                    if (!exactApprovedCache.containsKey(cacheKey)) {
+                      final exactRows = await dbForLookup.query(
+                        'error_catalog',
+                        where:
+                            "LOWER(code) = LOWER(?) AND LOWER(COALESCE(assetType, 'door')) = 'door' AND status = 'Approved'",
+                        whereArgs: [targetCode],
+                        limit: 1,
+                      );
+                      exactApprovedCache[cacheKey] = exactRows.isNotEmpty
+                          ? ErrorCatalog.fromMap(exactRows.first)
+                          : null;
+                    }
+                    catalogItem = exactApprovedCache[cacheKey];
+                  }
+
+                  final int? errorId = catalogItem?.errorId;
+                  if (errorId != null) {
+                    resolvedDoorErrors.add({
+                      'errorId': errorId,
+                      'errorCode': catalogItem!.code,
+                      'quantity': qty,
+                      'severity': catalogItem.severity,
+                      'notes': 'Keine Notizen für Fehler',
+                    });
+                  } else {
+                    logs.add(
+                        'Mangel "$targetCode" für Tür ${door.doorNumber} in "$displayName" nicht verknüpft (wartet auf Konfliktlösung durch Manager).');
+                  }
+                } else {
+                  // Older inspection sheet (Alternative 1: Best-match without raising conflicts)
+                  final catalogItemByCode = officialCatalog
+                      .where(
+                        (e) => e.code.toLowerCase() == targetCode.toLowerCase(),
+                      )
+                      .firstOrNull;
+                  final catalogItemByDesc = catalogItemByCode == null
+                      ? officialCatalog
+                          .where((e) =>
+                              _cleanCatalogDesc(e.description) ==
+                              _cleanCatalogDesc(rawHeader))
+                          .firstOrNull
+                      : null;
+                  final catalogItem = catalogItemByCode ?? catalogItemByDesc;
+
+                  if (catalogItem != null && catalogItem.errorId != null) {
+                    String errorNote = 'Keine Notizen für Fehler';
+                    if (rawHeader.isNotEmpty &&
+                        _cleanCatalogDesc(catalogItem.description) !=
+                            _cleanCatalogDesc(rawHeader)) {
+                      errorNote = 'Historische Bezeichnung: $rawHeader';
+                    }
+                    resolvedDoorErrors.add({
+                      'errorId': catalogItem.errorId!,
+                      'errorCode': catalogItem.code,
+                      'quantity': qty,
+                      'severity': catalogItem.severity,
+                      'notes': errorNote,
+                    });
+                  } else {
+                    final legacyKey = rawHeader.toLowerCase();
+                    final legacyItem = legacyErrorCache[legacyKey] ??
+                        await DatabaseService.getOrCreateLegacyError(rawHeader);
+                    legacyErrorCache[legacyKey] = legacyItem;
+                    resolvedDoorErrors.add({
+                      'errorId': legacyItem.errorId!,
+                      'errorCode': legacyItem.code,
+                      'quantity': qty,
+                      'severity': legacyItem.severity,
+                      'notes': 'Historischer Mangel: $rawHeader',
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        preparedDoorLinks.add({
+          'door': door,
+          'alias': alias,
+          'doorId': doorId,
+          'junctionStatus': junctionStatus,
+          'junctionNotes': junctionNotes,
+          'errors': resolvedDoorErrors,
+        });
+      }
+
+      // ── Commit all inspection_doors & inspection_door_errors for this sheet atomically ──
+      final sheetDb = await DatabaseService.getDb();
+      await sheetDb.transaction((txn) async {
+        for (final link in preparedDoorLinks) {
+          final door = link['door'] as Door;
+          final alias = link['alias'] as String;
+          final doorId = link['doorId'] as int;
+          final junctionStatus = link['junctionStatus'] as String;
+          final junctionNotes = link['junctionNotes'] as String;
+          final resolvedErrors =
+              link['errors'] as List<Map<String, dynamic>>;
+
+          final existingJunction = await txn.query(
+            'inspection_doors',
+            columns: ['id'],
+            where: 'inspectionId = ? AND doorId = ?',
+            whereArgs: [inspectionId, doorId],
+            limit: 1,
+          );
+          int junctionId;
+          if (existingJunction.isNotEmpty) {
+            junctionId = existingJunction.first['id'] as int;
+            await txn.update(
+              'inspection_doors',
+              {
+                'status': junctionStatus,
+                'notes': junctionNotes,
+              },
+              where: 'id = ?',
+              whereArgs: [junctionId],
+            );
+          } else {
+            junctionId = await txn.insert(
+              'inspection_doors',
+              {
+                'inspectionId': inspectionId,
+                'doorId': doorId,
+                'status': junctionStatus,
+                'notes': junctionNotes,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+
+          totalDoorsImported++;
+          sheetDoorsCount++;
+          int doorErrorsCount = 0;
+
+          for (final errData in resolvedErrors) {
+            final int errorId = errData['errorId'] as int;
+            final String errorCode = errData['errorCode'] as String;
+            final int qty = errData['quantity'] as int;
+            final String severity = errData['severity'] as String;
+            final String incomingNotes = errData['notes'] as String;
+
+            final existingErr = await txn.query(
+              'inspection_door_errors',
+              where: 'inspectionDoorId = ? AND errorId = ?',
+              whereArgs: [junctionId, errorId],
+              limit: 1,
+            );
+            if (existingErr.isNotEmpty) {
+              final existingRow = existingErr.first;
+              final existingId = existingRow['id'] as int;
+              final existingNotes =
+                  (existingRow['notes'] ?? '').toString().trim();
+              final existingResStatus =
+                  (existingRow['resolutionStatus'] ?? '').toString().trim();
+              final bool isPlaceholderNote = incomingNotes.isEmpty ||
+                  incomingNotes == 'Keine Notizen für Fehler';
+              final bool existingHasRealNote = existingNotes.isNotEmpty &&
+                  existingNotes != 'Keine Notizen für Fehler';
+              final String finalNotes =
+                  (isPlaceholderNote && existingHasRealNote)
+                      ? existingNotes
+                      : incomingNotes;
+              final String finalResStatus =
+                  existingResStatus.isNotEmpty ? existingResStatus : 'open';
+
+              await txn.update(
+                'inspection_door_errors',
+                {
+                  'errorCode': errorCode,
+                  'quantity': qty,
+                  'severity': severity,
+                  'notes': finalNotes,
+                  'resolutionStatus': finalResStatus,
+                },
+                where: 'id = ?',
+                whereArgs: [existingId],
+              );
+            } else {
+              await txn.insert(
+                'inspection_door_errors',
+                InspectionDoorError(
+                  inspectionDoorId: junctionId,
+                  errorId: errorId,
+                  errorCode: errorCode,
+                  quantity: qty,
+                  severity: severity,
+                  notes: incomingNotes,
+                ).toMap(),
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+            }
+            totalErrorsLinked++;
+            sheetErrorsCount++;
+            doorErrorsCount++;
+          }
+
           allDoorChanges.add(DoorChangeItem(
             doorAlias: alias,
             doorNumber: door.doorNumber,
@@ -1725,146 +1983,12 @@ class ExcelDataImporter {
             floor: door.floor,
             changeType: 'updated',
             status: junctionStatus,
-            errorCount: 0,
+            errorCount: doorErrorsCount,
             pos: door.pos,
             assetType: 'door',
           ));
-          continue;
         }
-
-        // Process error quantities in error columns
-        final bool isLatestSheet = isWorkbookLatest;
-        for (var entry in errorColumns.entries) {
-          final cIndex = entry.key;
-          final code = entry.value;
-
-          // If code was skipped in catalog resolution, ignore it
-          if (skippedCodes.contains(code)) continue;
-
-          // Map code based on catalog resolution
-          final targetCode = resolvedCodes[code] ?? code;
-          final rawHeader = _toStr(_cell(headerRow, cIndex));
-
-          if (cIndex < row.length && row[cIndex] != null) {
-            final qty = _toErrorQty(row[cIndex]);
-            if (qty > 0) {
-              if (isLatestSheet) {
-                // Find in catalog using the mapped targetCode or description
-                final catalogItem = catalog
-                    .where(
-                      (e) =>
-                          e.code.toLowerCase() == targetCode.toLowerCase() ||
-                          e.description.trim().toLowerCase() ==
-                              targetCode.toLowerCase(),
-                    )
-                    .firstOrNull;
-
-                int? errorId = catalogItem?.errorId;
-                if (errorId == null) {
-                  final dbItem =
-                      await DatabaseService.searchErrorCatalog(targetCode);
-                  if (dbItem.isNotEmpty && dbItem.first.errorId != null) {
-                    errorId = dbItem.first.errorId;
-                  }
-                }
-
-                if (errorId != null) {
-                  await DatabaseService.insertInspectionDoorError(
-                    InspectionDoorError(
-                      inspectionDoorId: junctionId,
-                      errorId: errorId,
-                      errorCode: catalogItem?.code ?? targetCode,
-                      quantity: qty,
-                      severity: catalogItem?.severity ?? 'medium',
-                      notes: 'Keine Notizen für Fehler',
-                    ),
-                    preserveExistingDetails: true,
-                  );
-                  totalErrorsLinked++;
-                  sheetErrorsCount++;
-                  doorErrorsCount++;
-                } else {
-                  // No auto-registration: unapproved errors are skipped until Manager resolves conflict
-                  logs.add(
-                      'Mangel "$targetCode" für Tür ${door.doorNumber} in "$displayName" nicht verknüpft (wartet auf Konfliktlösung durch Manager).');
-                }
-              } else {
-                // Older inspection sheet (Alternative 1: Best-match without raising conflicts)
-                final catalogItemByCode = officialCatalog
-                    .where(
-                      (e) => e.code.toLowerCase() == targetCode.toLowerCase(),
-                    )
-                    .firstOrNull;
-
-                final catalogItemByDesc = catalogItemByCode == null
-                    ? officialCatalog
-                        .where((e) =>
-                            _cleanCatalogDesc(e.description) ==
-                            _cleanCatalogDesc(rawHeader))
-                        .firstOrNull
-                    : null;
-
-                final catalogItem = catalogItemByCode ?? catalogItemByDesc;
-
-                if (catalogItem != null && catalogItem.errorId != null) {
-                  String errorNote = 'Keine Notizen für Fehler';
-                  if (rawHeader.isNotEmpty &&
-                      _cleanCatalogDesc(catalogItem.description) !=
-                          _cleanCatalogDesc(rawHeader)) {
-                    errorNote = 'Historische Bezeichnung: $rawHeader';
-                  }
-
-                  await DatabaseService.insertInspectionDoorError(
-                    InspectionDoorError(
-                      inspectionDoorId: junctionId,
-                      errorId: catalogItem.errorId!,
-                      errorCode: catalogItem.code,
-                      quantity: qty,
-                      severity: catalogItem.severity,
-                      notes: errorNote,
-                    ),
-                    preserveExistingDetails: true,
-                  );
-                  totalErrorsLinked++;
-                  sheetErrorsCount++;
-                  doorErrorsCount++;
-                } else {
-                  // Fallback to continuous legacy error entry under category "Altdaten" (e.g. ALT-001, ALT-002, ...)
-                  final legacyItem =
-                      await DatabaseService.getOrCreateLegacyError(rawHeader);
-
-                  await DatabaseService.insertInspectionDoorError(
-                    InspectionDoorError(
-                      inspectionDoorId: junctionId,
-                      errorId: legacyItem.errorId!,
-                      errorCode: legacyItem.code,
-                      quantity: qty,
-                      severity: legacyItem.severity,
-                      notes: 'Historischer Mangel: $rawHeader',
-                    ),
-                    preserveExistingDetails: true,
-                  );
-                  totalErrorsLinked++;
-                  sheetErrorsCount++;
-                  doorErrorsCount++;
-                }
-              }
-            }
-          }
-        }
-
-        allDoorChanges.add(DoorChangeItem(
-          doorAlias: alias,
-          doorNumber: door.doorNumber,
-          roomDesignation: door.roomDesignation,
-          floor: door.floor,
-          changeType: 'updated',
-          status: junctionStatus,
-          errorCount: doorErrorsCount,
-          pos: door.pos,
-          assetType: 'door',
-        ));
-      }
+      });
 
       if (cloneMode == null &&
           (meta['orderType'] == 'Reparatur' ||
@@ -2047,11 +2171,21 @@ class ExcelDataImporter {
     ]);
     String formattedDate = '';
     if (dateStr.isNotEmpty) {
-      final dateMatch =
+      final isoMatch =
+          RegExp(r'(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(dateStr);
+      final de4Match =
           RegExp(r'(\d{1,2})\.(\d{1,2})\.(\d{4})').firstMatch(dateStr);
-      if (dateMatch != null) {
+      final de2Match =
+          RegExp(r'(\d{1,2})\.(\d{1,2})\.(\d{2})(?!\d)').firstMatch(dateStr);
+      if (isoMatch != null) {
         formattedDate =
-            '${dateMatch.group(3)}-${dateMatch.group(2)!.padLeft(2, '0')}-${dateMatch.group(1)!.padLeft(2, '0')}';
+            '${isoMatch.group(1)}-${isoMatch.group(2)!.padLeft(2, '0')}-${isoMatch.group(3)!.padLeft(2, '0')}';
+      } else if (de4Match != null) {
+        formattedDate =
+            '${de4Match.group(3)}-${de4Match.group(2)!.padLeft(2, '0')}-${de4Match.group(1)!.padLeft(2, '0')}';
+      } else if (de2Match != null) {
+        formattedDate =
+            '20${de2Match.group(3)}-${de2Match.group(2)!.padLeft(2, '0')}-${de2Match.group(1)!.padLeft(2, '0')}';
       }
     }
     if (formattedDate.isEmpty) {
@@ -2235,7 +2369,10 @@ class ExcelDataImporter {
       return '${val.day.toString().padLeft(2, '0')}.${val.month.toString().padLeft(2, '0')}.${val.year}';
     }
 
-    final rawStr = val.toString().trim();
+    final rawStr = val
+        .toString()
+        .replaceAll(RegExp(r'\s*\r?\n\s*'), ' ')
+        .trim();
     if (rawStr.isEmpty) return '';
 
     // Handle Excel time formatting quirks (e.g. 00:00:00 -> "0", 01:00:00 -> "1")

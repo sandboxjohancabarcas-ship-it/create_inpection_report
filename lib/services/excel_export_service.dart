@@ -803,13 +803,23 @@ class ExcelExportService {
 
       final barcodeVal = _cleanText(d['doorAlias']).isNotEmpty ? _cleanText(d['doorAlias']) : _cleanText(d['barcode']);
       final doorNumVal = _cleanText(d['doorNumber']).isNotEmpty ? _cleanText(d['doorNumber']) : barcodeVal;
+      final roomNumText = (d['roomNumber']?.toString().trim() ?? '');
+      final junctionStatus =
+          (d['junctionStatus'] ?? '').toString().trim().toLowerCase();
+      final String historicalFunctionOk = (junctionStatus == 'failed' ||
+              junctionStatus == 'haserrors' ||
+              junctionStatus == 'defects')
+          ? 'N'
+          : (junctionStatus == 'passed' || junctionStatus == 'ok')
+              ? 'J'
+              : _jnStr(d['doorFunctionOK']);
 
       final doorValues = [
         '${d['pos'] ?? posCounter}',
         barcodeVal,
         doorNumVal,
         _formatFloor(d['floor']),
-        _cleanText(d['roomNumber'].toString().isNotEmpty ? d['roomNumber'] : '-'),
+        _cleanText(roomNumText.isNotEmpty ? roomNumText : '-'),
         _wrapText(_cleanText(d['roomDesignation']), 40),
         _wrapText(_cleanText(d['doorType']), 30),
         _cleanText(d['approvalNumber']),
@@ -838,7 +848,7 @@ class ExcelExportService {
         _wrapText(_cleanText(d['panicFunction']), 25),
         _xStr(d['escapeDirectionRespected']),
         _xStr(d['fullPanicStandWing']),
-        _jnStr(d['doorFunctionOK']),
+        historicalFunctionOk,
       ];
 
       final bool isLastDoorRow = (r == doors.length - 1);
@@ -3259,7 +3269,19 @@ class ExcelExportService {
             _xStr(d['blindCylinder']), _xStr(d['pzCylinder']),
             _wrapText(d['fittingType'], 40), _wrapText(d['panicFunction'], 40),
             _xStr(d['escapeDirectionRespected']), _xStr(d['fullPanicStandWing']),
-            _jnStr(d['doorFunctionOK']),
+            () {
+              final jStatus =
+                  (d['junctionStatus'] ?? '').toString().trim().toLowerCase();
+              if (jStatus == 'failed' ||
+                  jStatus == 'haserrors' ||
+                  jStatus == 'defects') {
+                return 'N';
+              }
+              if (jStatus == 'passed' || jStatus == 'ok') {
+                return 'J';
+              }
+              return _jnStr(d['doorFunctionOK']);
+            }(),
             _cleanText(e['errorCode'] ?? e['code']),
             _wrapText(e['errorCat'] ?? e['category'], 40),
             _wrapText(e['errorDesc'] ?? e['description'], 40),

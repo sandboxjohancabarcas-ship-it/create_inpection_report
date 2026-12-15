@@ -5,10 +5,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:wartungstool/models/models.dart';
+import 'package:wartungstool/models/door_conflict.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/excel_data_importer.dart';
 import 'package:wartungstool/services/local_database_service.dart';
 import 'package:wartungstool/widgets/excel_job_resolution_dialog.dart';
+
+/// Mirrors BatchMigrationDialog: if Excel import holds back doors for new
+/// dropdown options / conflicts (P1-5.2), approves them via
+/// DatabaseService.applyDoorConflictResolutions and re-links the inspection.
+Future<ExcelImportResult> _importWithManagerConflictApproval(
+  File file, {
+  ExcelImportPlan? plan,
+}) async {
+  var result = await ExcelDataImporter.importFromFile(file, plan: plan);
+  if (result.hasDoorConflicts) {
+    for (final c in result.doorConflicts) {
+      c.resolution = c.type == DoorConflictType.newDropdownOption
+          ? DoorResolutionAction.addToMasterOptions
+          : DoorResolutionAction.acceptIncoming;
+    }
+    await DatabaseService.applyDoorConflictResolutions(result.doorConflicts);
+    result = await ExcelDataImporter.importFromFile(file, plan: plan);
+  }
+  return result;
+}
 
 Future<void> _resetDatabase() async {
   final db = await DatabaseService.getDb();
@@ -172,7 +193,7 @@ void main() {
     test(
         'Case 2.3 (All Jobs): imports 4 separate inspections with 137 / 137 / 137 / 279 doors (NOT 416)',
         () async {
-      final result = await ExcelDataImporter.importFromFile(
+      final result = await _importWithManagerConflictApproval(
         wiesendammFile,
         plan: const ExcelImportPlan(selectedSheetNames: null),
       );
@@ -220,7 +241,7 @@ void main() {
     test(
         'Case 2.3 (Only Filename Job): imports only 26-15464-AB with 137 doors',
         () async {
-      final result = await ExcelDataImporter.importFromFile(
+      final result = await _importWithManagerConflictApproval(
         wiesendammFile,
         plan: const ExcelImportPlan(
           selectedSheetNames: {'Türlisten 23.09.2026'},
@@ -339,7 +360,7 @@ void main() {
       final analysis = await ExcelDataImporter.analyzeFile(hammerbrookFile);
       final expectedDoorCount = analysis.mostRecentSheet!.itemCount;
 
-      final res = await ExcelDataImporter.importFromFile(
+      final res = await _importWithManagerConflictApproval(
         hammerbrookFile,
         plan: const ExcelImportPlan(
           selectedSheetNames: {}, // Only newly created inspection
@@ -550,7 +571,7 @@ void main() {
         expect(analysis.assetType, equals('door'), reason: fileName);
         expect(analysis.sheets, isNotEmpty, reason: fileName);
 
-        final res = await ExcelDataImporter.importFromFile(
+        final res = await _importWithManagerConflictApproval(
           file,
           plan: const ExcelImportPlan(selectedSheetNames: null),
         );
