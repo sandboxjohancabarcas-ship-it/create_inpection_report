@@ -53,7 +53,6 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   // Controllers & state for Category 2: RWA-System (Identification & Specs)
   late TextEditingController _provisionalAliasCtrl;
   late TextEditingController _barcodeCtrl;
-  bool _isBarcodeManuallyEdited = false;
   late TextEditingController _buildingCtrl;
   late TextEditingController _floorCtrl;
   late TextEditingController _roomCtrl;
@@ -190,7 +189,6 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         _provisionalAliasCtrl.text = fallbackProv;
         _barcodeCtrl.text =
             existingBarcode.isNotEmpty ? existingBarcode : fallbackProv;
-        _isBarcodeManuallyEdited = existingBarcode.isNotEmpty;
         if (_customerAddressCtrl.text.isEmpty && system.objectAddress.isNotEmpty) {
           _customerAddressCtrl.text = system.objectAddress;
         }
@@ -732,7 +730,6 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
       if (mounted) {
         setState(() {
           _barcodeCtrl.text = cleanScan;
-          _isBarcodeManuallyEdited = true;
         });
       }
     }
@@ -974,9 +971,6 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 controller: _barcodeCtrl,
                 enabled: !_isFormReadOnly,
                 maxLength: 32,
-                onChanged: (val) {
-                  _isBarcodeManuallyEdited = val.trim().isNotEmpty;
-                },
                 decoration: InputDecoration(
                   labelText: 'Barcode',
                   helperText:

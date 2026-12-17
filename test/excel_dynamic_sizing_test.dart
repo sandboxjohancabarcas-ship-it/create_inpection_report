@@ -49,7 +49,7 @@ void main() {
       });
 
       final errorId = await db.insert('error_catalog', {
-        'code': '0.13',
+        'code': '1.1',
         'description': 'Türspalt unten größer als 20 mm und Bodendichtung reicht nicht aus',
         'category': 'Türblatt',
       }, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -57,7 +57,7 @@ void main() {
       await db.insert('inspection_door_errors', {
         'inspectionDoorId': junctionId,
         'errorId': errorId,
-        'errorCode': '0.13',
+        'errorCode': '1.1',
         'quantity': 2,
       });
 
@@ -80,7 +80,7 @@ void main() {
       // Verify defect header is populated at Col 34
       final defectHeader = table.rows[2][34]?.toString() ?? '';
       expect(defectHeader.isNotEmpty, true);
-      expect(defectHeader.contains('0.13'), true);
+      expect(defectHeader.contains('1.1'), true);
 
       // Verify note wrapped at max 80 chars per line at Col 35
       final exportedNote = table.rows[3][35]?.toString() ?? '';

@@ -95,18 +95,9 @@ void main() {
       ));
       await _pumpAsync(tester);
 
-      // Try to edit clientName field and save
-      final clientField = find.widgetWithText(TextFormField, 'Original Kunde');
-      expect(clientField, findsOneWidget);
-      await tester.enterText(clientField, 'Unbefugt Geändert');
-      await tester.pump();
-
+      // Inspector mode renders read-only view and hides 'Metadaten speichern' completely
       final saveBtn = find.text('Metadaten speichern');
-      expect(saveBtn, findsOneWidget);
-      await tester.ensureVisible(saveBtn);
-      await tester.pump();
-      await tester.tap(saveBtn);
-      await _pumpAsync(tester);
+      expect(saveBtn, findsNothing);
 
       final updated = await tester
           .runAsync(() => LocalDatabaseService.getInspectionById(inspId));
@@ -114,7 +105,7 @@ void main() {
         updated!['clientName'],
         equals('Original Kunde'),
         reason:
-            'H30: EditInspectionDialog allowed Inspector to overwrite a locked (isLocked=1) inspection!',
+            'H30: EditInspectionDialog must prevent Inspector from overwriting a locked (isLocked=1) inspection!',
       );
     });
   });

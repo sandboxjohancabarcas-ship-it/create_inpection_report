@@ -207,8 +207,8 @@ void main() {
       );
       expect(importedDoorRows, isNotEmpty);
       expect(importedDoorRows.first['doorNumber'], equals('T-101'));
-      // Verify legacy lintel height was converted safely to lintelHeightInsideOver1m
-      expect(importedDoorRows.first['lintelHeightInsideOver1m'], equals(1));
+      // Legacy lintelHeightUnder1m ("under 1m") must NOT be inverted into lintelHeightInsideOver1m ("over 1m")
+      expect(importedDoorRows.first['lintelHeightInsideOver1m'], equals(0));
     });
 
     test('ErrorLogExportHelper generates structured developer text report', () async {

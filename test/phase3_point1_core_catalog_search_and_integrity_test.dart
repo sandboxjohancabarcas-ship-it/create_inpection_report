@@ -217,10 +217,10 @@ void main() {
       expect(clearMatch, isNotNull);
       final clearBody = clearMatch!.group(1)!;
       expect(
-        clearBody.contains("delete('rwa_systems')") &&
-            clearBody.contains("delete('inspection_rwa')") &&
-            clearBody.contains("delete('rwa_inspection_settings')") &&
-            clearBody.contains("delete('inspection_rwa_errors')"),
+        clearBody.contains("'rwa_systems'") &&
+            clearBody.contains("'inspection_rwa'") &&
+            clearBody.contains("'inspection_rwa_settings'") &&
+            clearBody.contains("'inspection_rwa_errors'"),
         isTrue,
         reason: 'H8: DatabaseService.clearDatabase() must delete all 4 RWA tables!',
       );

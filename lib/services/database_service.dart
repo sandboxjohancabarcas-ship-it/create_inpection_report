@@ -7590,7 +7590,7 @@ class DatabaseService {
           where: 'errorId = ? OR (errorId IS NULL AND errorCode = ?)',
           whereArgs: [oldErrorId, targetCode],
         );
-      } else if (targetId != null && targetCode.isNotEmpty) {
+      } else if (targetCode.isNotEmpty) {
         // Backfill errorId on any unlinked rows matching targetCode
         await txn.update(
           targetErrorTable,

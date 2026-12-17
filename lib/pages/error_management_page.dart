@@ -190,63 +190,12 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
   }
 
   Future<void> _openNotesInputDialog(TextEditingController controller) async {
-    final tempController = TextEditingController(text: controller.text);
-    try {
-      final result = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.edit_note, color: Colors.blue),
-              SizedBox(width: 8),
-              Text('Notizen zum Fehler'),
-            ],
-          ),
-          content: SizedBox(
-            width: MediaQuery.of(context).size.width > 600
-                ? 550
-                : MediaQuery.of(context).size.width * 0.9,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Geben Sie hier detaillierte Beobachtungen und Notizen zum Fehler ein:',
-                  style: TextStyle(fontSize: 13, color: Colors.black54),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: tempController,
-                  autofocus: true,
-                  maxLines: 8,
-                  minLines: 4,
-                  decoration: const InputDecoration(
-                    hintText:
-                        'Detaillierte Fehlerbeschreibung, Fundort, Ursache, Bemerkungen...',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Abbrechen'),
-            ),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(context, tempController.text),
-              icon: const Icon(Icons.check),
-              label: const Text('Übernehmen'),
-            ),
-          ],
-        ),
-      );
-      if (result != null) {
-        controller.text = result;
-      }
-    } finally {
-      tempController.dispose();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _ErrorNotesInputDialog(initialText: controller.text),
+    );
+    if (result != null) {
+      controller.text = result;
     }
   }
 
@@ -2704,6 +2653,82 @@ class _ErrorManagementPageState extends State<ErrorManagementPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ErrorNotesInputDialog extends StatefulWidget {
+  final String initialText;
+
+  const _ErrorNotesInputDialog({required this.initialText});
+
+  @override
+  State<_ErrorNotesInputDialog> createState() => _ErrorNotesInputDialogState();
+}
+
+class _ErrorNotesInputDialogState extends State<_ErrorNotesInputDialog> {
+  late final TextEditingController _tempController;
+
+  @override
+  void initState() {
+    super.initState();
+    _tempController = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _tempController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.edit_note, color: Colors.blue),
+          SizedBox(width: 8),
+          Text('Notizen zum Fehler'),
+        ],
+      ),
+      content: SizedBox(
+        width: MediaQuery.of(context).size.width > 600
+            ? 550
+            : MediaQuery.of(context).size.width * 0.9,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Geben Sie hier detaillierte Beobachtungen und Notizen zum Fehler ein:',
+              style: TextStyle(fontSize: 13, color: Colors.black54),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _tempController,
+              autofocus: true,
+              maxLines: 8,
+              minLines: 4,
+              decoration: const InputDecoration(
+                hintText:
+                    'Detaillierte Fehlerbeschreibung, Fundort, Ursache, Bemerkungen...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Abbrechen'),
+        ),
+        ElevatedButton.icon(
+          onPressed: () => Navigator.pop(context, _tempController.text),
+          icon: const Icon(Icons.check),
+          label: const Text('Übernehmen'),
+        ),
+      ],
     );
   }
 }

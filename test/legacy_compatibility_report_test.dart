@@ -240,7 +240,7 @@ void main() {
       expect(audit, isNotNull);
       expect(audit!.packageVersion, equals(16));
       expect(
-          audit.targetVersion, equals(DatabaseService.currentDatabaseVersion));
+          audit.targetVersion, equals(LocalDatabaseService.currentDatabaseVersion));
       expect(audit.jobNumber, equals('25-14640-AB'));
       expect(audit.defaultOrderType, equals('Wartung'));
       expect(audit.newFeatures, isNotEmpty);
@@ -254,7 +254,7 @@ void main() {
       expect(
           text,
           contains(
-              'v16 (Legacy) ➔ Ziel-Version: v${DatabaseService.currentDatabaseVersion} (Aktuell)'));
+              'v16 (Legacy) ➔ Ziel-Version: v${LocalDatabaseService.currentDatabaseVersion} (Aktuell)'));
       expect(text, contains('Auftrag: 25-14640-AB'));
       expect(text, contains('Standard-Auftragsphase: Wartung'));
       expect(text, contains('1. NEUE FUNKTIONEN DER AKTUELLEN VERSION'));

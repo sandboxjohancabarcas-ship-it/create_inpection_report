@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/excel_data_importer.dart';
 import 'package:wartungstool/services/local_database_service.dart';
@@ -37,7 +38,17 @@ void main() {
       expect(file.existsSync(), isTrue,
           reason: 'Migration test file must exist');
 
-      final result = await ExcelDataImporter.importFromFile(file);
+      var result = await ExcelDataImporter.importFromFile(file);
+      if (result.doorConflicts.isNotEmpty) {
+        for (final c in result.doorConflicts) {
+          c.resolution = c.type == DoorConflictType.newDropdownOption
+              ? DoorResolutionAction.addToMasterOptions
+              : DoorResolutionAction.acceptIncoming;
+        }
+        await DatabaseService.applyDoorConflictResolutions(
+            result.doorConflicts);
+        result = await ExcelDataImporter.importFromFile(file);
+      }
       expect(result.sheetsProcessed > 0, isTrue);
 
       final db = await DatabaseService.getDb();

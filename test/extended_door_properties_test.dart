@@ -168,8 +168,9 @@ void main() {
 
       final conflicts = DoorValidator.detectDropdownOptionConflicts(incoming);
 
-      expect(conflicts.length, 5);
+      expect(conflicts.length, 6);
       expect(conflicts.map((c) => c.fieldName), containsAll([
+        'closerType',
         'approvalNumber',
         'manufacturerNumber',
         'lockDimensions',

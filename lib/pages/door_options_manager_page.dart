@@ -213,7 +213,7 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
 
     if (result != null && result.isNotEmpty) {
       final alreadyExists = _currentOptions.any(
-        (opt) => opt.rawValue.trim().toLowerCase() == result!.trim().toLowerCase(),
+        (opt) => opt.rawValue.trim().toLowerCase() == result.trim().toLowerCase(),
       );
       if (alreadyExists) {
         if (mounted) {

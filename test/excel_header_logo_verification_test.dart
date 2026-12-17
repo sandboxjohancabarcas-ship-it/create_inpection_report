@@ -123,7 +123,7 @@ void main() {
     final sheetFile = archive.findFile('xl/worksheets/sheet1.xml');
     expect(sheetFile != null, true);
     final sheetContent = utf8.decode(sheetFile!.content as List<int>);
-    expect(sheetContent.contains('Prüfprotokol Türen'), true);
+    expect(sheetContent.contains('Prüfprotokoll Türen'), true);
     expect(sheetContent.contains('&amp;R&amp;G') || sheetContent.contains('&R&G'), true);
     expect(sheetContent.contains('<legacyDrawingHF r:id="rId1"/>'), true);
     expect(sheetContent.contains('<pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/>'), true);

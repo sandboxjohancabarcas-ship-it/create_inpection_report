@@ -423,7 +423,17 @@ void main() {
             reason: 'Test file must exist at ${legacyFile.path}');
         await DatabaseService.checkAndInitializeCatalog();
 
-        final result = await ExcelDataImporter.importFromFile(legacyFile);
+        var result = await ExcelDataImporter.importFromFile(legacyFile);
+        if (result.doorConflicts.isNotEmpty) {
+          for (final c in result.doorConflicts) {
+            c.resolution = c.type == DoorConflictType.newDropdownOption
+                ? DoorResolutionAction.addToMasterOptions
+                : DoorResolutionAction.acceptIncoming;
+          }
+          await DatabaseService.applyDoorConflictResolutions(
+              result.doorConflicts);
+          result = await ExcelDataImporter.importFromFile(legacyFile);
+        }
 
         expect(result.sheetsProcessed, greaterThanOrEqualTo(1));
         expect(result.doorsImported, greaterThan(0));
