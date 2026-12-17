@@ -10,6 +10,7 @@
   },
   "centralType": {
     "options": [
+      "---",
       "JET - FIREJET 165J",
       "Essmann TRZ Plus 2A",
       "TRZ Plus 2A",
@@ -19,7 +20,7 @@
       "MZ 2A - 1RG - 1LG",
       "EL 24 / a"
     ],
-    "default": ""
+    "default": "---"
   },
   "fireButton": {
     "options": [
@@ -48,7 +49,7 @@
       "2 Stück CO2 Zylinder",
       "je Kuppel 1 CO2 Zylinder",
       "1 Stück Linearspindelantrieb Windowdrive M2/500",
-      "1 Stück Linealspindelantrieb",
+      "1 Stück Linearspindelantrieb",
       "Kettenantrieb"
     ],
     "default": "1"
@@ -129,7 +130,7 @@
     "Beschläge",
     "Feuertaster",
     "Lüftungstaster",
-    "Rauch/wärmemelder",
+    "Rauch-/Wärmemelder",
     "Rauchabzugszentrale",
     "Notstrombatterie",
     "Anlage ausgelöst",

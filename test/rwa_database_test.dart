@@ -32,7 +32,7 @@ void main() {
     test('RWA tables and current schema version exist in DatabaseService', () async {
       final db = await DatabaseService.getDb();
       expect(DatabaseService.currentDatabaseVersion, greaterThanOrEqualTo(30));
-      expect(DatabaseService.currentDatabaseVersion, equals(32));
+      expect(DatabaseService.currentDatabaseVersion, equals(33));
 
       final tables = await db.rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table'");
@@ -202,7 +202,7 @@ void main() {
     test('LocalDatabaseService initializes current schema with RWA tables and CRUD', () async {
       final db = await LocalDatabaseService.getDb();
       expect(LocalDatabaseService.currentDatabaseVersion, greaterThanOrEqualTo(20));
-      expect(LocalDatabaseService.currentDatabaseVersion, equals(22));
+      expect(LocalDatabaseService.currentDatabaseVersion, equals(24));
 
       final tables = await db.rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table'");

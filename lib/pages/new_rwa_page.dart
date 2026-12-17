@@ -3,6 +3,7 @@ import '../models/models.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../services/rwa_options_service.dart';
+import '../utils/inspection_year_utils.dart';
 import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/editable_dropdown_field.dart';
 
@@ -51,7 +52,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
   String _damperSpec = '';
 
   bool _isLoading = true;
+  bool _isSaving = false;
+  bool _isDbReadOnly = false;
   String _projectNumber = '';
+
+  bool get _isFormReadOnly => widget.isReadOnly || _isDbReadOnly;
 
   @override
   void initState() {
@@ -64,19 +69,31 @@ class _NewRwaPageState extends State<NewRwaPage> {
     if (!mounted) return;
     final existing = widget.rwaSystem;
 
-    // Load inspection projectNumber & objectAddress if creating new
+    // Load inspection metadata & enforce DB lock regardless of caller flag
+    final insp = widget.isManagerMode
+        ? await DatabaseService.getInspectionById(widget.inspectionId)
+        : await LocalDatabaseService.getInspectionById(widget.inspectionId);
+    if (!mounted) return;
+
+    final editable = insp == null
+        ? true
+        : InspectionYearUtils.isEditable(
+            isManagerMode: widget.isManagerMode,
+            dateValue: insp['date'],
+            isLocked: insp['isLocked'],
+          );
+    _isDbReadOnly = !editable;
+
     String initialAddress = existing?.objectAddress ?? '';
     if (existing == null) {
-      final insp = widget.isManagerMode
-          ? await DatabaseService.getInspectionById(widget.inspectionId)
-          : await LocalDatabaseService.getInspectionById(widget.inspectionId);
-      if (!mounted) return;
       _projectNumber = (insp?['projectNumber'] ?? '').toString();
       if (initialAddress.isEmpty) {
         initialAddress = (insp?['objectAddress'] ?? '').toString();
       }
     } else {
-      _projectNumber = existing.projectNumber;
+      _projectNumber = existing.projectNumber.isNotEmpty
+          ? existing.projectNumber
+          : (insp?['projectNumber'] ?? '').toString();
     }
 
     final existingProv = existing?.provisionalAlias?.trim() ?? '';
@@ -203,7 +220,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
   }
 
   Future<void> _scanBarcode() async {
-    if (widget.isReadOnly) return;
+    if (_isFormReadOnly) return;
     final scanned = await BarcodeScannerDialog.show(
       context,
       title: 'RWA-Barcode scannen',
@@ -233,8 +250,36 @@ class _NewRwaPageState extends State<NewRwaPage> {
     super.dispose();
   }
 
+  Future<void> _persistCustomRwaOptions() async {
+    bool changed = false;
+    void addIfCustom(String key, String val) {
+      final clean = val.trim();
+      if (clean.isEmpty || clean == '-' || clean == '---') return;
+      if (RwaOptionsService.addOption(key, clean)) {
+        changed = true;
+      }
+    }
+
+    addIfCustom('systemType', _systemType);
+    addIfCustom('centralType', _centralType);
+    addIfCustom('fireButton', _fireButtonSpec);
+    addIfCustom('smokeDetector', _smokeDetectorSpec);
+    addIfCustom('actuator', _actuatorSpec);
+    addIfCustom('ventilationButton', _ventilationButtonSpec);
+    addIfCustom('emergencyPower', _emergencyPowerSpec);
+    addIfCustom('co2Bottles', _co2BottleSpec);
+    addIfCustom('thermalBottle', _thermalBottleSpec);
+    addIfCustom('rwaFlaps', _rwaFlapSpec);
+    addIfCustom('ventilationFlaps', _ventilationFlapSpec);
+    addIfCustom('dampers', _damperSpec);
+
+    if (changed) {
+      await RwaOptionsService.saveOptions();
+    }
+  }
+
   Future<void> _save() async {
-    if (widget.isReadOnly) return;
+    if (_isFormReadOnly || _isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
     final address = _objectAddressCtrl.text.trim();
@@ -273,68 +318,94 @@ class _NewRwaPageState extends State<NewRwaPage> {
       barcode = prov;
     }
 
+    // Validate barcode BEFORE turning on _isSaving spinner so an AlertDialog doesn't leave a spinner running
     if (!await _validateBarcodeUniqueness(barcode)) {
       return;
     }
 
-    final rwa = RwaSystem(
-      id: widget.rwaSystem?.id,
-      projectNumber: _projectNumber.isNotEmpty ? _projectNumber : 'P-RWA',
-      systemAlias: barcode.isNotEmpty ? barcode : null,
-      provisionalAlias: prov.isNotEmpty ? prov : null,
-      systemType: _systemType.isNotEmpty ? _systemType : 'elektromotorisch',
-      objectAddress: address,
-      building: building,
-      floor: floor,
-      room: room,
-      centralType: _centralType,
-      fireButtonSpec: _fireButtonSpec,
-      smokeDetectorSpec: _smokeDetectorSpec,
-      actuatorSpec: _actuatorSpec,
-      ventilationButtonSpec: _ventilationButtonSpec,
-      emergencyPowerSpec: _emergencyPowerSpec,
-      co2BottleSpec: _co2BottleSpec,
-      thermalBottleSpec: _thermalBottleSpec,
-      rwaFlapSpec: _rwaFlapSpec,
-      ventilationFlapSpec: _ventilationFlapSpec,
-      damperSpec: _damperSpec,
-      systemFunctionOK: widget.rwaSystem?.systemFunctionOK ?? true,
-      notes: notes,
-    );
+    setState(() => _isSaving = true);
+    try {
 
-    int rwaId;
-    if (widget.rwaSystem == null) {
-      if (widget.isManagerMode) {
-        rwaId = await DatabaseService.insertRwaSystem(rwa);
-        await DatabaseService.insertInspectionRwa(InspectionRwa(
-          inspectionId: widget.inspectionId,
-          rwaSystemId: rwaId,
-          status: 'InProgress',
-          notes: '',
-        ).toMap());
-      } else {
-        rwaId = await LocalDatabaseService.insertRwaSystem(rwa);
-        await LocalDatabaseService.insertInspectionRwa(InspectionRwa(
-          inspectionId: widget.inspectionId,
-          rwaSystemId: rwaId,
-          status: 'InProgress',
-          notes: '',
-        ).toMap());
-      }
-    } else {
-      rwaId = widget.rwaSystem!.id!;
-      if (widget.isManagerMode) {
-        await DatabaseService.updateRwaSystem(rwa);
-      } else {
-        await LocalDatabaseService.updateRwaSystem(rwa);
-      }
-    }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('RWA-Anlage erfolgreich gespeichert!'), backgroundColor: Colors.green),
+      final defaultSysType = RwaOptionsService.getDefault('systemType');
+      final rwa = RwaSystem(
+        id: widget.rwaSystem?.id,
+        projectNumber: _projectNumber.isNotEmpty ? _projectNumber : 'P-RWA',
+        systemAlias: barcode.isNotEmpty ? barcode : null,
+        provisionalAlias: prov.isNotEmpty ? prov : null,
+        systemType: _systemType.isNotEmpty
+            ? _systemType
+            : (defaultSysType.isNotEmpty
+                ? defaultSysType
+                : 'elektromotorisch / CO2'),
+        objectAddress: address,
+        building: building,
+        floor: floor,
+        room: room,
+        centralType: _centralType,
+        fireButtonSpec: _fireButtonSpec,
+        smokeDetectorSpec: _smokeDetectorSpec,
+        actuatorSpec: _actuatorSpec,
+        ventilationButtonSpec: _ventilationButtonSpec,
+        emergencyPowerSpec: _emergencyPowerSpec,
+        co2BottleSpec: _co2BottleSpec,
+        thermalBottleSpec: _thermalBottleSpec,
+        rwaFlapSpec: _rwaFlapSpec,
+        ventilationFlapSpec: _ventilationFlapSpec,
+        damperSpec: _damperSpec,
+        systemFunctionOK: widget.rwaSystem?.systemFunctionOK ?? true,
+        notes: notes,
       );
-      Navigator.pop(context, true);
+
+      // Persist custom dropdown options once on save (never on every keystroke)
+      await _persistCustomRwaOptions();
+
+      int rwaId;
+      if (widget.rwaSystem == null) {
+        if (widget.isManagerMode) {
+          rwaId = await DatabaseService.insertRwaSystem(rwa);
+          await DatabaseService.insertInspectionRwa(InspectionRwa(
+            inspectionId: widget.inspectionId,
+            rwaSystemId: rwaId,
+            status: 'InProgress',
+            notes: '',
+          ).toMap());
+        } else {
+          rwaId = await LocalDatabaseService.insertRwaSystem(rwa);
+          await LocalDatabaseService.insertInspectionRwa(InspectionRwa(
+            inspectionId: widget.inspectionId,
+            rwaSystemId: rwaId,
+            status: 'InProgress',
+            notes: '',
+          ).toMap());
+        }
+      } else {
+        rwaId = widget.rwaSystem!.id!;
+        if (widget.isManagerMode) {
+          await DatabaseService.updateRwaSystem(rwa);
+        } else {
+          await LocalDatabaseService.updateRwaSystem(rwa);
+        }
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('RWA-Anlage erfolgreich gespeichert!'),
+              backgroundColor: Colors.green),
+        );
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Fehler beim Speichern der RWA-Anlage: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -348,10 +419,16 @@ class _NewRwaPageState extends State<NewRwaPage> {
       appBar: AppBar(
         title: Text(widget.rwaSystem == null ? 'Neue RWA-Anlage' : 'RWA-Stammdaten bearbeiten'),
         actions: [
-          if (!widget.isReadOnly)
+          if (!_isFormReadOnly)
             IconButton(
-              icon: const Icon(Icons.check),
-              onPressed: _save,
+              icon: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check),
+              onPressed: _isSaving ? null : _save,
             ),
         ],
       ),
@@ -360,6 +437,32 @@ class _NewRwaPageState extends State<NewRwaPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_isFormReadOnly)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  border: Border.all(color: Colors.orange.shade300),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, color: Colors.orange.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Schreibgeschützt – dieser RWA-Auftrag ist gesperrt oder historisch.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.orange.shade900,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             // General Info Card
             Card(
               child: Padding(
@@ -372,7 +475,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     // Alias (Generated/Permanent Alias — Manager editable, Inspector read-only)
                     TextFormField(
                       controller: _provisionalAliasCtrl,
-                      enabled: widget.isManagerMode && !widget.isReadOnly,
+                      enabled: widget.isManagerMode && !_isFormReadOnly,
                       onChanged: (val) {
                         _isProvisionalAliasManuallyEdited =
                             val.trim().isNotEmpty;
@@ -392,15 +495,10 @@ class _NewRwaPageState extends State<NewRwaPage> {
                     // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
                     TextFormField(
                       controller: _barcodeCtrl,
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
                       maxLength: 32,
                       onChanged: (val) {
-                        if (val.trim().isEmpty) {
-                          _isBarcodeManuallyEdited = false;
-                          _onAutoAliasUpdate();
-                        } else {
-                          _isBarcodeManuallyEdited = true;
-                        }
+                        _isBarcodeManuallyEdited = val.trim().isNotEmpty;
                       },
                       decoration: InputDecoration(
                         labelText: 'Barcode',
@@ -411,18 +509,21 @@ class _NewRwaPageState extends State<NewRwaPage> {
                           icon: const Icon(Icons.qr_code_scanner,
                               color: Colors.deepPurple),
                           tooltip: 'Barcode / QR-Code scannen',
-                          onPressed: widget.isReadOnly ? null : _scanBarcode,
+                          onPressed: _isFormReadOnly ? null : _scanBarcode,
                         ),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _objectAddressCtrl,
-                      enabled: !widget.isReadOnly,
+                      enabled: widget.isManagerMode && !_isFormReadOnly,
                       onChanged: (_) => _onAutoAliasUpdate(),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Objektadresse',
-                        border: OutlineInputBorder(),
+                        helperText: !widget.isManagerMode
+                            ? 'Schreibgeschützt für Inspektor'
+                            : null,
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -431,7 +532,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                         Expanded(
                           child: TextFormField(
                             controller: _buildingCtrl,
-                            enabled: !widget.isReadOnly,
+                            enabled: !_isFormReadOnly,
                             onChanged: (_) => _onAutoAliasUpdate(),
                             decoration: const InputDecoration(labelText: 'Gebäude', border: OutlineInputBorder()),
                           ),
@@ -440,7 +541,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                         Expanded(
                           child: TextFormField(
                             controller: _floorCtrl,
-                            enabled: !widget.isReadOnly,
+                            enabled: !_isFormReadOnly,
                             onChanged: (_) => _onAutoAliasUpdate(),
                             decoration: const InputDecoration(labelText: 'Geschoss', border: OutlineInputBorder()),
                           ),
@@ -449,7 +550,7 @@ class _NewRwaPageState extends State<NewRwaPage> {
                         Expanded(
                           child: TextFormField(
                             controller: _roomCtrl,
-                            enabled: !widget.isReadOnly,
+                            enabled: !_isFormReadOnly,
                             onChanged: (_) => _onAutoAliasUpdate(),
                             decoration: const InputDecoration(labelText: 'Raum', border: OutlineInputBorder()),
                           ),
@@ -476,11 +577,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'RWA-Systemtyp',
                       currentValue: _systemType,
                       options: RwaOptionsService.getOptions('systemType'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _systemType = val);
-                        RwaOptionsService.addCustomOption('systemType', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -489,11 +590,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Zentrale Fabrikat / Typ',
                       currentValue: _centralType,
                       options: RwaOptionsService.getOptions('centralType'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _centralType = val);
-                        RwaOptionsService.addCustomOption('centralType', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -502,11 +603,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Feuertaster / Handauslöser',
                       currentValue: _fireButtonSpec,
                       options: RwaOptionsService.getOptions('fireButton'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _fireButtonSpec = val);
-                        RwaOptionsService.addCustomOption('fireButton', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -515,11 +616,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Rauch- und Wärmemelder',
                       currentValue: _smokeDetectorSpec,
                       options: RwaOptionsService.getOptions('smokeDetector'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _smokeDetectorSpec = val);
-                        RwaOptionsService.addCustomOption('smokeDetector', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -528,11 +629,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Antriebe / Öffneraggregate',
                       currentValue: _actuatorSpec,
                       options: RwaOptionsService.getOptions('actuator'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _actuatorSpec = val);
-                        RwaOptionsService.addCustomOption('actuator', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -541,11 +642,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Lüftungstaster',
                       currentValue: _ventilationButtonSpec,
                       options: RwaOptionsService.getOptions('ventilationButton'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _ventilationButtonSpec = val);
-                        RwaOptionsService.addCustomOption('ventilationButton', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -554,11 +655,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Notstromversorgung / Akkus',
                       currentValue: _emergencyPowerSpec,
                       options: RwaOptionsService.getOptions('emergencyPower'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _emergencyPowerSpec = val);
-                        RwaOptionsService.addCustomOption('emergencyPower', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -567,11 +668,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'CO2-Flaschen',
                       currentValue: _co2BottleSpec,
                       options: RwaOptionsService.getOptions('co2Bottles'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _co2BottleSpec = val);
-                        RwaOptionsService.addCustomOption('co2Bottles', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -580,11 +681,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Thermische Auslöser',
                       currentValue: _thermalBottleSpec,
                       options: RwaOptionsService.getOptions('thermalBottle'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _thermalBottleSpec = val);
-                        RwaOptionsService.addCustomOption('thermalBottle', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -593,11 +694,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'RWA-Klappen / Lamellen',
                       currentValue: _rwaFlapSpec,
                       options: RwaOptionsService.getOptions('rwaFlaps'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _rwaFlapSpec = val);
-                        RwaOptionsService.addCustomOption('rwaFlaps', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -606,11 +707,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Zuluft / Zuluftflügel',
                       currentValue: _ventilationFlapSpec,
                       options: RwaOptionsService.getOptions('ventilationFlaps'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _ventilationFlapSpec = val);
-                        RwaOptionsService.addCustomOption('ventilationFlaps', val);
                       },
                     ),
                     const SizedBox(height: 12),
@@ -619,11 +720,11 @@ class _NewRwaPageState extends State<NewRwaPage> {
                       label: 'Zuluftklappen / Nachströmung',
                       currentValue: _damperSpec,
                       options: RwaOptionsService.getOptions('dampers'),
-                      enabled: !widget.isReadOnly,
+                      enabled: !_isFormReadOnly,
+                      includeUnknownOption: false,
                       onChanged: (val) {
-                        if (widget.isReadOnly) return;
+                        if (_isFormReadOnly) return;
                         setState(() => _damperSpec = val);
-                        RwaOptionsService.addCustomOption('dampers', val);
                       },
                     ),
                   ],
@@ -638,8 +739,8 @@ class _NewRwaPageState extends State<NewRwaPage> {
                 padding: const EdgeInsets.all(16),
                 child: TextFormField(
                   controller: _notesCtrl,
-                  enabled: !widget.isReadOnly,
-                  readOnly: widget.isReadOnly,
+                  enabled: !_isFormReadOnly,
+                  readOnly: _isFormReadOnly,
                   maxLines: 3,
                   decoration: const InputDecoration(
                     labelText: 'Allgemeine Notizen / Bemerkungen',

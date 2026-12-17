@@ -4,9 +4,11 @@ import '../models/models.dart';
 import '../services/craftnote_sync_service.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
+import '../utils/error_status_helper.dart';
 import '../utils/file_export_helper.dart';
 import '../utils/inspection_year_utils.dart';
 import '../widgets/barcode_scanner_dialog.dart';
+import '../widgets/craftnote_test_mode_switch.dart';
 import 'new_rwa_page.dart';
 import 'rwa_inspection_page.dart';
 
@@ -35,8 +37,11 @@ class InspectionRwaListPage extends StatefulWidget {
 class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
   List<RwaSystem> _rwaSystems = [];
   Map<int, int> _defectCounts = {};
+  Map<int, String> _rwaStatuses = {};
   bool _isLoading = true;
+  bool _isSyncing = false;
   bool _isLocked = false;
+  bool _isExplicitlyLocked = false;
   bool _isEditable = true;
   String? _inspectionDate;
   late String _appBarTitle;
@@ -56,21 +61,15 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
     super.dispose();
   }
 
-  bool _isResolvedErrorStatus(String? status) {
-    final normalized = (status ?? '').trim().toLowerCase();
-    return normalized == 'resolved' ||
-        normalized == 'gelöst' ||
-        normalized == 'geloest' ||
-        normalized == 'behoben' ||
-        normalized == 'beholfen' ||
-        normalized == 'erledigt';
-  }
+  bool _isResolvedErrorStatus(String? status) =>
+      ErrorStatusHelper.isResolved(status);
 
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
     try {
       List<RwaSystem> systems = [];
       Map<int, int> defectCounts = {};
+      Map<int, String> rwaStatuses = {};
       Map<String, dynamic>? inspection;
 
       if (widget.isManagerMode) {
@@ -80,6 +79,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
         for (final j in junctions) {
           final rwaId = j['rwaSystemId'] as int;
           final jId = j['id'] as int;
+          rwaStatuses[rwaId] = (j['status'] ?? 'Pending').toString();
           final errs = await DatabaseService.getInspectionRwaErrors(jId);
           defectCounts[rwaId] = errs
               .where((e) => !_isResolvedErrorStatus(e.resolutionStatus))
@@ -92,6 +92,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
         for (final j in junctions) {
           final rwaId = j['rwaSystemId'] as int;
           final jId = j['id'] as int;
+          rwaStatuses[rwaId] = (j['status'] ?? 'Pending').toString();
           final errs = await LocalDatabaseService.getInspectionRwaErrors(jId);
           defectCounts[rwaId] = errs
               .where((e) => !_isResolvedErrorStatus(e.resolutionStatus))
@@ -103,10 +104,15 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
       String? inspDate;
       dynamic rawIsLocked;
       bool locked = false;
+      bool explicitlyLocked = false;
       if (inspection != null) {
         inspDate = inspection['date']?.toString();
         rawIsLocked = inspection['isLocked'];
-        locked = (rawIsLocked == 1);
+        explicitlyLocked = rawIsLocked == 1 ||
+            rawIsLocked == true ||
+            rawIsLocked?.toString().trim() == '1' ||
+            rawIsLocked?.toString().trim().toLowerCase() == 'true';
+        locked = InspectionYearUtils.isInspectionLocked(rawIsLocked, inspDate);
         final proj = (inspection['projectNumber'] ?? '').toString().trim();
         final client = (inspection['clientName'] ?? '').toString().trim();
         final jobNum = (inspection['jobNumber'] ?? '').toString().trim();
@@ -130,9 +136,11 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           _appBarTitle = updatedTitle;
           _inspectionDate = inspDate;
           _isLocked = locked;
+          _isExplicitlyLocked = explicitlyLocked;
           _isEditable = editable;
           _rwaSystems = systems;
           _defectCounts = defectCounts;
+          _rwaStatuses = rwaStatuses;
           _isLoading = false;
         });
       }
@@ -221,12 +229,29 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
 
   Future<void> _scanBarcode() async {
     final scanned = await BarcodeScannerDialog.show(context);
-    if (scanned != null && scanned.isNotEmpty) {
+    if (scanned != null && scanned.trim().isNotEmpty) {
+      final clean = scanned.trim().toLowerCase();
+      // 1. Search current inspection's RWA systems FIRST before global lookup
+      RwaSystem? localMatch;
+      for (final s in _rwaSystems) {
+        final sysAlias = (s.systemAlias ?? '').trim().toLowerCase();
+        final provAlias = (s.provisionalAlias ?? '').trim().toLowerCase();
+        if (sysAlias == clean || provAlias == clean) {
+          localMatch = s;
+          break;
+        }
+      }
+      if (localMatch != null && mounted) {
+        _openInspection(localMatch);
+        return;
+      }
+
+      // 2. Fallback to global barcode lookup (to give clear feedback if it belongs to another job)
       RwaSystem? found;
       if (widget.isManagerMode) {
-        found = await DatabaseService.findRwaSystemByBarcode(scanned);
+        found = await DatabaseService.findRwaSystemByBarcode(scanned.trim());
       } else {
-        found = await LocalDatabaseService.findRwaSystemByBarcode(scanned);
+        found = await LocalDatabaseService.findRwaSystemByBarcode(scanned.trim());
       }
 
       if (found != null && mounted) {
@@ -252,10 +277,61 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
     }
   }
 
+  Future<void> _deleteRwaSystem(RwaSystem rwa) async {
+    if (!_isEditable || rwa.id == null) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('RWA-Anlage löschen?'),
+        content: Text(
+          'Möchten Sie die RWA-Anlage "${rwa.displayAlias}" inklusive aller Prüfpunkte und Mängel aus diesem Auftrag entfernen?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Abbrechen'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Löschen'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    try {
+      if (widget.isManagerMode) {
+        await DatabaseService.deleteRwaSystem(rwa.id!);
+      } else {
+        await LocalDatabaseService.deleteRwaSystem(rwa.id!);
+      }
+      await _loadData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('RWA-Anlage "${rwa.displayAlias}" wurde gelöscht.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Fehler beim Löschen: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
   void _openInspection(RwaSystem system) async {
     final sysId = system.id;
     if (sysId == null) return;
-    final changed = await Navigator.push<bool>(
+    await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => RwaInspectionPage(
@@ -266,7 +342,8 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
         ),
       ),
     );
-    if (changed == true) {
+    // Always reload unconditionally on return (parity with Doors & Windows)
+    if (mounted) {
       _loadData();
     }
   }
@@ -327,7 +404,41 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
   }
 
   Future<void> _uploadRwaToCraftnote() async {
+    if (_isSyncing) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (!_isEditable) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Dieser RWA-Auftrag ist gesperrt oder historisch und kann nicht erneut an Craftnote gesendet werden.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    if (_rwaSystems.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Keine RWA-Anlagen in diesem Auftrag vorhanden.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    // Confirm unprocessed RWA systems before exporting (Door Audit guardrail parity)
+    final proceed = await FileExportHelper.confirmUnprocessedDoors(
+      context: context,
+      doors: _rwaSystems,
+      statuses: _rwaStatuses,
+      actionName: 'Craftnote-Export',
+      assetPluralLabel: 'RWA-Anlagen',
+      assetSingularLabel: 'RWA-Anlage',
+    );
+    if (!proceed || !mounted) return;
+
+    setState(() => _isSyncing = true);
     try {
       messenger.showSnackBar(
         const SnackBar(
@@ -369,6 +480,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           ],
         ),
       );
+      await _loadData();
     } catch (e) {
       if (mounted) {
         messenger.showSnackBar(
@@ -378,6 +490,8 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isSyncing = false);
     }
   }
 
@@ -412,15 +526,24 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
               onPressed: _toggleInspectionLock,
             ),
           if (!widget.isManagerMode) ...[
+            const CraftnoteTestModeSwitch(compact: true),
             IconButton(
               icon: const Icon(Icons.save_alt),
               tooltip: 'Ergebnis-Paket (.db) exportieren',
-              onPressed: _exportRwaJobPackage,
+              onPressed: _isSyncing ? null : _exportRwaJobPackage,
             ),
             IconButton(
-              icon: const Icon(Icons.cloud_upload, color: Colors.blue),
+              icon: _isSyncing
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_upload, color: Colors.blue),
               tooltip: 'Ergebnis an Craftnote senden',
-              onPressed: _uploadRwaToCraftnote,
+              onPressed: (_isSyncing || !_isEditable)
+                  ? null
+                  : _uploadRwaToCraftnote,
             ),
           ],
           IconButton(
@@ -455,7 +578,7 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _isLocked
+                      _isExplicitlyLocked
                           ? 'Dieser RWA-Auftrag ist gesperrt (Schreibschutz aktiv).'
                           : 'Historischer RWA-Auftrag ($_inspectionDate) – nur Lesezugriff.',
                       style: TextStyle(
@@ -592,13 +715,17 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
                                 children: [
                                   if (hasDefects)
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
                                       decoration: BoxDecoration(
                                         color: Colors.red.shade100,
-                                        borderRadius: BorderRadius.circular(12),
+                                        borderRadius:
+                                            BorderRadius.circular(12),
                                       ),
                                       child: Text(
-                                        '$defectCount Mängel',
+                                        defectCount > 0
+                                            ? '$defectCount Mängel'
+                                            : 'Mangel',
                                         style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.bold,
@@ -607,8 +734,16 @@ class _InspectionRwaListPageState extends State<InspectionRwaListPage> {
                                       ),
                                     )
                                   else
-                                    const Icon(Icons.check_circle, color: Colors.green),
-                                  const SizedBox(width: 8),
+                                    const Icon(Icons.check_circle,
+                                        color: Colors.green),
+                                  if (_isEditable && rwa.id != null)
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline,
+                                          color: Colors.red, size: 20),
+                                      tooltip: 'RWA-Anlage löschen',
+                                      onPressed: () => _deleteRwaSystem(rwa),
+                                    ),
+                                  const SizedBox(width: 4),
                                   const Icon(Icons.chevron_right),
                                 ],
                               ),

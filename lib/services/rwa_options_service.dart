@@ -10,6 +10,8 @@ class RwaOptionsService {
   static Map<String, dynamic> _options = {};
   static bool _loaded = false;
   static bool _isTestMode = false;
+  static Future<void>? _loadFuture;
+  static Future<void> _saveQueue = Future.value();
 
   static final Map<String, dynamic> _defaultFallbackOptions = {
     "systemType": {
@@ -23,6 +25,7 @@ class RwaOptionsService {
     },
     "centralType": {
       "options": [
+        "---",
         "JET - FIREJET 165J",
         "Essmann TRZ Plus 2A",
         "TRZ Plus 2A",
@@ -32,7 +35,7 @@ class RwaOptionsService {
         "MZ 2A - 1RG - 1LG",
         "EL 24 / a"
       ],
-      "default": ""
+      "default": "---"
     },
     "fireButton": {
       "options": [
@@ -61,7 +64,7 @@ class RwaOptionsService {
         "2 Stück CO2 Zylinder",
         "je Kuppel 1 CO2 Zylinder",
         "1 Stück Linearspindelantrieb Windowdrive M2/500",
-        "1 Stück Linealspindelantrieb",
+        "1 Stück Linearspindelantrieb",
         "Kettenantrieb"
       ],
       "default": "1"
@@ -142,7 +145,7 @@ class RwaOptionsService {
       "Beschläge",
       "Feuertaster",
       "Lüftungstaster",
-      "Rauch/wärmemelder",
+      "Rauch-/Wärmemelder",
       "Rauchabzugszentrale",
       "Notstrombatterie",
       "Anlage ausgelöst",
@@ -178,6 +181,19 @@ class RwaOptionsService {
   /// Loads options from dynamic temp file (in debug mode), external JSON file, or falls back to defaults.
   static Future<void> load() async {
     if (_isTestMode) return;
+    if (_loadFuture != null) {
+      await _loadFuture;
+      return;
+    }
+    _loadFuture = _loadInternal();
+    try {
+      await _loadFuture;
+    } finally {
+      _loadFuture = null;
+    }
+  }
+
+  static Future<void> _loadInternal() async {
     try {
       final dbPath = await getDatabasesPath();
       final externalDir = Directory(join(dirname(dbPath), 'WartungsTool'));
@@ -261,6 +277,7 @@ class RwaOptionsService {
   /// Sets test mode with custom mock options.
   static void setTestMode(bool enabled, [Map<String, dynamic>? customOptions]) {
     _isTestMode = enabled;
+    _loadFuture = null;
     if (enabled) {
       _options = customOptions != null
           ? _deepCopyOptions(customOptions)
@@ -317,9 +334,10 @@ class RwaOptionsService {
   }
 
   /// Adds a new option value to the list for a given property key if it doesn't already exist.
-  static void addOption(String key, String value) {
+  /// Returns true if added, false if empty/placeholder or duplicate.
+  static bool addOption(String key, String value) {
     final val = value.trim();
-    if (val.isEmpty) return;
+    if (val.isEmpty || val == '-') return false;
 
     if (!_loaded || _options.isEmpty) {
       _options = _deepCopyOptions(_defaultFallbackOptions);
@@ -331,7 +349,7 @@ class RwaOptionsService {
         "options": <String>[val],
         "default": val,
       };
-      return;
+      return true;
     }
 
     final entry = _options[key];
@@ -342,14 +360,17 @@ class RwaOptionsService {
       if (!exists) {
         currentList.add(val);
         entry['options'] = currentList;
+        return true;
       }
     } else if (entry is List) {
       final exists = entry
           .any((e) => e.toString().trim().toLowerCase() == val.toLowerCase());
       if (!exists) {
         entry.add(val);
+        return true;
       }
     }
+    return false;
   }
 
   /// Updates/renames an existing option value for a given property key.
@@ -370,6 +391,11 @@ class RwaOptionsService {
         }
       }
       if (index != -1) {
+        // Prevent duplicate rename collision with another existing option
+        final duplicate = currentList.asMap().entries.any((e) =>
+            e.key != index &&
+            e.value.toString().trim().toLowerCase() == newVal.toLowerCase());
+        if (duplicate) return false;
         currentList[index] = newVal;
         entry['options'] = currentList;
         if (entry['default']?.toString().trim().toLowerCase() ==
@@ -381,6 +407,10 @@ class RwaOptionsService {
     } else if (entry is List) {
       for (int i = 0; i < entry.length; i++) {
         if (entry[i].toString().trim().toLowerCase() == oldVal.toLowerCase()) {
+          final duplicate = entry.asMap().entries.any((e) =>
+              e.key != i &&
+              e.value.toString().trim().toLowerCase() == newVal.toLowerCase());
+          if (duplicate) return false;
           entry[i] = newVal;
           return true;
         }
@@ -390,21 +420,29 @@ class RwaOptionsService {
   }
 
   /// Removes an option value from a given property key.
+  /// Protects the '---' placeholder and refuses to delete the last remaining option.
   static bool removeOption(String key, String value) {
     final val = value.trim();
-    if (val.isEmpty || !_options.containsKey(key)) return false;
+    if (val.isEmpty || val == '---' || !_options.containsKey(key)) return false;
 
     final entry = _options[key];
     if (entry is Map && entry['options'] is List) {
       final List<dynamic> currentList = List.from(entry['options'] as List);
+      if (currentList.length <= 1) return false;
       final beforeLength = currentList.length;
       currentList.removeWhere(
           (e) => e.toString().trim().toLowerCase() == val.toLowerCase());
+      if (currentList.isEmpty) return false;
       if (currentList.length < beforeLength) {
         entry['options'] = currentList;
+        if (entry['default']?.toString().trim().toLowerCase() ==
+            val.toLowerCase()) {
+          entry['default'] = currentList.first.toString();
+        }
         return true;
       }
     } else if (entry is List) {
+      if (entry.length <= 1) return false;
       final beforeLength = entry.length;
       entry.removeWhere(
           (e) => e.toString().trim().toLowerCase() == val.toLowerCase());
@@ -416,31 +454,34 @@ class RwaOptionsService {
   /// Adds a custom option to a field and persists it.
   static Future<void> addCustomOption(String fieldName, String value) async {
     final cleanValue = value.trim();
-    if (cleanValue.isEmpty) return;
+    if (cleanValue.isEmpty || cleanValue == '-' || cleanValue == '---') return;
 
-    final before = getOptions(fieldName).length;
-    addOption(fieldName, cleanValue);
-    if (getOptions(fieldName).length != before) {
+    if (addOption(fieldName, cleanValue)) {
       await saveOptions();
     }
   }
 
-  /// Saves the current options map to disk.
+  /// Saves the current options map to disk (serialized through a write queue to avoid concurrent races).
   static Future<void> saveOptions() async {
     if (_isTestMode) return;
-    try {
-      final dbPath = await getDatabasesPath();
-      final externalDir = Directory(join(dirname(dbPath), 'WartungsTool'));
-      if (!await externalDir.exists()) {
-        await externalDir.create(recursive: true);
-      }
+    final snapshot = const JsonEncoder.withIndent('  ').convert(_options);
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        final dbPath = await getDatabasesPath();
+        final externalDir = Directory(join(dirname(dbPath), 'WartungsTool'));
+        if (!await externalDir.exists()) {
+          await externalDir.create(recursive: true);
+        }
 
-      final fileName = kDebugMode ? 'temp_rwa_properties.json' : 'rwa_options.json';
-      final file = File(join(externalDir.path, fileName));
-      await file.writeAsString(const JsonEncoder.withIndent('  ').convert(_options));
-    } catch (e) {
-      debugPrint('[RwaOptions] Error saving options: $e');
-    }
+        final fileName =
+            kDebugMode ? 'temp_rwa_properties.json' : 'rwa_options.json';
+        final file = File(join(externalDir.path, fileName));
+        await file.writeAsString(snapshot);
+      } catch (e) {
+        debugPrint('[RwaOptions] Error saving options: $e');
+      }
+    });
+    await _saveQueue;
   }
 
   /// Resets options to defaults.

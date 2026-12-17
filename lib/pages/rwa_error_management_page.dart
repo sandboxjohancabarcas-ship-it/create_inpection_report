@@ -10,6 +10,8 @@ import '../services/local_database_service.dart';
 import '../services/photo_export_service.dart';
 import '../services/rwa_options_service.dart';
 import '../utils/error_status_helper.dart';
+import '../utils/inspection_year_utils.dart';
+import '../utils/photo_name_helper.dart';
 import '../widgets/full_screen_photo_viewer.dart';
 
 class RwaErrorManagementPage extends StatefulWidget {
@@ -41,7 +43,10 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
   List<ErrorCatalog> _catalog = [];
   bool _isLoading = true;
   bool _hasChanges = false;
+  bool _isDbReadOnly = false;
   final ImagePicker _picker = ImagePicker();
+
+  bool get _isEffectiveReadOnly => widget.isReadOnly || _isDbReadOnly;
 
   static const List<String> _normalizedSeverities = [
     'low',
@@ -50,27 +55,8 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
     'critical',
   ];
 
-  static String _normalizeSeverity(String? raw) {
-    final lower = (raw ?? '').trim().toLowerCase();
-    switch (lower) {
-      case 'minor':
-      case 'low':
-      case 'niedrig':
-        return 'low';
-      case 'major':
-      case 'medium':
-      case 'mittel':
-        return 'medium';
-      case 'high':
-      case 'hoch':
-        return 'high';
-      case 'critical':
-      case 'kritisch':
-        return 'critical';
-      default:
-        return 'medium';
-    }
-  }
+  static String _normalizeSeverity(String? raw) =>
+      ErrorStatusHelper.normalizeSeverity(raw);
 
   static String _severityLabel(String severity) {
     switch (_normalizeSeverity(severity)) {
@@ -86,10 +72,8 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
     }
   }
 
-  static bool _isResolved(String status) {
-    final s = status.trim().toLowerCase();
-    return s == 'resolved' || s == 'behoben' || s == 'gelöst';
-  }
+  static bool _isResolved(String status) =>
+      ErrorStatusHelper.isResolved(status);
 
   @override
   void initState() {
@@ -186,7 +170,10 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
     try {
+      await RwaOptionsService.ensureLoaded();
+      Map<String, dynamic>? insp;
       if (widget.isManagerMode) {
+        insp = await DatabaseService.getInspectionById(widget.inspectionId);
         _catalog = await DatabaseService.getAllErrorCatalog(assetType: 'rwa');
         if (_catalog.isEmpty) {
           await DatabaseService.checkAndInitializeRwaCatalog();
@@ -195,6 +182,7 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
         _errors =
             await DatabaseService.getInspectionRwaErrors(widget.inspectionRwaId);
       } else {
+        insp = await LocalDatabaseService.getInspectionById(widget.inspectionId);
         _catalog =
             await LocalDatabaseService.getAllErrorCatalog(assetType: 'rwa');
         if (_catalog.isEmpty) {
@@ -204,6 +192,14 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
         }
         _errors = await LocalDatabaseService.getInspectionRwaErrors(
             widget.inspectionRwaId);
+      }
+
+      if (insp != null) {
+        _isDbReadOnly = !InspectionYearUtils.isEditable(
+          isManagerMode: widget.isManagerMode,
+          dateValue: insp['date'],
+          isLocked: insp['isLocked'],
+        );
       }
 
       if (mounted) {
@@ -223,7 +219,7 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
   }
 
   Future<void> _toggleResolutionStatus(InspectionRwaError err) async {
-    if (widget.isReadOnly) return;
+    if (_isEffectiveReadOnly) return;
     final nextStatus = _isResolved(err.resolutionStatus) ? 'Open' : 'Resolved';
     final updated = err.copyWith(resolutionStatus: nextStatus);
     if (widget.isManagerMode) {
@@ -237,7 +233,9 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
 
   Future<void> _showAddOrEditErrorDialog(
       {InspectionRwaError? existingError}) async {
-    if (widget.isReadOnly) return;
+    if (_isEffectiveReadOnly) return;
+    await RwaOptionsService.ensureLoaded();
+    if (!mounted) return;
     final availableSettings = RwaOptionsService.einrichtungSettings;
     String selectedSetting = existingError?.settingName ??
         (widget.initialSettingName.isNotEmpty
@@ -262,410 +260,456 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
         PhotoExportService.splitAttachmentEntries(existingError?.attachments ?? '')
             .toList();
 
-    Future<void> pickPhoto(
-        ImageSource source, StateSetter setDialogState) async {
-      try {
-        final picked = await _picker.pickImage(
-          source: source,
-          maxWidth: 1280,
-          imageQuality: 80,
-        );
-        if (picked != null) {
-          final bytes = await picked.readAsBytes();
-          final b64 = base64Encode(bytes);
-          setDialogState(() {
-            dialogPhotos.add(b64);
-          });
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Foto konnte nicht geladen werden: $e')),
+    try {
+      Future<void> pickPhoto(
+          BuildContext dialogCtx,
+          ImageSource source,
+          StateSetter setDialogState) async {
+        try {
+          final picked = await _picker.pickImage(
+            source: source,
+            maxWidth: 1280,
+            imageQuality: 80,
           );
+          if (picked != null) {
+            final bytes = await picked.readAsBytes();
+            final b64 = base64Encode(bytes);
+            if (dialogCtx.mounted) {
+              setDialogState(() {
+                dialogPhotos.add(b64);
+              });
+            }
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Foto konnte nicht geladen werden: $e')),
+            );
+          }
         }
       }
-    }
 
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: Text(existingError == null
-                  ? 'Neuen Mangel erfassen'
-                  : 'Mangel bearbeiten'),
-              content: SingleChildScrollView(
-                child: SizedBox(
-                  width: 480,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Setting selector
-                      DropdownButtonFormField<String>(
-                        initialValue: availableSettings.contains(selectedSetting)
-                            ? selectedSetting
-                            : availableSettings.first,
-                        decoration: const InputDecoration(
-                            labelText: 'Einrichtung / Bauteil'),
-                        items: availableSettings.map((s) {
-                          return DropdownMenuItem(value: s, child: Text(s));
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setDialogState(() {
-                              selectedSetting = val;
-                              if (newCatController.text.trim().isEmpty) {
-                                newCatController.text = val;
-                              }
-                            });
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Toggle to propose/create a new RWA catalog entry
-                      if (existingError == null)
-                        SwitchListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            widget.isManagerMode
-                                ? 'Neuen RWA-Katalogfehler anlegen'
-                                : 'Neuen RWA-Fehler für Katalog vorschlagen',
-                            style: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            widget.isManagerMode
-                                ? 'Wird direkt im RWA-Katalog freigegeben'
-                                : 'Wird als Vorschlag (Pending) zur Freigabe eingereicht',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          value: createNewCatalogProposal,
-                          onChanged: (val) {
-                            setDialogState(() {
-                              createNewCatalogProposal = val;
-                              if (val && newCatController.text.trim().isEmpty) {
-                                newCatController.text = selectedSetting;
-                              }
-                            });
-                          },
-                        ),
-
-                      if (!createNewCatalogProposal) ...[
-                        // Error catalog code selector
+      final result = await showDialog<bool>(
+        context: context,
+        builder: (ctx) {
+          return StatefulBuilder(
+            builder: (dialogCtx, setDialogState) {
+              return AlertDialog(
+                title: Text(existingError == null
+                    ? 'Neuen Mangel erfassen'
+                    : 'Mangel bearbeiten'),
+                content: SingleChildScrollView(
+                  child: SizedBox(
+                    width: 480,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Setting selector
                         DropdownButtonFormField<String>(
-                          initialValue: selectedCatalogItem?.code,
+                          initialValue:
+                              availableSettings.contains(selectedSetting)
+                                  ? selectedSetting
+                                  : availableSettings.first,
                           decoration: const InputDecoration(
-                              labelText: 'Katalog-Fehler (Code / Beschreibung)'),
-                          isExpanded: true,
-                          items: _catalog.map((c) {
-                            return DropdownMenuItem<String>(
-                              value: c.code,
-                              child: Text(
-                                '${c.code} - ${c.description}',
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            );
+                              labelText: 'Einrichtung / Bauteil'),
+                          items: availableSettings.map((s) {
+                            return DropdownMenuItem(value: s, child: Text(s));
                           }).toList(),
-                          onChanged: (codeVal) {
-                            setDialogState(() {
-                              selectedCatalogItem = _catalog
-                                  .where((c) => c.code == codeVal)
-                                  .firstOrNull;
-                              if (selectedCatalogItem != null &&
-                                  notesController.text.isEmpty) {
-                                notesController.text =
-                                    selectedCatalogItem!.description;
-                              }
-                            });
+                          onChanged: (val) {
+                            if (val != null) {
+                              setDialogState(() {
+                                selectedSetting = val;
+                                if (newCatController.text.trim().isEmpty) {
+                                  newCatController.text = val;
+                                }
+                              });
+                            }
                           },
                         ),
-                      ] else ...[
-                        TextField(
-                          controller: newCodeController,
-                          decoration: const InputDecoration(
-                            labelText: 'Fehlercode (optional, sonst automatisch)',
-                            hintText: 'z. B. RWA-FT-099',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: newCatController,
-                          decoration: const InputDecoration(
-                            labelText: 'Kategorie',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: newDescController,
-                          decoration: const InputDecoration(
-                            labelText: 'Katalog-Beschreibung *',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
+                        const SizedBox(height: 12),
 
-                      // Severity (normalized: low, medium, high, critical)
-                      DropdownButtonFormField<String>(
-                        initialValue: selectedSeverity,
-                        decoration:
-                            const InputDecoration(labelText: 'Schweregrad'),
-                        items: _normalizedSeverities.map((sev) {
-                          return DropdownMenuItem(
-                            value: sev,
-                            child: Text(_severityLabel(sev)),
-                          );
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setDialogState(() => selectedSeverity = val);
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Notes / Description (single TextField when proposal toggle is OFF)
-                      TextField(
-                        controller: notesController,
-                        maxLines: 3,
-                        decoration: const InputDecoration(
-                          labelText: 'Beschreibung / Feststellung',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Defect photo attachments
-                      Row(
-                        children: [
-                          Text(
-                            'Fotos (${dialogPhotos.length})',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 13),
-                          ),
-                          const Spacer(),
-                          TextButton.icon(
-                            icon: const Icon(Icons.camera_alt, size: 18),
-                            label: const Text('Kamera'),
-                            onPressed: () =>
-                                pickPhoto(ImageSource.camera, setDialogState),
-                          ),
-                          TextButton.icon(
-                            icon: const Icon(Icons.photo_library, size: 18),
-                            label: const Text('Galerie'),
-                            onPressed: () =>
-                                pickPhoto(ImageSource.gallery, setDialogState),
-                          ),
-                        ],
-                      ),
-                      if (dialogPhotos.isNotEmpty)
-                        SizedBox(
-                          height: 72,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: dialogPhotos.length,
-                            separatorBuilder: (_, __) =>
-                                const SizedBox(width: 8),
-                            itemBuilder: (_, idx) {
-                              final raw = dialogPhotos[idx];
-                              Uint8List? bytes;
-                              try {
-                                final clean = raw.contains(',')
-                                    ? raw.split(',').last.trim()
-                                    : raw.trim();
-                                bytes = base64Decode(clean);
-                              } catch (_) {}
-                              return Stack(
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: bytes != null
-                                        ? Image.memory(
-                                            bytes,
-                                            width: 68,
-                                            height: 68,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : Container(
-                                            width: 68,
-                                            height: 68,
-                                            color: Colors.grey.shade200,
-                                            child: const Icon(Icons.image),
-                                          ),
-                                  ),
-                                  Positioned(
-                                    top: 0,
-                                    right: 0,
-                                    child: InkWell(
-                                      onTap: () => setDialogState(
-                                          () => dialogPhotos.removeAt(idx)),
-                                      child: Container(
-                                        decoration: const BoxDecoration(
-                                          color: Colors.black54,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        padding: const EdgeInsets.all(2),
-                                        child: const Icon(Icons.close,
-                                            size: 14, color: Colors.white),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              );
+                        // Toggle to propose/create a new RWA catalog entry
+                        if (existingError == null)
+                          SwitchListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              widget.isManagerMode
+                                  ? 'Neuen RWA-Katalogfehler anlegen'
+                                  : 'Neuen RWA-Fehler für Katalog vorschlagen',
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              widget.isManagerMode
+                                  ? 'Wird direkt im RWA-Katalog freigegeben'
+                                  : 'Wird als Vorschlag (Pending) zur Freigabe eingereicht',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            value: createNewCatalogProposal,
+                            onChanged: (val) {
+                              setDialogState(() {
+                                createNewCatalogProposal = val;
+                                if (val &&
+                                    newCatController.text.trim().isEmpty) {
+                                  newCatController.text = selectedSetting;
+                                }
+                              });
                             },
                           ),
+
+                        if (!createNewCatalogProposal) ...[
+                          // Error catalog code selector
+                          DropdownButtonFormField<String>(
+                            initialValue: selectedCatalogItem?.code,
+                            decoration: const InputDecoration(
+                                labelText:
+                                    'Katalog-Fehler (Code / Beschreibung)'),
+                            isExpanded: true,
+                            items: _catalog.map((c) {
+                              return DropdownMenuItem<String>(
+                                value: c.code,
+                                child: Text(
+                                  '${c.code} - ${c.description}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: (codeVal) {
+                              setDialogState(() {
+                                selectedCatalogItem = _catalog
+                                    .where((c) => c.code == codeVal)
+                                    .firstOrNull;
+                                if (selectedCatalogItem != null &&
+                                    notesController.text.isEmpty) {
+                                  notesController.text =
+                                      selectedCatalogItem!.description;
+                                }
+                              });
+                            },
+                          ),
+                        ] else ...[
+                          TextField(
+                            controller: newCodeController,
+                            decoration: const InputDecoration(
+                              labelText:
+                                  'Fehlercode (optional, sonst automatisch)',
+                              hintText: 'z. B. RWA-FT-099',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: newCatController,
+                            decoration: const InputDecoration(
+                              labelText: 'Kategorie',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: newDescController,
+                            decoration: const InputDecoration(
+                              labelText: 'Katalog-Beschreibung *',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+
+                        // Severity (normalized: low, medium, high, critical)
+                        DropdownButtonFormField<String>(
+                          initialValue: selectedSeverity,
+                          decoration:
+                              const InputDecoration(labelText: 'Schweregrad'),
+                          items: _normalizedSeverities.map((sev) {
+                            return DropdownMenuItem(
+                              value: sev,
+                              child: Text(_severityLabel(sev)),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setDialogState(() => selectedSeverity = val);
+                            }
+                          },
                         ),
-                    ],
+                        const SizedBox(height: 12),
+
+                        // Notes / Description (single TextField when proposal toggle is OFF)
+                        TextField(
+                          controller: notesController,
+                          maxLines: 3,
+                          decoration: const InputDecoration(
+                            labelText: 'Beschreibung / Feststellung',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Defect photo attachments
+                        Row(
+                          children: [
+                            Text(
+                              'Fotos (${dialogPhotos.length})',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w600, fontSize: 13),
+                            ),
+                            const Spacer(),
+                            TextButton.icon(
+                              icon: const Icon(Icons.camera_alt, size: 18),
+                              label: const Text('Kamera'),
+                              onPressed: () => pickPhoto(
+                                  dialogCtx, ImageSource.camera, setDialogState),
+                            ),
+                            TextButton.icon(
+                              icon: const Icon(Icons.photo_library, size: 18),
+                              label: const Text('Galerie'),
+                              onPressed: () => pickPhoto(dialogCtx,
+                                  ImageSource.gallery, setDialogState),
+                            ),
+                          ],
+                        ),
+                        if (dialogPhotos.isNotEmpty)
+                          SizedBox(
+                            height: 72,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: dialogPhotos.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (_, idx) {
+                                final raw = dialogPhotos[idx];
+                                final bytes = ErrorStatusHelper
+                                    .tryDecodePhotoBase64(raw);
+                                return Stack(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: bytes != null
+                                          ? Image.memory(
+                                              bytes,
+                                              width: 68,
+                                              height: 68,
+                                              fit: BoxFit.cover,
+                                            )
+                                          : Container(
+                                              width: 68,
+                                              height: 68,
+                                              color: Colors.grey.shade200,
+                                              child: const Icon(Icons.image),
+                                            ),
+                                    ),
+                                    Positioned(
+                                      top: 0,
+                                      right: 0,
+                                      child: InkWell(
+                                        onTap: () => setDialogState(
+                                            () => dialogPhotos.removeAt(idx)),
+                                        child: Container(
+                                          decoration: const BoxDecoration(
+                                            color: Colors.black54,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          padding: const EdgeInsets.all(2),
+                                          child: const Icon(Icons.close,
+                                              size: 14, color: Colors.white),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Abbrechen'),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    if (createNewCatalogProposal) {
-                      if (newDescController.text.trim().isEmpty &&
-                          notesController.text.trim().isEmpty) {
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Abbrechen'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () {
+                      if (createNewCatalogProposal) {
+                        if (newDescController.text.trim().isEmpty &&
+                            notesController.text.trim().isEmpty) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Bitte eine Beschreibung für den neuen RWA-Fehler eingeben.')),
+                          );
+                          return;
+                        }
+                        final requestedCode = newCodeController.text.trim();
+                        if (requestedCode.isNotEmpty &&
+                            _catalog.any((c) =>
+                                c.code.trim().toLowerCase() ==
+                                requestedCode.toLowerCase())) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                  'Fehlercode "$requestedCode" existiert bereits im RWA-Katalog. Bitte anderen Code wählen.'),
+                              backgroundColor: Colors.orange,
+                            ),
+                          );
+                          return;
+                        }
+                      } else if (notesController.text.trim().isEmpty &&
+                          selectedCatalogItem == null) {
                         ScaffoldMessenger.of(ctx).showSnackBar(
                           const SnackBar(
                               content: Text(
-                                  'Bitte eine Beschreibung für den neuen RWA-Fehler eingeben.')),
+                                  'Bitte eine Beschreibung oder einen Katalogfehler wählen.')),
                         );
                         return;
                       }
-                    } else if (notesController.text.trim().isEmpty &&
-                        selectedCatalogItem == null) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(
-                            content: Text(
-                                'Bitte eine Beschreibung oder einen Katalogfehler wählen.')),
-                      );
-                      return;
-                    }
-                    Navigator.pop(ctx, true);
-                  },
-                  child: const Text('Speichern'),
+                      Navigator.pop(ctx, true);
+                    },
+                    child: const Text('Speichern'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+
+      if (result == true) {
+        String code;
+        int? linkedErrorId;
+        String desc;
+
+        if (createNewCatalogProposal && existingError == null) {
+          final proposalDesc = newDescController.text.trim().isNotEmpty
+              ? newDescController.text.trim()
+              : notesController.text.trim();
+          final proposalCat = newCatController.text.trim().isNotEmpty
+              ? newCatController.text.trim()
+              : selectedSetting;
+          code = newCodeController.text.trim();
+          if (code.isEmpty) {
+            final basePrefix = widget.isManagerMode ? 'RWA-CUST-' : 'REQ-RWA-';
+            var candidate =
+                '$basePrefix${DateTime.now().millisecondsSinceEpoch}';
+            while (_catalog.any(
+                (c) => c.code.trim().toLowerCase() == candidate.toLowerCase())) {
+              candidate = '${candidate}_1';
+            }
+            code = candidate;
+          }
+
+          final newCatItem = ErrorCatalog(
+            code: code,
+            description: proposalDesc,
+            category: proposalCat,
+            severity: selectedSeverity,
+            status: widget.isManagerMode ? 'Approved' : 'Pending',
+            assetType: 'rwa',
+            requestedBy: widget.isManagerMode ? 'Manager' : 'Inspector',
+            requestDate: DateTime.now(),
+            sourceInspectionRwaId: widget.inspectionRwaId,
+          );
+          try {
+            linkedErrorId = widget.isManagerMode
+                ? await DatabaseService.insertErrorCatalog(newCatItem)
+                : await LocalDatabaseService.insertErrorCatalog(newCatItem);
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Katalogfehler konnte nicht angelegt werden: $e'),
+                  backgroundColor: Colors.red,
                 ),
-              ],
-            );
-          },
-        );
-      },
-    );
+              );
+            }
+            return;
+          }
 
-    if (result == true) {
-      String code;
-      int? linkedErrorId;
-      String desc;
-
-      if (createNewCatalogProposal && existingError == null) {
-        final proposalDesc = newDescController.text.trim().isNotEmpty
-            ? newDescController.text.trim()
-            : notesController.text.trim();
-        final proposalCat = newCatController.text.trim().isNotEmpty
-            ? newCatController.text.trim()
-            : selectedSetting;
-        code = newCodeController.text.trim().isNotEmpty
-            ? newCodeController.text.trim()
-            : (widget.isManagerMode
-                ? 'RWA-${DateTime.now().millisecondsSinceEpoch % 100000}'
-                : 'REQ-RWA-${DateTime.now().millisecondsSinceEpoch}');
-
-        final newCatItem = ErrorCatalog(
-          code: code,
-          description: proposalDesc,
-          category: proposalCat,
-          severity: selectedSeverity,
-          status: widget.isManagerMode ? 'Approved' : 'Pending',
-          assetType: 'rwa',
-          requestedBy: widget.isManagerMode ? 'Manager' : 'Inspector',
-          requestDate: DateTime.now(),
-          sourceInspectionRwaId: widget.inspectionRwaId,
-        );
-        linkedErrorId = widget.isManagerMode
-            ? await DatabaseService.insertErrorCatalog(newCatItem)
-            : await LocalDatabaseService.insertErrorCatalog(newCatItem);
-
-        desc = notesController.text.trim().isNotEmpty
-            ? notesController.text.trim()
-            : proposalDesc;
-      } else {
-        if (selectedCatalogItem != null) {
-          code = selectedCatalogItem!.code;
-          linkedErrorId = selectedCatalogItem!.errorId;
-        } else if (existingError != null) {
-          code = existingError.errorCode.isNotEmpty
-              ? existingError.errorCode
-              : 'RWA-GEN-001';
-          linkedErrorId = existingError.errorId;
+          desc = notesController.text.trim().isNotEmpty
+              ? notesController.text.trim()
+              : proposalDesc;
         } else {
-          code = 'RWA-GEN-001';
-          linkedErrorId = null;
+          if (selectedCatalogItem != null) {
+            code = selectedCatalogItem!.code;
+            linkedErrorId = selectedCatalogItem!.errorId;
+          } else if (existingError != null) {
+            code = existingError.errorCode.isNotEmpty
+                ? existingError.errorCode
+                : 'RWA-GEN-001';
+            linkedErrorId = existingError.errorId;
+          } else {
+            code = 'RWA-GEN-001';
+            linkedErrorId = _catalog
+                .where((c) => c.code == 'RWA-GEN-001')
+                .firstOrNull
+                ?.errorId;
+          }
+          desc = notesController.text.trim().isNotEmpty
+              ? notesController.text.trim()
+              : (selectedCatalogItem?.description ??
+                  (existingError?.notes.isNotEmpty == true
+                      ? existingError!.notes
+                      : 'Mangel festgestellt'));
         }
-        desc = notesController.text.trim().isNotEmpty
-            ? notesController.text.trim()
-            : (selectedCatalogItem?.description ??
-                (existingError?.notes.isNotEmpty == true
-                    ? existingError!.notes
-                    : 'Mangel festgestellt'));
+
+        final attachmentsStr = dialogPhotos.join(',');
+
+        if (existingError == null) {
+          final newError = InspectionRwaError(
+            inspectionRwaId: widget.inspectionRwaId,
+            settingName: selectedSetting,
+            errorId: linkedErrorId,
+            errorCode: code,
+            quantity: 1,
+            severity: selectedSeverity,
+            notes: desc,
+            resolutionStatus: 'Open',
+            attachments: attachmentsStr,
+          );
+
+          if (widget.isManagerMode) {
+            await DatabaseService.insertInspectionRwaError(newError);
+          } else {
+            await LocalDatabaseService.insertInspectionRwaError(newError);
+          }
+        } else {
+          final updated = existingError.copyWith(
+            settingName: selectedSetting,
+            errorId: linkedErrorId,
+            errorCode: code,
+            severity: selectedSeverity,
+            notes: desc,
+            attachments: attachmentsStr,
+          );
+
+          if (widget.isManagerMode) {
+            await DatabaseService.insertInspectionRwaError(updated);
+          } else {
+            await LocalDatabaseService.insertInspectionRwaError(updated);
+          }
+        }
+
+        _hasChanges = true;
+        await _loadData();
       }
-
-      final attachmentsStr = dialogPhotos.join(',');
-
-      if (existingError == null) {
-        final newError = InspectionRwaError(
-          inspectionRwaId: widget.inspectionRwaId,
-          settingName: selectedSetting,
-          errorId: linkedErrorId,
-          errorCode: code,
-          quantity: 1,
-          severity: selectedSeverity,
-          notes: desc,
-          resolutionStatus: 'Open',
-          attachments: attachmentsStr,
-        );
-
-        if (widget.isManagerMode) {
-          await DatabaseService.insertInspectionRwaError(newError);
-        } else {
-          await LocalDatabaseService.insertInspectionRwaError(newError);
-        }
-      } else {
-        final updated = existingError.copyWith(
-          settingName: selectedSetting,
-          errorId: linkedErrorId,
-          errorCode: code,
-          severity: selectedSeverity,
-          notes: desc,
-          attachments: attachmentsStr,
-        );
-
-        if (widget.isManagerMode) {
-          await DatabaseService.insertInspectionRwaError(updated);
-        } else {
-          await LocalDatabaseService.insertInspectionRwaError(updated);
-        }
-      }
-
-      _hasChanges = true;
-      await _loadData();
+    } finally {
+      notesController.dispose();
+      newCodeController.dispose();
+      newDescController.dispose();
+      newCatController.dispose();
     }
   }
 
   Future<void> _deleteError(int errorId) async {
+    if (_isEffectiveReadOnly) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -711,31 +755,62 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
           ),
           title: Text('Mängel: ${widget.systemAlias}'),
         ),
-        floatingActionButton: widget.isReadOnly
+        floatingActionButton: _isEffectiveReadOnly
             ? null
             : FloatingActionButton.extended(
                 onPressed: () => _showAddOrEditErrorDialog(),
                 icon: const Icon(Icons.add),
                 label: const Text('Mangel erfassen'),
               ),
-        body: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : _errors.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.check_circle_outline,
-                            size: 64, color: Colors.green.shade400),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Keine Mängel für dieses RWA-System erfasst.',
-                          style: TextStyle(fontSize: 16, color: Colors.grey),
+        body: Column(
+          children: [
+            if (_isEffectiveReadOnly)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  border: Border.all(color: Colors.orange.shade300),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, color: Colors.orange.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Schreibgeschützt – Mängel können nicht bearbeitet werden.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.orange.shade900,
+                          fontWeight: FontWeight.w600,
                         ),
-                      ],
+                      ),
                     ),
-                  )
-                : ListView.builder(
+                  ],
+                ),
+              ),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _errors.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.check_circle_outline,
+                                  size: 64, color: Colors.green.shade400),
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Keine Mängel für dieses RWA-System erfasst.',
+                                style:
+                                    TextStyle(fontSize: 16, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        )
+                      : ListView.builder(
                     padding: const EdgeInsets.all(12),
                     itemCount: _errors.length,
                     itemBuilder: (context, index) {
@@ -835,11 +910,19 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
                                           .tryDecodePhotoBase64(photos[pIdx]);
                                       return GestureDetector(
                                         onTap: () {
+                                          final photoNames =
+                                              PhotoNameHelper.formatPhotoNames(
+                                            doorAlias: widget.systemAlias,
+                                            errorCode: err.errorCode,
+                                            photoCount: photos.length,
+                                            extension: '',
+                                          );
                                           showDialog(
                                             context: context,
                                             builder: (_) =>
                                                 FullScreenPhotoGalleryViewer(
                                               photos: photos,
+                                              photoNames: photoNames,
                                               initialIndex: pIdx,
                                             ),
                                           );
@@ -882,7 +965,7 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
                               ],
                             ],
                           ),
-                          trailing: widget.isReadOnly
+                          trailing: _isEffectiveReadOnly
                               ? null
                               : Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -922,6 +1005,9 @@ class _RwaErrorManagementPageState extends State<RwaErrorManagementPage> {
                       );
                     },
                   ),
+            ),
+          ],
+        ),
       ),
     );
   }

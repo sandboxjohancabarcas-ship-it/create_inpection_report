@@ -126,38 +126,58 @@ class RwaSystem {
         'notes': notes,
       };
 
+  static int? _parseNullableInt(dynamic val) {
+    if (val == null) return null;
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    return int.tryParse(val.toString().trim());
+  }
+
+  static String _asStr(dynamic val) => val == null ? '' : val.toString();
+
+  static String? _asNullableStr(dynamic val) {
+    if (val == null) return null;
+    final s = val.toString();
+    return s;
+  }
+
   factory RwaSystem.fromMap(Map<String, dynamic> map) => RwaSystem(
-        id: map['id'],
-        systemAlias: map['systemAlias'],
-        provisionalAlias: map['provisionalAlias'],
-        projectNumber: map['projectNumber'] ?? '',
-        systemType: map['systemType'] ?? '',
-        objectAddress: map['objectAddress'] ?? '',
-        building: map['building'] ?? '',
-        floor: map['floor'] ?? '',
-        room: map['room'] ?? '',
-        centralType: map['centralType'] ?? '',
-        fireButtonSpec: map['fireButtonSpec'] ?? '',
-        smokeDetectorSpec: map['smokeDetectorSpec'] ?? '',
-        actuatorSpec: map['actuatorSpec'] ?? '',
-        ventilationButtonSpec: map['ventilationButtonSpec'] ?? '',
-        emergencyPowerSpec: map['emergencyPowerSpec'] ?? '',
-        co2BottleSpec: map['co2BottleSpec'] ?? '',
-        thermalBottleSpec: map['thermalBottleSpec'] ?? '',
-        rwaFlapSpec: map['rwaFlapSpec'] ?? '',
-        ventilationFlapSpec: map['ventilationFlapSpec'] ?? '',
-        damperSpec: map['damperSpec'] ?? '',
+        id: _parseNullableInt(map['id']),
+        systemAlias: _asNullableStr(map['systemAlias']),
+        provisionalAlias: _asNullableStr(map['provisionalAlias']),
+        projectNumber: _asStr(map['projectNumber']),
+        systemType: _asStr(map['systemType']),
+        objectAddress: _asStr(map['objectAddress']),
+        building: _asStr(map['building']),
+        floor: _asStr(map['floor']),
+        room: _asStr(map['room']),
+        centralType: _asStr(map['centralType']),
+        fireButtonSpec: _asStr(map['fireButtonSpec']),
+        smokeDetectorSpec: _asStr(map['smokeDetectorSpec']),
+        actuatorSpec: _asStr(map['actuatorSpec']),
+        ventilationButtonSpec: _asStr(map['ventilationButtonSpec']),
+        emergencyPowerSpec: _asStr(map['emergencyPowerSpec']),
+        co2BottleSpec: _asStr(map['co2BottleSpec']),
+        thermalBottleSpec: _asStr(map['thermalBottleSpec']),
+        rwaFlapSpec: _asStr(map['rwaFlapSpec']),
+        ventilationFlapSpec: _asStr(map['ventilationFlapSpec']),
+        damperSpec: _asStr(map['damperSpec']),
         systemFunctionOK: map['systemFunctionOK'] == null
             ? true
             : (map['systemFunctionOK'] == 1 ||
-                map['systemFunctionOK'] == true),
-        notes: map['notes'] ?? '',
+                map['systemFunctionOK'] == true ||
+                map['systemFunctionOK'] == '1' ||
+                map['systemFunctionOK']?.toString().toLowerCase() == 'true'),
+        notes: _asStr(map['notes']),
       );
 
-  String get effectiveAlias =>
-      (systemAlias != null && systemAlias!.trim().isNotEmpty)
-          ? systemAlias!
-          : (provisionalAlias ?? 'RWA-$id');
+  String get effectiveAlias {
+    final sys = systemAlias?.trim() ?? '';
+    if (sys.isNotEmpty) return sys;
+    final prov = provisionalAlias?.trim() ?? '';
+    if (prov.isNotEmpty) return prov;
+    return id != null ? 'RWA-$id' : 'RWA';
+  }
 
   String get displayAlias => effectiveAlias;
 

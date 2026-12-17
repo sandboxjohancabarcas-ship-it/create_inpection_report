@@ -1911,34 +1911,68 @@ class ExcelExportService {
               : (res == 'NOT_PRESENT' ? 'n.v' : 'I.O'));
       var annotation = _cleanText(s['annotation']);
 
-      final matchingErrors = errors
+      final settingErrors = errors
           .where((e) =>
               _cleanText(e['settingName']).toLowerCase() == sName.toLowerCase())
           .toList();
-      if (matchingErrors.isNotEmpty) {
-        final errNotes = matchingErrors.map((e) {
+      final openBillableErrors =
+          settingErrors.where((e) => _isBillableOpenDefect(e)).toList();
+      final openNoticeErrors = settingErrors.where((e) {
+        if (ErrorStatusHelper.isResolved(e['resolutionStatus']?.toString())) {
+          return false;
+        }
+        return ErrorStatusHelper.isNotice(
+          errorCode: _cleanText(e['errorCode'] ?? e['code']),
+          severity: _cleanText(e['severity']),
+          description: _cleanText(e['errorDesc'] ?? e['description']),
+          category: _cleanText(e['errorCat'] ?? e['category']),
+          notes: _cleanText(e['notes']),
+        );
+      }).toList();
+
+      // Append open defect/notice notes without recursive re-appending on roundtrips
+      final visibleErrors = [...openBillableErrors, ...openNoticeErrors];
+      if (visibleErrors.isNotEmpty) {
+        final missingParts = <String>[];
+        final annLower = annotation.toLowerCase();
+        for (final e in visibleErrors) {
           final code = _cleanText(e['errorCode']);
           final note = _cleanText(e['notes']);
           final desc = _cleanText(e['errorDesc']);
           final detail = note.isNotEmpty ? note : desc;
-          if (code.isNotEmpty && detail.isNotEmpty) return '$code: $detail';
-          return detail.isNotEmpty ? detail : code;
-        }).where((t) => t.isNotEmpty).join('; ');
-        if (errNotes.isNotEmpty && !annotation.contains(errNotes)) {
-          annotation =
-              annotation.isNotEmpty ? '$annotation ($errNotes)' : errNotes;
+          final formatted = (code.isNotEmpty && detail.isNotEmpty)
+              ? '$code: $detail'
+              : (detail.isNotEmpty ? detail : code);
+          if (formatted.isEmpty) continue;
+          // Skip if annotation already embeds this exact note or code+detail
+          if (annLower.contains(formatted.toLowerCase()) ||
+              (detail.isNotEmpty && annLower.contains(detail.toLowerCase()))) {
+            continue;
+          }
+          missingParts.add(formatted);
+        }
+        if (missingParts.isNotEmpty) {
+          final joined = missingParts.join('; ');
+          annotation = annotation.isNotEmpty ? '$annotation ($joined)' : joined;
         }
       }
 
-      final isDefect = res == 'DEFECT' ||
-          displayRes.toLowerCase() == 'x' ||
-          matchingErrors.isNotEmpty;
+      // Only open, non-Hinweis defects flag a row red; resolved-only errors never stay red
+      final hasOnlyResolvedErrors =
+          settingErrors.isNotEmpty && openBillableErrors.isEmpty;
+      final isDefect = openBillableErrors.isNotEmpty ||
+          (!hasOnlyResolvedErrors &&
+              (res == 'DEFECT' || displayRes.toLowerCase() == 'x'));
+      final effectiveDisplayRes =
+          (!isDefect && (res == 'DEFECT' || displayRes.toLowerCase() == 'x'))
+              ? 'I.O'
+              : displayRes;
 
       sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIdx))
         ..value = TextCellValue(sName)
         ..cellStyle = checklistNameStyle;
       sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIdx))
-        ..value = TextCellValue(displayRes)
+        ..value = TextCellValue(effectiveDisplayRes)
         ..cellStyle =
             isDefect ? checklistResultDefectStyle : checklistResultStyle;
       sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIdx))
@@ -2011,12 +2045,13 @@ class ExcelExportService {
   static List<int> _injectRwaPrintSetupAndLogo(
     List<int> xlsxBytes, {
     required List<Map<String, dynamic>> sheetSpecs,
+    List<int>? logoBytesOverride,
   }) {
     try {
       final archive = ZipDecoder().decodeBytes(xlsxBytes);
       final newArchive = Archive();
 
-      final logoBytes = _getLogoBytes();
+      final logoBytes = logoBytesOverride ?? _getLogoBytes();
       final hasLogo = logoBytes != null && logoBytes.isNotEmpty;
 
       // Map worksheet XML path -> {index, sheetName, lastRow}
@@ -2123,8 +2158,9 @@ class ExcelExportService {
           var xmlStr = utf8.decode(file.content as List<int>);
           final definedNamesBuf = StringBuffer();
           for (int i = 0; i < sheetSpecs.length; i++) {
-            final sName =
-                (sheetSpecs[i]['sheetName'] as String).replaceAll("'", "''");
+            final sName = _escapeXmlText(
+              (sheetSpecs[i]['sheetName'] as String).replaceAll("'", "''"),
+            );
             final lastRow = sheetSpecs[i]['lastRow'] as int;
             definedNamesBuf.write(
                 '<definedName name="_xlnm.Print_Area" localSheetId="$i">\'$sName\'!\$A\$1:\$C\$$lastRow</definedName>');
@@ -2268,9 +2304,10 @@ class ExcelExportService {
 
     for (int i = 0; i < rwaSystems.length; i++) {
       final rwa = rwaSystems[i];
-      final sheetName = rwaSystems.length == 1
+      final rawSheetName = rwaSystems.length == 1
           ? defaultSheetYear
           : '${defaultSheetYear}_${i + 1}';
+      final sheetName = _sanitizeSheetName(rawSheetName, fallback: 'RWA');
 
       if (i == 0 && excel.sheets.containsKey(defaultSheetName)) {
         excel.rename(defaultSheetName, sheetName);
@@ -2288,9 +2325,11 @@ class ExcelExportService {
       throw Exception('Fehler beim Generieren der Excel-Datei.');
     }
 
+    final logoBytes = await _loadLogoBytes();
     final finalBytes = _injectRwaPrintSetupAndLogo(
       rawBytes,
       sheetSpecs: sheetSpecs,
+      logoBytesOverride: logoBytes,
     );
 
     final file = File(outputPath);

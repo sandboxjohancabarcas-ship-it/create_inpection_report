@@ -142,5 +142,29 @@
     "recommendation": "Koppelrelais und Steuerleitung zur BMA prüfen",
     "normReference": "DIN 14675",
     "assetType": "rwa"
+  },
+  "RWA-RM-002": {
+    "description": "Rauch-/Wärmemelder überaltert (> 8 Jahre nach DIN 14675) / Austausch erforderlich",
+    "category": "Rauchmelder",
+    "severity": "high",
+    "recommendation": "Rauch-/Wärmemelder gemäß DIN 14675 austauschen",
+    "normReference": "DIN 14675 / DIN 18232",
+    "assetType": "rwa"
+  },
+  "RWA-DP-001": {
+    "description": "Gasdruckdämpfer / Dämpfer undicht, Ölverlust oder Ausschubkraft unzureichend",
+    "category": "RWA-Klappen",
+    "severity": "medium",
+    "recommendation": "Gasdruckdämpfer paarweise erneuern",
+    "normReference": "EN 12101-2",
+    "assetType": "rwa"
+  },
+  "RWA-GEN-001": {
+    "description": "Allgemeiner Mangel an der RWA-Anlage festgestellt",
+    "category": "Allgemein",
+    "severity": "medium",
+    "recommendation": "Mangel fachgerecht prüfen und instandsetzen",
+    "normReference": "DIN 18232 / EN 12101",
+    "assetType": "rwa"
   }
 }

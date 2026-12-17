@@ -191,79 +191,25 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
   }
 
   Future<void> _showAddDialog() async {
-    final controller = TextEditingController();
     final categoryLabel =
         _activeCategories[_selectedCategoryKey] ?? _selectedCategoryKey;
 
-    String? result;
-    try {
-      result = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Row(
-            children: [
-              Icon(_assetIcon, color: _themeColor, size: 22),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Neuer Eintrag ($_assetName)',
-                  style: const TextStyle(fontSize: 18),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Kategorie: $categoryLabel',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: _themeColor,
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Neuer Optionswert',
-                  hintText: _isWindow
-                      ? 'z.B. DKR oder 1200x1550'
-                      : _isRwa
-                          ? 'z.B. Essmann TRZ Plus 2A oder CO2'
-                          : 'z.B. T30-1 RS',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Abbrechen'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _themeColor,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                final text = controller.text.trim();
-                if (text.isNotEmpty) {
-                  Navigator.pop(ctx, text);
-                }
-              },
-              child: const Text('Hinzufügen'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _OptionTextInputDialog(
+        icon: _assetIcon,
+        themeColor: _themeColor,
+        title: 'Neuer Eintrag ($_assetName)',
+        categoryLabel: categoryLabel,
+        fieldLabel: 'Neuer Optionswert',
+        hintText: _isWindow
+            ? 'z.B. DKR oder 1200x1550'
+            : _isRwa
+                ? 'z.B. Essmann TRZ Plus 2A oder CO2'
+                : 'z.B. T30-1 RS',
+        confirmLabel: 'Hinzufügen',
+      ),
+    );
 
     if (result != null && result.isNotEmpty) {
       final alreadyExists = _currentOptions.any(
@@ -316,74 +262,21 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
       return;
     }
 
-    final controller = TextEditingController(text: rawVal);
     final categoryLabel =
         _activeCategories[_selectedCategoryKey] ?? _selectedCategoryKey;
 
-    String? result;
-    try {
-      result = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Row(
-            children: [
-              Icon(_assetIcon, color: _themeColor, size: 22),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Eintrag bearbeiten ($_assetName)',
-                  style: const TextStyle(fontSize: 18),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Kategorie: $categoryLabel',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: _themeColor,
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Bezeichnung / Wert',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Abbrechen'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _themeColor,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                final text = controller.text.trim();
-                if (text.isNotEmpty) {
-                  Navigator.pop(ctx, text);
-                }
-              },
-              child: const Text('Speichern'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _OptionTextInputDialog(
+        icon: _assetIcon,
+        themeColor: _themeColor,
+        title: 'Eintrag bearbeiten ($_assetName)',
+        categoryLabel: categoryLabel,
+        fieldLabel: 'Bezeichnung / Wert',
+        initialValue: rawVal,
+        confirmLabel: 'Speichern',
+      ),
+    );
 
     if (result != null && result.isNotEmpty && result != rawVal) {
       final updated = _isWindow
@@ -790,6 +683,108 @@ class _DoorOptionsManagerPageState extends State<DoorOptionsManagerPage> {
                 ],
               ),
             ),
+    );
+  }
+}
+
+class _OptionTextInputDialog extends StatefulWidget {
+  final IconData icon;
+  final Color themeColor;
+  final String title;
+  final String categoryLabel;
+  final String fieldLabel;
+  final String? hintText;
+  final String initialValue;
+  final String confirmLabel;
+
+  const _OptionTextInputDialog({
+    required this.icon,
+    required this.themeColor,
+    required this.title,
+    required this.categoryLabel,
+    required this.fieldLabel,
+    this.hintText,
+    this.initialValue = '',
+    required this.confirmLabel,
+  });
+
+  @override
+  State<_OptionTextInputDialog> createState() => _OptionTextInputDialogState();
+}
+
+class _OptionTextInputDialogState extends State<_OptionTextInputDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(widget.icon, color: widget.themeColor, size: 22),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              widget.title,
+              style: const TextStyle(fontSize: 18),
+            ),
+          ),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Kategorie: ${widget.categoryLabel}',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: widget.themeColor,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: widget.fieldLabel,
+              hintText: widget.hintText,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Abbrechen'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: widget.themeColor,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () {
+            final text = _controller.text.trim();
+            if (text.isNotEmpty) {
+              Navigator.pop(context, text);
+            }
+          },
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

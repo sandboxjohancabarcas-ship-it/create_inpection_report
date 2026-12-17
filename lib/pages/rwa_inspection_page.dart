@@ -4,6 +4,9 @@ import '../models/models.dart';
 import '../services/database_service.dart';
 import '../services/local_database_service.dart';
 import '../services/rwa_options_service.dart';
+import '../utils/date_format_helper.dart';
+import '../utils/error_status_helper.dart';
+import '../utils/inspection_year_utils.dart';
 import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/editable_dropdown_field.dart';
 import '../widgets/master_portal_home_button.dart';
@@ -72,20 +75,13 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   // Controllers for Category 3: Einrichtung (Annotations for 12 items)
   final Map<String, TextEditingController> _annotationControllers = {};
 
-  bool _isDbLocked = false;
-  bool get _isFormReadOnly =>
-      widget.isReadOnly || (!widget.isManagerMode && _isDbLocked);
-  bool get _canSave => !_isFormReadOnly;
+  bool _isDbReadOnly = false;
+  bool _hasChanges = false;
+  bool get _isFormReadOnly => widget.isReadOnly || _isDbReadOnly;
+  bool get _canSave => !_isFormReadOnly && !_isSaving;
 
-  bool _isResolvedErrorStatus(String? status) {
-    final normalized = (status ?? '').trim().toLowerCase();
-    return normalized == 'resolved' ||
-        normalized == 'gelöst' ||
-        normalized == 'geloest' ||
-        normalized == 'behoben' ||
-        normalized == 'beholfen' ||
-        normalized == 'erledigt';
-  }
+  bool _isResolvedErrorStatus(String? status) =>
+      ErrorStatusHelper.isResolved(status);
 
   @override
   void initState() {
@@ -142,20 +138,23 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         insp = await LocalDatabaseService.getInspectionById(widget.inspectionId);
       }
 
-      bool isLockedInDb = false;
+      bool isReadOnlyInDb = false;
       if (insp != null) {
-        isLockedInDb = (insp['isLocked'] == 1);
+        isReadOnlyInDb = !InspectionYearUtils.isEditable(
+          isManagerMode: widget.isManagerMode,
+          dateValue: insp['date'],
+          isLocked: insp['isLocked'],
+        );
         _customerNameCtrl.text = (insp['clientName'] ?? '').toString();
         _customerAddressCtrl.text = (insp['objectAddress'] ?? '').toString();
         _contactPersonCtrl.text = (insp['contactPerson'] ?? '').toString();
         _jobNumberCtrl.text = (insp['jobNumber'] ?? '').toString();
         _projectNumberCtrl.text = (insp['projectNumber'] ?? '').toString();
         _inspectorNameCtrl.text = (insp['inspectorName'] ?? '').toString();
-        final rawDate = insp['date']?.toString();
-        if (rawDate != null && rawDate.isNotEmpty) {
-          try {
-            _inspectionDate = DateTime.parse(rawDate);
-          } catch (_) {}
+        final parsedDate =
+            DateFormatHelper.tryParseFlexible(insp['date']?.toString());
+        if (parsedDate != null) {
+          _inspectionDate = parsedDate;
         }
       }
 
@@ -214,8 +213,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         _damperSpec = system.damperSpec.isNotEmpty ? system.damperSpec : RwaOptionsService.getDefault('dampers');
       }
 
-      final bool effectiveReadOnly =
-          widget.isReadOnly || (!widget.isManagerMode && isLockedInDb);
+      final bool effectiveReadOnly = widget.isReadOnly || isReadOnlyInDb;
 
       // 3. Find or create junction (NEVER mutate DB when read-only / locked)
       final j = junctions
@@ -301,7 +299,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
 
       if (mounted) {
         setState(() {
-          _isDbLocked = isLockedInDb;
+          _isDbReadOnly = isReadOnlyInDb;
           _rwaSystem = system;
           _inspectionRwaId = junctionId;
           _settings = loadedSettings;
@@ -320,7 +318,54 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     }
   }
 
-  Future<void> _refreshDefectsOnly() async {
+  /// Flushes current text values from [_annotationControllers] into [_settings]
+  /// so edits in annotation text fields are never lost when saving checklist toggles.
+  List<RwaInspectionSetting> _settingsWithFlushedAnnotations() {
+    return _settings.map((s) {
+      final ann = _annotationControllers[s.settingName]?.text.trim() ?? s.annotation;
+      return s.copyWith(annotation: ann);
+    }).toList();
+  }
+
+  Future<void> _persistSettings(List<RwaInspectionSetting> updatedSettings) async {
+    final junctionId = _inspectionRwaId;
+    if (junctionId == null) return;
+    if (widget.isManagerMode) {
+      await DatabaseService.saveRwaInspectionSettings(junctionId, updatedSettings);
+    } else {
+      await LocalDatabaseService.saveRwaInspectionSettings(junctionId, updatedSettings);
+    }
+  }
+
+  Future<void> _syncSystemOkStatusFromState() async {
+    if (_isFormReadOnly || _rwaSystem == null) return;
+    final hasAnyDefect =
+        _totalDefects > 0 || _settings.any((s) => s.result == 'DEFECT');
+    final nextOk = !hasAnyDefect;
+    if (_rwaSystem!.systemFunctionOK != nextOk) {
+      final updatedRwa = _rwaSystem!.copyWith(systemFunctionOK: nextOk);
+      if (widget.isManagerMode) {
+        await DatabaseService.updateRwaSystem(updatedRwa);
+        await DatabaseService.updateInspectionRwaStatus(
+          inspectionId: widget.inspectionId,
+          rwaSystemId: widget.rwaSystemId,
+          status: nextOk ? 'Completed' : 'Defects',
+          notes: _systemNotesCtrl.text.trim(),
+        );
+      } else {
+        await LocalDatabaseService.updateRwaSystem(updatedRwa);
+        await LocalDatabaseService.updateInspectionRwaStatus(
+          inspectionId: widget.inspectionId,
+          rwaSystemId: widget.rwaSystemId,
+          status: nextOk ? 'Completed' : 'Defects',
+          notes: _systemNotesCtrl.text.trim(),
+        );
+      }
+      _rwaSystem = updatedRwa;
+    }
+  }
+
+  Future<void> _refreshDefectsOnly({String? syncSettingName}) async {
     final junctionId = _inspectionRwaId;
     if (junctionId == null) return;
     try {
@@ -339,11 +384,43 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         counts[err.settingName] = (counts[err.settingName] ?? 0) + 1;
       }
 
+      // Sync checklist item results with actual open defects so red "0 Mängel" badges never occur
+      final flushed = _settingsWithFlushedAnnotations();
+      bool settingsChanged = false;
+      for (int i = 0; i < flushed.length; i++) {
+        final s = flushed[i];
+        final openCount = counts[s.settingName] ?? 0;
+        if (openCount > 0 && s.result != 'DEFECT') {
+          flushed[i] = s.copyWith(result: 'DEFECT', rawResult: 'Mangel');
+          settingsChanged = true;
+        } else if (openCount == 0 && s.result == 'DEFECT') {
+          // If the user opened defect dialog for this item and cancelled without adding,
+          // or resolved all defects on this item, revert cleanly to OK.
+          final hasResolvedForSetting = errors.any((e) =>
+              e.settingName == s.settingName &&
+              _isResolvedErrorStatus(e.resolutionStatus));
+          if (syncSettingName == s.settingName || hasResolvedForSetting) {
+            flushed[i] = s.copyWith(result: 'OK', rawResult: 'I.O');
+            settingsChanged = true;
+          }
+        }
+      }
+
+      if (settingsChanged && !_isFormReadOnly) {
+        await _persistSettings(flushed);
+        _hasChanges = true;
+      }
+
       if (mounted) {
         setState(() {
+          _settings = flushed;
           _defectCountBySetting = counts;
           _totalDefects = activeErrors.length;
         });
+      }
+
+      if (!_isFormReadOnly) {
+        await _syncSystemOkStatusFromState();
       }
     } catch (_) {}
   }
@@ -351,7 +428,26 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
   Future<void> _updateSettingResult(int index, String newResult) async {
     if (_isFormReadOnly) return;
     final current = _settings[index];
-    final updated = current.copyWith(
+    final openForSetting = _defectCountBySetting[current.settingName] ?? 0;
+
+    // Prevent setting OK / NOT_PRESENT while open defects still exist on this component
+    if (newResult != 'DEFECT' && openForSetting > 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Für "${current.settingName}" sind noch $openForSetting offene Mängel erfasst. '
+              'Bitte zuerst unter "Fehler verwalten" als behoben markieren oder löschen.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
+    final flushed = _settingsWithFlushedAnnotations();
+    flushed[index] = flushed[index].copyWith(
       result: newResult,
       rawResult: newResult == 'OK'
           ? 'I.O'
@@ -361,44 +457,16 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     );
 
     setState(() {
-      _settings[index] = updated;
+      _settings = flushed;
     });
 
-    final junctionId = _inspectionRwaId;
-    if (junctionId != null) {
-      if (widget.isManagerMode) {
-        await DatabaseService.saveRwaInspectionSettings(junctionId, _settings);
-      } else {
-        await LocalDatabaseService.saveRwaInspectionSettings(junctionId, _settings);
-      }
-    }
+    await _persistSettings(flushed);
+    _hasChanges = true;
+    await _syncSystemOkStatusFromState();
 
-    // If marked as DEFECT, directly prompt to add an error if none exists yet
+    // If marked as DEFECT, directly prompt to add an error
     if (newResult == 'DEFECT') {
-      _openDefectManagement(current.settingName);
-    }
-  }
-
-  void _onAutoAliasUpdate() {
-    final prov = _provisionalAliasCtrl.text.trim();
-    final gen = prov.isNotEmpty
-        ? prov
-        : RwaSystem.generateAlias(
-            projectNumber: _projectNumberCtrl.text.trim().isNotEmpty
-                ? _projectNumberCtrl.text.trim()
-                : (_rwaSystem?.projectNumber ?? ''),
-            objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
-                ? _customerAddressCtrl.text.trim()
-                : (_rwaSystem?.objectAddress ?? ''),
-            building: _buildingCtrl.text.trim(),
-            floor: _floorCtrl.text.trim(),
-            room: _roomCtrl.text.trim(),
-          );
-    if (prov.isEmpty) {
-      _provisionalAliasCtrl.text = gen;
-    }
-    if (!_isBarcodeManuallyEdited) {
-      _barcodeCtrl.text = gen;
+      await _openDefectManagement(current.settingName);
     }
   }
 
@@ -456,76 +524,103 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     return true;
   }
 
+  Future<void> _persistCustomRwaOptions() async {
+    bool changed = false;
+    void addIfCustom(String key, String val) {
+      final clean = val.trim();
+      if (clean.isEmpty || clean == '-' || clean == '---') return;
+      if (RwaOptionsService.addOption(key, clean)) {
+        changed = true;
+      }
+    }
+
+    addIfCustom('systemType', _systemType);
+    addIfCustom('centralType', _centralType);
+    addIfCustom('fireButton', _fireButtonSpec);
+    addIfCustom('smokeDetector', _smokeDetectorSpec);
+    addIfCustom('actuator', _actuatorSpec);
+    addIfCustom('ventilationButton', _ventilationButtonSpec);
+    addIfCustom('emergencyPower', _emergencyPowerSpec);
+    addIfCustom('co2Bottles', _co2BottleSpec);
+    addIfCustom('thermalBottle', _thermalBottleSpec);
+    addIfCustom('rwaFlaps', _rwaFlapSpec);
+    addIfCustom('ventilationFlaps', _ventilationFlapSpec);
+    addIfCustom('dampers', _damperSpec);
+
+    if (changed) {
+      await RwaOptionsService.saveOptions();
+    }
+  }
+
   Future<void> _saveAll() async {
     final junctionId = _inspectionRwaId;
-    if (_isFormReadOnly || junctionId == null) return;
+    if (_isFormReadOnly || _isSaving || junctionId == null) return;
 
-    if (!await _validateBarcodeUniqueness()) {
+    // Resolve final alias/barcode BEFORE uniqueness validation so fallback barcodes are validated too
+    String prov = _provisionalAliasCtrl.text.trim();
+    String barcode = _barcodeCtrl.text.trim();
+    if (_rwaSystem != null) {
+      if (prov.isEmpty && barcode.isNotEmpty) {
+        prov = barcode;
+      } else if (prov.isEmpty) {
+        prov = RwaSystem.generateAlias(
+          projectNumber: _projectNumberCtrl.text.trim().isNotEmpty
+              ? _projectNumberCtrl.text.trim()
+              : _rwaSystem!.projectNumber,
+          objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
+              ? _customerAddressCtrl.text.trim()
+              : _rwaSystem!.objectAddress,
+          building: _buildingCtrl.text.trim(),
+          floor: _floorCtrl.text.trim(),
+          room: _roomCtrl.text.trim(),
+        );
+      }
+      if (barcode.isEmpty) {
+        barcode = prov;
+      }
+    }
+
+    if (!await _validateBarcodeUniqueness(barcode)) {
       return;
     }
 
     setState(() => _isSaving = true);
     try {
-      // 1. Save Inspection metadata
-      final dateStr = DateFormat('yyyy-MM-dd').format(_inspectionDate);
-      final inspectionData = <String, dynamic>{
-        'inspectionId': widget.inspectionId,
-        'clientName': _customerNameCtrl.text.trim(),
-        'objectAddress': _customerAddressCtrl.text.trim(),
-        'contactPerson': _contactPersonCtrl.text.trim(),
-        'jobNumber': _jobNumberCtrl.text.trim(),
-        'projectNumber': _projectNumberCtrl.text.trim(),
-        'inspectorName': _inspectorNameCtrl.text.trim(),
-        'date': dateStr,
-      };
-
+      // 1. Save Inspection metadata ONLY in Manager mode (Inspectors must never overwrite header/date)
       if (widget.isManagerMode) {
+        final dateStr = DateFormat('yyyy-MM-dd').format(_inspectionDate);
+        final inspectionData = <String, dynamic>{
+          'inspectionId': widget.inspectionId,
+          'clientName': _customerNameCtrl.text.trim(),
+          'objectAddress': _customerAddressCtrl.text.trim(),
+          'contactPerson': _contactPersonCtrl.text.trim(),
+          'jobNumber': _jobNumberCtrl.text.trim(),
+          'projectNumber': _projectNumberCtrl.text.trim(),
+          'inspectorName': _inspectorNameCtrl.text.trim(),
+          'date': dateStr,
+        };
         await DatabaseService.updateInspection(inspectionData);
-      } else {
-        await LocalDatabaseService.updateInspection(inspectionData);
       }
 
-      // 2. Save Einrichtung settings
-      final updatedSettings = <RwaInspectionSetting>[];
+      // 2. Save Einrichtung settings (flushing live annotations)
+      final updatedSettings = _settingsWithFlushedAnnotations();
       bool hasDefects = false;
-
-      for (final s in _settings) {
-        final ann = _annotationControllers[s.settingName]?.text.trim() ?? '';
-        final res = s.result;
-        if (res == 'DEFECT') hasDefects = true;
-        updatedSettings.add(s.copyWith(annotation: ann));
+      for (final s in updatedSettings) {
+        if (s.result == 'DEFECT') hasDefects = true;
       }
 
-      if (widget.isManagerMode) {
-        await DatabaseService.saveRwaInspectionSettings(junctionId, updatedSettings);
-      } else {
-        await LocalDatabaseService.saveRwaInspectionSettings(junctionId, updatedSettings);
-      }
+      await _persistSettings(updatedSettings);
+      _settings = updatedSettings;
+
+      // Persist any custom dropdown values once on save (never on every keystroke)
+      await _persistCustomRwaOptions();
 
       // 3. Save RWA-System properties & dropdown values
       if (_rwaSystem != null) {
-        String prov = _provisionalAliasCtrl.text.trim();
-        String barcode = _barcodeCtrl.text.trim();
-        if (prov.isEmpty && barcode.isNotEmpty) {
-          prov = barcode;
-        } else if (prov.isEmpty) {
-          prov = RwaSystem.generateAlias(
-            projectNumber: _projectNumberCtrl.text.trim().isNotEmpty
-                ? _projectNumberCtrl.text.trim()
-                : _rwaSystem!.projectNumber,
-            objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
-                ? _customerAddressCtrl.text.trim()
-                : _rwaSystem!.objectAddress,
-            building: _buildingCtrl.text.trim(),
-            floor: _floorCtrl.text.trim(),
-            room: _roomCtrl.text.trim(),
-          );
-        }
-        if (barcode.isEmpty) {
-          barcode = prov;
-        }
-
         final updatedRwa = _rwaSystem!.copyWith(
+          projectNumber: _projectNumberCtrl.text.trim().isNotEmpty
+              ? _projectNumberCtrl.text.trim()
+              : _rwaSystem!.projectNumber,
           systemAlias: barcode,
           provisionalAlias: prov,
           objectAddress: _customerAddressCtrl.text.trim().isNotEmpty
@@ -570,16 +665,21 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         _rwaSystem = updatedRwa;
       }
 
+      _hasChanges = true;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Prüfung erfolgreich gespeichert!'), backgroundColor: Colors.green),
+          const SnackBar(
+              content: Text('Prüfung erfolgreich gespeichert!'),
+              backgroundColor: Colors.green),
         );
         Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Fehler beim Speichern: $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('Fehler beim Speichern: $e'),
+              backgroundColor: Colors.red),
         );
       }
     } finally {
@@ -596,7 +696,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
             ? _barcodeCtrl.text.trim()
             : _provisionalAliasCtrl.text.trim());
 
-    await Navigator.push<bool>(
+    final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => RwaErrorManagementPage(
@@ -610,8 +710,13 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
         ),
       ),
     );
-    // Always refresh defect counts on return (defense-in-depth alongside PopScope result)
-    await _refreshDefectsOnly();
+    if (changed == true) {
+      _hasChanges = true;
+    }
+    // Always refresh defect counts & sync checklist results on return
+    await _refreshDefectsOnly(
+      syncSettingName: settingName.isNotEmpty ? settingName : null,
+    );
   }
 
   Future<void> _scanBarcode() async {
@@ -642,10 +747,43 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
     }
 
     final system = _rwaSystem;
-    final title = system?.displayAlias ?? 'RWA-Prüfung';
+    if (system == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('RWA-Prüfung')),
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.error_outline, size: 56, color: Colors.red),
+              const SizedBox(height: 12),
+              const Text(
+                'RWA-Anlage wurde nicht gefunden.',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Zurück'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final title = system.displayAlias;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_hasChanges);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
+        leading: BackButton(
+          onPressed: () => Navigator.of(context).pop(_hasChanges),
+        ),
         title: Text(title),
         actions: [
           MasterPortalHomeButton(isManagerMode: widget.isManagerMode),
@@ -837,12 +975,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 enabled: !_isFormReadOnly,
                 maxLength: 32,
                 onChanged: (val) {
-                  if (val.trim().isEmpty) {
-                    _isBarcodeManuallyEdited = false;
-                    _onAutoAliasUpdate();
-                  } else {
-                    _isBarcodeManuallyEdited = true;
-                  }
+                  _isBarcodeManuallyEdited = val.trim().isNotEmpty;
                 },
                 decoration: InputDecoration(
                   labelText: 'Barcode',
@@ -883,10 +1016,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _systemType,
                 options: RwaOptionsService.getOptions('systemType'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _systemType = val);
-                        RwaOptionsService.addCustomOption('systemType', val);
                       }
                     : (_) {},
               ),
@@ -896,10 +1029,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _centralType,
                 options: RwaOptionsService.getOptions('centralType'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _centralType = val);
-                        RwaOptionsService.addCustomOption('centralType', val);
                       }
                     : (_) {},
               ),
@@ -909,10 +1042,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _fireButtonSpec,
                 options: RwaOptionsService.getOptions('fireButton'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _fireButtonSpec = val);
-                        RwaOptionsService.addCustomOption('fireButton', val);
                       }
                     : (_) {},
               ),
@@ -922,10 +1055,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _smokeDetectorSpec,
                 options: RwaOptionsService.getOptions('smokeDetector'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _smokeDetectorSpec = val);
-                        RwaOptionsService.addCustomOption('smokeDetector', val);
                       }
                     : (_) {},
               ),
@@ -935,10 +1068,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _actuatorSpec,
                 options: RwaOptionsService.getOptions('actuator'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _actuatorSpec = val);
-                        RwaOptionsService.addCustomOption('actuator', val);
                       }
                     : (_) {},
               ),
@@ -948,10 +1081,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _ventilationButtonSpec,
                 options: RwaOptionsService.getOptions('ventilationButton'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _ventilationButtonSpec = val);
-                        RwaOptionsService.addCustomOption('ventilationButton', val);
                       }
                     : (_) {},
               ),
@@ -961,10 +1094,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _emergencyPowerSpec,
                 options: RwaOptionsService.getOptions('emergencyPower'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _emergencyPowerSpec = val);
-                        RwaOptionsService.addCustomOption('emergencyPower', val);
                       }
                     : (_) {},
               ),
@@ -974,10 +1107,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _co2BottleSpec,
                 options: RwaOptionsService.getOptions('co2Bottles'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _co2BottleSpec = val);
-                        RwaOptionsService.addCustomOption('co2Bottles', val);
                       }
                     : (_) {},
               ),
@@ -987,10 +1120,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _thermalBottleSpec,
                 options: RwaOptionsService.getOptions('thermalBottle'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _thermalBottleSpec = val);
-                        RwaOptionsService.addCustomOption('thermalBottle', val);
                       }
                     : (_) {},
               ),
@@ -1000,10 +1133,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _rwaFlapSpec,
                 options: RwaOptionsService.getOptions('rwaFlaps'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _rwaFlapSpec = val);
-                        RwaOptionsService.addCustomOption('rwaFlaps', val);
                       }
                     : (_) {},
               ),
@@ -1013,10 +1146,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _ventilationFlapSpec,
                 options: RwaOptionsService.getOptions('ventilationFlaps'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _ventilationFlapSpec = val);
-                        RwaOptionsService.addCustomOption('ventilationFlaps', val);
                       }
                     : (_) {},
               ),
@@ -1026,10 +1159,10 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                 currentValue: _damperSpec,
                 options: RwaOptionsService.getOptions('dampers'),
                 enabled: !_isFormReadOnly,
+                includeUnknownOption: false,
                 onChanged: !_isFormReadOnly
                     ? (val) {
                         setState(() => _damperSpec = val);
-                        RwaOptionsService.addCustomOption('dampers', val);
                       }
                     : (_) {},
               ),
@@ -1078,7 +1211,7 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                    onPressed: _saveAll,
+                    onPressed: _canSave ? _saveAll : null,
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -1087,14 +1220,15 @@ class _RwaInspectionPageState extends State<RwaInspectionPage> {
           ),
         ),
       ),
+      ),
     );
   }
 
   Widget _buildSettingItem(RwaInspectionSetting setting, int index) {
     final defectCount = _defectCountBySetting[setting.settingName] ?? 0;
-    final isDefect = setting.result == 'DEFECT' || defectCount > 0;
-    final isOk = setting.result == 'OK' && defectCount == 0;
-    final isNotPresent = setting.result == 'NOT_PRESENT';
+    final isNotPresent = setting.result == 'NOT_PRESENT' && defectCount == 0;
+    final isDefect = !isNotPresent && (setting.result == 'DEFECT' || defectCount > 0);
+    final isOk = !isNotPresent && !isDefect && setting.result == 'OK';
 
     final controller = _annotationControllers.putIfAbsent(
       setting.settingName,
