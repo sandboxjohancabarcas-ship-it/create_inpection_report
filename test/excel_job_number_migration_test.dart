@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:wartungstool/models/models.dart';
-import 'package:wartungstool/models/door_conflict.dart';
 import 'package:wartungstool/services/database_service.dart';
 import 'package:wartungstool/services/excel_data_importer.dart';
 import 'package:wartungstool/services/local_database_service.dart';
@@ -787,7 +786,9 @@ void main() {
   });
 
   group('Non-Door Exceptions (Windows, RWA-Anlagen, Tore)', () {
-    test('Windows: exempt from job resolution and always take job number from filename', () async {
+    test(
+        'Windows: exempt from job resolution and always take job number from filename',
+        () async {
       final winFile = File(
         'test/test_data/Fenster/23-08561-AB Tesdorpfstraße 8 Fensterliste Final.xlsx',
       );
@@ -814,7 +815,9 @@ void main() {
       }
     });
 
-    test('RWA-Anlagen: exempt from job resolution and take job number from filename', () async {
+    test(
+        'RWA-Anlagen: exempt from job resolution and take job number from filename',
+        () async {
       final rwaFile = File(
         'test/test_data/RWA-Anlagen/26-14517-AB P-000893 Checkliste RWA-Anlage-1 Gebäude G.xlsx',
       );
@@ -826,7 +829,9 @@ void main() {
       expect(analysis.requiresUserDecision, isFalse);
     });
 
-    test('Tore / Gates / non-door asset types never require job-number resolution dialog', () {
+    test(
+        'Tore / Gates / non-door asset types never require job-number resolution dialog',
+        () {
       for (final type in ['window', 'rwa', 'tor', 'gate', 'schiebetor']) {
         final analysis = ExcelPreImportAnalysis(
           file: File('25-12904-AB Checkliste Rolltor C 0322.xlsx'),
@@ -840,7 +845,8 @@ void main() {
         expect(
           analysis.requiresUserDecision,
           isFalse,
-          reason: 'Asset type "$type" must be exempt from interactive job resolution',
+          reason:
+              'Asset type "$type" must be exempt from interactive job resolution',
         );
       }
     });

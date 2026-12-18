@@ -71,10 +71,9 @@ class PhotoExportService {
       throw StateError('Inspektion #$inspectionId wurde nicht gefunden.');
     }
 
-    final jobStr =
-        inspection['jobNumber']?.toString().trim().isNotEmpty == true
-            ? inspection['jobNumber'].toString().trim()
-            : 'Auftrag_$inspectionId';
+    final jobStr = inspection['jobNumber']?.toString().trim().isNotEmpty == true
+        ? inspection['jobNumber'].toString().trim()
+        : 'Auftrag_$inspectionId';
     final safeJob = PhotoNameHelper.sanitizeForFilename(jobStr);
     final DateTime fallbackPhotoTimestamp =
         DateFormatHelper.tryParseFlexible(inspection['date']) ??
@@ -110,7 +109,7 @@ class PhotoExportService {
     int photoCounter = 0;
     int failedCount = 0;
 
-    bool _isPngBytes(List<int> bytes) =>
+    bool isPngBytes(List<int> bytes) =>
         bytes.length >= 4 &&
         bytes[0] == 0x89 &&
         bytes[1] == 0x50 &&
@@ -147,7 +146,7 @@ class PhotoExportService {
 
         if (bytes != null && bytes.isNotEmpty) {
           String effectiveBase = safeBase;
-          if (_isPngBytes(bytes) &&
+          if (isPngBytes(bytes) &&
               effectiveBase.toLowerCase().endsWith('.jpg')) {
             effectiveBase =
                 '${effectiveBase.substring(0, effectiveBase.length - 4)}.png';
