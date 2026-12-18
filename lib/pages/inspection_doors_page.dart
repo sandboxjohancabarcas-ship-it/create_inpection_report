@@ -409,10 +409,11 @@ class _InspectionDoorsPageState extends State<InspectionDoorsPage> {
         setState(() => _selectedDoorIds.clear());
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text('Export fehlgeschlagen: $e'),
             backgroundColor: Colors.red));
+      }
     } finally {
       if (tempExportPath != null) {
         try {

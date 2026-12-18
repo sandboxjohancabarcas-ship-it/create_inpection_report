@@ -5,7 +5,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:wartungstool/models/door_conflict.dart';
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/pages/error_conflict_review_page.dart';
 import 'package:wartungstool/pages/error_management_page.dart';
@@ -101,7 +100,8 @@ void main() {
     } catch (_) {}
   });
 
-  group('Door Audit Phase 3 — Catalog Integrity, Unified Statuses & DB Merge', () {
+  group('Door Audit Phase 3 — Catalog Integrity, Unified Statuses & DB Merge',
+      () {
     test(
         '[P3-3.2] insertErrorCatalog refuses to overwrite Approved catalog entry with Pending proposal',
         () async {
@@ -191,7 +191,8 @@ void main() {
         catAfter = await DatabaseService.getAllErrorCatalog(assetType: 'door');
       });
       final official = catAfter.firstWhere((e) => e.code == '1.05');
-      expect(official.description, equals('Türschließer undicht (DIN EN 1154)'));
+      expect(
+          official.description, equals('Türschließer undicht (DIN EN 1154)'));
       expect(official.normReference, equals('DIN EN 1154'));
       expect(official.recommendation, equals('Türschließer ersetzen'));
     });
@@ -252,7 +253,8 @@ void main() {
       expect(
         clonedErrors,
         isEmpty,
-        reason: 'Defects resolved with German "behoben" must NOT be re-cloned as Open',
+        reason:
+            'Defects resolved with German "behoben" must NOT be re-cloned as Open',
       );
     });
 
@@ -287,7 +289,8 @@ void main() {
       late int inspId;
       late int doorId;
       await tester.runAsync(() async {
-        final pendingCatId = await DatabaseService.insertErrorCatalog(ErrorCatalog(
+        final pendingCatId =
+            await DatabaseService.insertErrorCatalog(ErrorCatalog(
           code: 'REQ-999',
           description: 'Provisorischer Feldmangel',
           category: 'Sonstiges',
@@ -374,7 +377,8 @@ void main() {
         'notes': '',
       });
       final localJuncs =
-          await LocalDatabaseService.getInspectionDoorsByInspectionId(localInspId);
+          await LocalDatabaseService.getInspectionDoorsByInspectionId(
+              localInspId);
       expect(localJuncs.length, equals(1));
 
       final pkgPath = p.join(tempDir.path, 'current_v23.db');
@@ -384,7 +388,8 @@ void main() {
       expect(
         report.legacyAudits,
         isEmpty,
-        reason: 'Current-version working.db packages must NOT be falsely flagged as Legacy',
+        reason:
+            'Current-version working.db packages must NOT be falsely flagged as Legacy',
       );
 
       // 2. Normalized client name lookup in getClientAuditExportData ('Sprinkenhof' -> 'Sprinkenhof GmbH')
@@ -401,7 +406,8 @@ void main() {
       final masterDoors =
           await DatabaseService.getDoorsByInspectionIds([masterInspId]);
       expect(masterDoors.single.doorAlias, equals('BARCODE-PHYSICAL-123'),
-          reason: 'Scanned physical barcode must NEVER be overwritten on projectNumber change');
+          reason:
+              'Scanned physical barcode must NEVER be overwritten on projectNumber change');
       expect(masterDoors.single.provisionalAlias, contains('999'));
 
       // 4. applyDoorConflictResolutions with keepExisting must NOT overwrite Master notes
@@ -413,8 +419,8 @@ void main() {
         type: DoorConflictType.technicalMismatch,
         ruleCode: 'T01',
         message: 'Hersteller abweichend',
-        incomingDoor: masterDoors.single.copyWith(
-            manufacturer: 'Schüco', notes: 'UNERWÜNSCHTE NOTIZ'),
+        incomingDoor: masterDoors.single
+            .copyWith(manufacturer: 'Schüco', notes: 'UNERWÜNSCHTE NOTIZ'),
         existingDoor: masterDoors.single,
         resolution: DoorResolutionAction.keepExisting,
       );
