@@ -199,7 +199,8 @@ class _NewWindowPageState extends State<NewWindowPage> {
             insp['jobNumber']?.toString() ??
             '';
         customerNameController.text = insp['clientName']?.toString() ?? '';
-        customerAddressController.text = insp['objectAddress']?.toString() ?? '';
+        customerAddressController.text =
+            insp['objectAddress']?.toString() ?? '';
         contactPersonController.text = insp['contactPerson']?.toString() ?? '';
         jobNumberController.text = insp['jobNumber']?.toString() ?? '';
         projectNumberController.text = insp['projectNumber']?.toString() ?? '';
@@ -485,7 +486,8 @@ class _NewWindowPageState extends State<NewWindowPage> {
               await DatabaseService.getAllErrorCatalog(assetType: 'window');
           final catalogByCode = {for (final c in catalog) c.code: c};
           openCount = errs
-              .where((e) => !e.isResolved && !e.isNotice(catalogByCode[e.errorCode]))
+              .where((e) =>
+                  !e.isResolved && !e.isNotice(catalogByCode[e.errorCode]))
               .length;
         }
       } else {
@@ -498,11 +500,12 @@ class _NewWindowPageState extends State<NewWindowPage> {
         if (junction != null) {
           final errs = await LocalDatabaseService.getInspectionWindowErrors(
               junction['id'] as int);
-          final catalog =
-              await LocalDatabaseService.getAllErrorCatalog(assetType: 'window');
+          final catalog = await LocalDatabaseService.getAllErrorCatalog(
+              assetType: 'window');
           final catalogByCode = {for (final c in catalog) c.code: c};
           openCount = errs
-              .where((e) => !e.isResolved && !e.isNotice(catalogByCode[e.errorCode]))
+              .where((e) =>
+                  !e.isResolved && !e.isNotice(catalogByCode[e.errorCode]))
               .length;
         }
       }
@@ -678,20 +681,27 @@ class _NewWindowPageState extends State<NewWindowPage> {
     );
 
     // Save dropdown options dynamically if new values were added
-    if (_floor != '?' && _floor.isNotEmpty)
+    if (_floor != '?' && _floor.isNotEmpty) {
       WindowOptionsService.addOption('floor', _floor);
-    if (_roomNumber != '?' && _roomNumber.isNotEmpty)
+    }
+    if (_roomNumber != '?' && _roomNumber.isNotEmpty) {
       WindowOptionsService.addOption('roomNumber', _roomNumber);
-    if (_roomDesignation != '?' && _roomDesignation.isNotEmpty)
+    }
+    if (_roomDesignation != '?' && _roomDesignation.isNotEmpty) {
       WindowOptionsService.addOption('roomDesignation', _roomDesignation);
-    if (_windowType != '?' && _windowType.isNotEmpty)
+    }
+    if (_windowType != '?' && _windowType.isNotEmpty) {
       WindowOptionsService.addOption('windowType', _windowType);
-    if (_material != '?' && _material.isNotEmpty)
+    }
+    if (_material != '?' && _material.isNotEmpty) {
       WindowOptionsService.addOption('material', _material);
-    if (_wingDimensions != '?' && _wingDimensions.isNotEmpty)
+    }
+    if (_wingDimensions != '?' && _wingDimensions.isNotEmpty) {
       WindowOptionsService.addOption('wingDimensions', _wingDimensions);
-    if (_fittings != '?' && _fittings.isNotEmpty)
+    }
+    if (_fittings != '?' && _fittings.isNotEmpty) {
       WindowOptionsService.addOption('fittings', _fittings);
+    }
     await WindowOptionsService.save();
 
     final String? photoAttachments =
@@ -836,637 +846,640 @@ class _NewWindowPageState extends State<NewWindowPage> {
         }
       },
       child: Scaffold(
-      appBar: AppBar(
-        title: Text(title),
-        actions: [
-          if (widget.window?.id != null || widget.window?.windowAlias != null)
-            IconButton(
-              icon: const Icon(Icons.history_edu),
-              tooltip: 'Fenster-Akte & Historie',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => WindowHistoryPage(
-                      windowId: widget.window?.id,
-                      windowAlias: widget.window?.windowAlias,
-                      isManagerMode: widget.isManagerMode,
-                    ),
-                  ),
-                );
-              },
-            ),
-          MasterPortalHomeButton(isManagerMode: widget.isManagerMode),
-        ],
-      ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_isFormReadOnly)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(bottom: 16),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.orange.shade50,
-                  border: Border.all(color: Colors.orange.shade300),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.lock_clock, color: Colors.orange.shade900),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Gesperrte Inspektion: Im Lesemodus. Änderungen können nicht gespeichert werden.',
-                        style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.orange.shade900,
-                            fontWeight: FontWeight.bold),
+        appBar: AppBar(
+          title: Text(title),
+          actions: [
+            if (widget.window?.id != null || widget.window?.windowAlias != null)
+              IconButton(
+                icon: const Icon(Icons.history_edu),
+                tooltip: 'Fenster-Akte & Historie',
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => WindowHistoryPage(
+                        windowId: widget.window?.id,
+                        windowAlias: widget.window?.windowAlias,
+                        isManagerMode: widget.isManagerMode,
                       ),
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
-            // Action buttons (Top)
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: _canSave ? _onSaveAndClose : null,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor:
-                          _canSave ? Colors.orange : Colors.grey.shade400,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    child: Text(
-                        _isFormReadOnly ? 'Schreibgeschützt' : 'Speichern'),
+            MasterPortalHomeButton(isManagerMode: widget.isManagerMode),
+          ],
+        ),
+        body: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (_isFormReadOnly)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    border: Border.all(color: Colors.orange.shade300),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.lock_clock, color: Colors.orange.shade900),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Gesperrte Inspektion: Im Lesemodus. Änderungen können nicht gespeichert werden.',
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: Colors.orange.shade900,
+                              fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: (_isFormReadOnly && _activeWindowId == null)
-                        ? null
-                        : _onManageDefectsPressed,
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+              // Action buttons (Top)
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _canSave ? _onSaveAndClose : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor:
+                            _canSave ? Colors.orange : Colors.grey.shade400,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      child: Text(
+                          _isFormReadOnly ? 'Schreibgeschützt' : 'Speichern'),
                     ),
-                    child: const Text('Fehler verwalten'),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: (_isFormReadOnly && _activeWindowId == null)
+                          ? null
+                          : _onManageDefectsPressed,
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      child: const Text('Fehler verwalten'),
+                    ),
+                  ),
+                ],
+              ),
+              if (!_isFormReadOnly &&
+                  !_windowFunctionOK &&
+                  _openDefectCount == 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade50,
+                    border: Border.all(color: Colors.amber.shade400),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.warning_amber_rounded,
+                          color: Colors.amber.shade900, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Bewertung ist "Nein": Bitte fügen Sie mindestens einen Fehler über "Fehler verwalten" hinzu, um speichern zu können.',
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.amber.shade900,
+                              fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-            ),
-            if (!_isFormReadOnly &&
-                !_windowFunctionOK &&
-                _openDefectCount == 0) ...[
-              const SizedBox(height: 10),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  border: Border.all(color: Colors.amber.shade400),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.warning_amber_rounded,
-                        color: Colors.amber.shade900, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Bewertung ist "Nein": Bitte fügen Sie mindestens einen Fehler über "Fehler verwalten" hinzu, um speichern zu können.',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.amber.shade900,
-                            fontWeight: FontWeight.w500),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-            // ── 0. INSPEKTIONSDATEN ─────────────────────────────────────────
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.assignment, color: Colors.blue),
-                        const SizedBox(width: 8),
-                        Text('Inspektionsdaten',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    TextFormField(
-                      controller: customerNameController,
-                      enabled: widget.isManagerMode && !_isFormReadOnly,
-                      decoration: InputDecoration(
-                        labelText: 'Kundenname',
-                        helperText: !widget.isManagerMode
-                            ? 'Schreibgeschützt für Inspektor'
-                            : null,
-                        border: const OutlineInputBorder(),
-                        isDense: true,
+              // ── 0. INSPEKTIONSDATEN ─────────────────────────────────────────
+              Card(
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.assignment, color: Colors.blue),
+                          const SizedBox(width: 8),
+                          Text('Inspektionsdaten',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold)),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: customerAddressController,
-                      enabled: widget.isManagerMode && !_isFormReadOnly,
-                      maxLines: 2,
-                      decoration: InputDecoration(
-                        labelText: 'Kundenadresse / Objektadresse',
-                        helperText: !widget.isManagerMode
-                            ? 'Schreibgeschützt für Inspektor'
-                            : null,
-                        border: const OutlineInputBorder(),
-                        isDense: true,
+                      const Divider(height: 20),
+                      TextFormField(
+                        controller: customerNameController,
+                        enabled: widget.isManagerMode && !_isFormReadOnly,
+                        decoration: InputDecoration(
+                          labelText: 'Kundenname',
+                          helperText: !widget.isManagerMode
+                              ? 'Schreibgeschützt für Inspektor'
+                              : null,
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: contactPersonController,
-                      enabled: widget.isManagerMode && !_isFormReadOnly,
-                      decoration: InputDecoration(
-                        labelText: 'Ansprechpartner',
-                        helperText: !widget.isManagerMode
-                            ? 'Schreibgeschützt für Inspektor'
-                            : null,
-                        border: const OutlineInputBorder(),
-                        isDense: true,
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: customerAddressController,
+                        enabled: widget.isManagerMode && !_isFormReadOnly,
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                          labelText: 'Kundenadresse / Objektadresse',
+                          helperText: !widget.isManagerMode
+                              ? 'Schreibgeschützt für Inspektor'
+                              : null,
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: jobNumberController,
-                            enabled: widget.isManagerMode && !_isFormReadOnly,
-                            decoration: InputDecoration(
-                              labelText: 'Auftragsnummer',
-                              helperText: !widget.isManagerMode
-                                  ? 'Schreibgeschützt'
-                                  : null,
-                              border: const OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: contactPersonController,
+                        enabled: widget.isManagerMode && !_isFormReadOnly,
+                        decoration: InputDecoration(
+                          labelText: 'Ansprechpartner',
+                          helperText: !widget.isManagerMode
+                              ? 'Schreibgeschützt für Inspektor'
+                              : null,
+                          border: const OutlineInputBorder(),
+                          isDense: true,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: projectNumberController,
-                            enabled: widget.isManagerMode && !_isFormReadOnly,
-                            decoration: InputDecoration(
-                              labelText: 'Projektnummer',
-                              helperText: !widget.isManagerMode
-                                  ? 'Schreibgeschützt'
-                                  : null,
-                              border: const OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: inspectorNameController,
-                            enabled: widget.isManagerMode && !_isFormReadOnly,
-                            decoration: InputDecoration(
-                              labelText: 'Inspektor / Prüfer',
-                              helperText: !widget.isManagerMode
-                                  ? 'Schreibgeschützt'
-                                  : null,
-                              border: const OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: InkWell(
-                            onTap: (widget.isManagerMode && !_isFormReadOnly)
-                                ? () async {
-                                    final picked = await showDatePicker(
-                                      context: context,
-                                      initialDate: inspectionDate,
-                                      firstDate: DateTime(2000),
-                                      lastDate: DateTime(2100),
-                                    );
-                                    if (picked != null) {
-                                      setState(() => inspectionDate = picked);
-                                    }
-                                  }
-                                : null,
-                            child: InputDecorator(
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: jobNumberController,
+                              enabled: widget.isManagerMode && !_isFormReadOnly,
                               decoration: InputDecoration(
-                                labelText: 'Inspektionsdatum',
+                                labelText: 'Auftragsnummer',
                                 helperText: !widget.isManagerMode
                                     ? 'Schreibgeschützt'
                                     : null,
                                 border: const OutlineInputBorder(),
                                 isDense: true,
-                                suffixIcon:
-                                    const Icon(Icons.calendar_today, size: 20),
-                              ),
-                              child: Text(
-                                DateFormat('dd.MM.yyyy').format(inspectionDate),
-                                style: const TextStyle(fontSize: 14),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: projectNumberController,
+                              enabled: widget.isManagerMode && !_isFormReadOnly,
+                              decoration: InputDecoration(
+                                labelText: 'Projektnummer',
+                                helperText: !widget.isManagerMode
+                                    ? 'Schreibgeschützt'
+                                    : null,
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: inspectorNameController,
+                              enabled: widget.isManagerMode && !_isFormReadOnly,
+                              decoration: InputDecoration(
+                                labelText: 'Inspektor / Prüfer',
+                                helperText: !widget.isManagerMode
+                                    ? 'Schreibgeschützt'
+                                    : null,
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: InkWell(
+                              onTap: (widget.isManagerMode && !_isFormReadOnly)
+                                  ? () async {
+                                      final picked = await showDatePicker(
+                                        context: context,
+                                        initialDate: inspectionDate,
+                                        firstDate: DateTime(2000),
+                                        lastDate: DateTime(2100),
+                                      );
+                                      if (picked != null) {
+                                        setState(() => inspectionDate = picked);
+                                      }
+                                    }
+                                  : null,
+                              child: InputDecorator(
+                                decoration: InputDecoration(
+                                  labelText: 'Inspektionsdatum',
+                                  helperText: !widget.isManagerMode
+                                      ? 'Schreibgeschützt'
+                                      : null,
+                                  border: const OutlineInputBorder(),
+                                  isDense: true,
+                                  suffixIcon: const Icon(Icons.calendar_today,
+                                      size: 20),
+                                ),
+                                child: Text(
+                                  DateFormat('dd.MM.yyyy')
+                                      .format(inspectionDate),
+                                  style: const TextStyle(fontSize: 14),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-            // ── 1. IDENTIFIKATION ───────────────────────────────────────────
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.qr_code, color: Colors.blue),
-                            const SizedBox(width: 8),
-                            Text('Identifikation & Ort',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.bold)),
-                          ],
+              // ── 1. IDENTIFIKATION ───────────────────────────────────────────
+              Card(
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.qr_code, color: Colors.blue),
+                              const SizedBox(width: 8),
+                              Text('Identifikation & Ort',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                          OutlinedButton.icon(
+                            onPressed:
+                                (_isFormReadOnly && _windowPhotos.isEmpty)
+                                    ? null
+                                    : () => _windowPhotos.isEmpty
+                                        ? _takeWindowPhoto()
+                                        : _showWindowPhotosDialog(),
+                            icon: const Icon(Icons.camera_alt, size: 18),
+                            label: Text(_windowPhotos.isNotEmpty
+                                ? 'Fensterfoto (${_windowPhotos.length})'
+                                : 'Fensterfoto aufnehmen'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 20),
+                      // Fenster Nr. (combined floor + window number)
+                      TextFormField(
+                        controller: _windowNumberCtrl,
+                        enabled: !_isFormReadOnly,
+                        decoration: const InputDecoration(
+                          labelText: 'Fenster Nr. *',
+                          hintText: 'z. B. 03-044',
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
-                        OutlinedButton.icon(
-                          onPressed: (_isFormReadOnly && _windowPhotos.isEmpty)
-                              ? null
-                              : () => _windowPhotos.isEmpty
-                                  ? _takeWindowPhoto()
-                                  : _showWindowPhotosDialog(),
-                          icon: const Icon(Icons.camera_alt, size: 18),
-                          label: Text(_windowPhotos.isNotEmpty
-                              ? 'Fensterfoto (${_windowPhotos.length})'
-                              : 'Fensterfoto aufnehmen'),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        validator: (val) {
+                          if (val == null || val.trim().isEmpty) {
+                            return 'Fenster-Nr. ist erforderlich';
+                          }
+                          return null;
+                        },
+                        onChanged: _onWindowNumberChanged,
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Alias (Generated/Provisional Alias — Manager editable, Inspector read-only)
+                      TextFormField(
+                        controller: _provisionalAliasCtrl,
+                        enabled: widget.isManagerMode && !_isFormReadOnly,
+                        decoration: InputDecoration(
+                          labelText: 'Alias',
+                          hintText: 'z. B. F-000000-03-044',
+                          helperText: widget.isManagerMode
+                              ? 'Automatisch erzeugter Alias (vom Manager bearbeitbar)'
+                              : 'Automatisch erzeugter Alias (schreibgeschützt für Inspektor)',
+                          prefixIcon: const Icon(Icons.pin, color: Colors.grey),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
+                      TextFormField(
+                        controller: _barcodeCtrl,
+                        enabled: !_isFormReadOnly,
+                        maxLength: 32,
+                        onChanged: (val) {
+                          if (val.trim().isEmpty) {
+                            _isBarcodeManuallyEdited = false;
+                            _onAutoAliasUpdate();
+                          } else {
+                            _isBarcodeManuallyEdited = true;
+                          }
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Barcode',
+                          helperText:
+                              'Physischer Barcode / QR-Code des Fensters (jederzeit bearbeitbar)',
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                          suffixIcon: IconButton(
+                            icon: const Icon(Icons.qr_code_scanner,
+                                color: Colors.deepPurple),
+                            tooltip: 'Barcode / QR-Code scannen',
+                            onPressed: _isFormReadOnly ? null : _scanBarcode,
                           ),
                         ),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    // Fenster Nr. (combined floor + window number)
-                    TextFormField(
-                      controller: _windowNumberCtrl,
-                      enabled: !_isFormReadOnly,
-                      decoration: const InputDecoration(
-                        labelText: 'Fenster Nr. *',
-                        hintText: 'z. B. 03-044',
-                        border: OutlineInputBorder(),
-                        isDense: true,
                       ),
-                      validator: (val) {
-                        if (val == null || val.trim().isEmpty) {
-                          return 'Fenster-Nr. ist erforderlich';
-                        }
-                        return null;
-                      },
-                      onChanged: _onWindowNumberChanged,
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Alias (Generated/Provisional Alias — Manager editable, Inspector read-only)
-                    TextFormField(
-                      controller: _provisionalAliasCtrl,
-                      enabled: widget.isManagerMode && !_isFormReadOnly,
-                      decoration: InputDecoration(
-                        labelText: 'Alias',
-                        hintText: 'z. B. F-000000-03-044',
-                        helperText: widget.isManagerMode
-                            ? 'Automatisch erzeugter Alias (vom Manager bearbeitbar)'
-                            : 'Automatisch erzeugter Alias (schreibgeschützt für Inspektor)',
-                        prefixIcon: const Icon(Icons.pin, color: Colors.grey),
-                        border: const OutlineInputBorder(),
-                        isDense: true,
+                      const SizedBox(height: 12),
+                      EditableDropdownField(
+                        label: 'Etage',
+                        currentValue: _floor,
+                        options: WindowOptionsService.getStringOptions('floor'),
+                        enabled: !_isFormReadOnly,
+                        onChanged: (val) => setState(() => _floor = val),
                       ),
-                    ),
-                    const SizedBox(height: 12),
+                      const SizedBox(height: 8),
+                      EditableDropdownField(
+                        label: 'Raum Nr.',
+                        currentValue: _roomNumber,
+                        options:
+                            WindowOptionsService.getStringOptions('roomNumber'),
+                        enabled: !_isFormReadOnly,
+                        onChanged: (val) => setState(() => _roomNumber = val),
+                      ),
+                      const SizedBox(height: 8),
+                      EditableDropdownField(
+                        label: 'Sonstiges / Raumbezeichnung',
+                        currentValue: _roomDesignation,
+                        options: WindowOptionsService.getStringOptions(
+                            'roomDesignation'),
+                        enabled: !_isFormReadOnly,
+                        onChanged: (val) =>
+                            setState(() => _roomDesignation = val),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
 
-                    // Barcode (Physical Barcode / QR — Editable at all times for Inspector & Manager)
-                    TextFormField(
-                      controller: _barcodeCtrl,
-                      enabled: !_isFormReadOnly,
-                      maxLength: 32,
-                      onChanged: (val) {
-                        if (val.trim().isEmpty) {
-                          _isBarcodeManuallyEdited = false;
-                          _onAutoAliasUpdate();
-                        } else {
-                          _isBarcodeManuallyEdited = true;
-                        }
-                      },
-                      decoration: InputDecoration(
-                        labelText: 'Barcode',
-                        helperText:
-                            'Physischer Barcode / QR-Code des Fensters (jederzeit bearbeitbar)',
-                        border: const OutlineInputBorder(),
-                        isDense: true,
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.qr_code_scanner,
-                              color: Colors.deepPurple),
-                          tooltip: 'Barcode / QR-Code scannen',
-                          onPressed: _isFormReadOnly ? null : _scanBarcode,
+              // ── 2. TECHNISCHE EIGENSCHAFTEN ──────────────────────────────────
+              Card(
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.window, color: Colors.blue),
+                          const SizedBox(width: 8),
+                          Text('Technische Spezifikationen',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      const Divider(height: 20),
+                      EditableDropdownField(
+                        label: 'Fenstertyp (z. B. DKR, DKL, Fest)',
+                        currentValue: _windowType,
+                        options:
+                            WindowOptionsService.getStringOptions('windowType'),
+                        enabled: !_isFormReadOnly,
+                        onChanged: (val) => setState(() => _windowType = val),
+                      ),
+                      const SizedBox(height: 8),
+                      EditableDropdownField(
+                        label: 'Material (z. B. Alu, Kunststoff, Holz)',
+                        currentValue: _material,
+                        options:
+                            WindowOptionsService.getStringOptions('material'),
+                        enabled: !_isFormReadOnly,
+                        onChanged: (val) => setState(() => _material = val),
+                      ),
+                      const SizedBox(height: 8),
+                      EditableDropdownField(
+                        label: 'Flügelabmaße (Breite x Höhe x Flügeltiefe)',
+                        currentValue: _wingDimensions,
+                        options: WindowOptionsService.getStringOptions(
+                            'wingDimensions'),
+                        enabled: !_isFormReadOnly,
+                        onChanged: (val) =>
+                            setState(() => _wingDimensions = val),
+                      ),
+                      const SizedBox(height: 8),
+                      EditableDropdownField(
+                        label: 'Beschläge (Hersteller / Art.Nr.)',
+                        currentValue: _fittings,
+                        options:
+                            WindowOptionsService.getStringOptions('fittings'),
+                        enabled: !_isFormReadOnly,
+                        onChanged: (val) => setState(() => _fittings = val),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // ── 3. FUNKTION & RAFFSTORE ──────────────────────────────────────
+              Card(
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.checklist, color: Colors.blue),
+                          const SizedBox(width: 8),
+                          Text('Zustand & Raffstore',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      const Divider(height: 20),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Fenster in Ordnung',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text(_windowFunctionOK
+                            ? 'Voll funktionsfähig'
+                            : 'Mängel vorhanden'),
+                        value: _windowFunctionOK,
+                        activeThumbColor: Colors.green,
+                        inactiveThumbColor: Colors.red,
+                        onChanged: _isFormReadOnly
+                            ? null
+                            : (val) {
+                                if (val && _openDefectCount > 0) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                          'Es sind noch $_openDefectCount offene Mängel vorhanden. Bitte offene Mängel als "Gelöst" markieren oder Bewertung auf "Nein" belassen.'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                  return;
+                                }
+                                setState(() => _windowFunctionOK = val);
+                              },
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('Raffstore (Außenjalousie):',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 8),
+                      SegmentedButton<int>(
+                        segments: const [
+                          ButtonSegment(value: 0, label: Text('Nicht vorh.')),
+                          ButtonSegment(value: 1, label: Text('In Ordnung')),
+                          ButtonSegment(value: 2, label: Text('Defekt')),
+                        ],
+                        selected: {_raffstoreState},
+                        onSelectionChanged: _isFormReadOnly
+                            ? null
+                            : (newSet) {
+                                setState(() => _raffstoreState = newSet.first);
+                              },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // ── 4. ANMERKUNGEN ──────────────────────────────────────────────
+              Card(
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.notes, color: Colors.blue),
+                          const SizedBox(width: 8),
+                          Text('Anmerkungen & Notizen',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      const Divider(height: 20),
+                      TextFormField(
+                        controller: _notesCtrl,
+                        maxLines: 3,
+                        enabled: !_isFormReadOnly,
+                        readOnly: _isFormReadOnly,
+                        decoration: const InputDecoration(
+                          hintText: 'Freie Notizen zum Fenster oder Zustand...',
+                          border: OutlineInputBorder(),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    EditableDropdownField(
-                      label: 'Etage',
-                      currentValue: _floor,
-                      options: WindowOptionsService.getStringOptions('floor'),
-                      enabled: !_isFormReadOnly,
-                      onChanged: (val) => setState(() => _floor = val),
-                    ),
-                    const SizedBox(height: 8),
-                    EditableDropdownField(
-                      label: 'Raum Nr.',
-                      currentValue: _roomNumber,
-                      options:
-                          WindowOptionsService.getStringOptions('roomNumber'),
-                      enabled: !_isFormReadOnly,
-                      onChanged: (val) => setState(() => _roomNumber = val),
-                    ),
-                    const SizedBox(height: 8),
-                    EditableDropdownField(
-                      label: 'Sonstiges / Raumbezeichnung',
-                      currentValue: _roomDesignation,
-                      options: WindowOptionsService.getStringOptions(
-                          'roomDesignation'),
-                      enabled: !_isFormReadOnly,
-                      onChanged: (val) =>
-                          setState(() => _roomDesignation = val),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // ── 2. TECHNISCHE EIGENSCHAFTEN ──────────────────────────────────
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.window, color: Colors.blue),
-                        const SizedBox(width: 8),
-                        Text('Technische Spezifikationen',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    EditableDropdownField(
-                      label: 'Fenstertyp (z. B. DKR, DKL, Fest)',
-                      currentValue: _windowType,
-                      options:
-                          WindowOptionsService.getStringOptions('windowType'),
-                      enabled: !_isFormReadOnly,
-                      onChanged: (val) => setState(() => _windowType = val),
-                    ),
-                    const SizedBox(height: 8),
-                    EditableDropdownField(
-                      label: 'Material (z. B. Alu, Kunststoff, Holz)',
-                      currentValue: _material,
-                      options:
-                          WindowOptionsService.getStringOptions('material'),
-                      enabled: !_isFormReadOnly,
-                      onChanged: (val) => setState(() => _material = val),
-                    ),
-                    const SizedBox(height: 8),
-                    EditableDropdownField(
-                      label: 'Flügelabmaße (Breite x Höhe x Flügeltiefe)',
-                      currentValue: _wingDimensions,
-                      options: WindowOptionsService.getStringOptions(
-                          'wingDimensions'),
-                      enabled: !_isFormReadOnly,
-                      onChanged: (val) => setState(() => _wingDimensions = val),
-                    ),
-                    const SizedBox(height: 8),
-                    EditableDropdownField(
-                      label: 'Beschläge (Hersteller / Art.Nr.)',
-                      currentValue: _fittings,
-                      options:
-                          WindowOptionsService.getStringOptions('fittings'),
-                      enabled: !_isFormReadOnly,
-                      onChanged: (val) => setState(() => _fittings = val),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // ── 3. FUNKTION & RAFFSTORE ──────────────────────────────────────
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.checklist, color: Colors.blue),
-                        const SizedBox(width: 8),
-                        Text('Zustand & Raffstore',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Fenster in Ordnung',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text(_windowFunctionOK
-                          ? 'Voll funktionsfähig'
-                          : 'Mängel vorhanden'),
-                      value: _windowFunctionOK,
-                      activeThumbColor: Colors.green,
-                      inactiveThumbColor: Colors.red,
-                      onChanged: _isFormReadOnly
-                          ? null
-                          : (val) {
-                              if (val && _openDefectCount > 0) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                        'Es sind noch $_openDefectCount offene Mängel vorhanden. Bitte offene Mängel als "Gelöst" markieren oder Bewertung auf "Nein" belassen.'),
-                                    backgroundColor: Colors.red,
-                                  ),
-                                );
-                                return;
-                              }
-                              setState(() => _windowFunctionOK = val);
-                            },
-                    ),
-                    const SizedBox(height: 12),
-                    const Text('Raffstore (Außenjalousie):',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 13)),
-                    const SizedBox(height: 8),
-                    SegmentedButton<int>(
-                      segments: const [
-                        ButtonSegment(value: 0, label: Text('Nicht vorh.')),
-                        ButtonSegment(value: 1, label: Text('In Ordnung')),
-                        ButtonSegment(value: 2, label: Text('Defekt')),
-                      ],
-                      selected: {_raffstoreState},
-                      onSelectionChanged: _isFormReadOnly
-                          ? null
-                          : (newSet) {
-                              setState(() => _raffstoreState = newSet.first);
-                            },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // ── 4. ANMERKUNGEN ──────────────────────────────────────────────
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.notes, color: Colors.blue),
-                        const SizedBox(width: 8),
-                        Text('Anmerkungen & Notizen',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    TextFormField(
-                      controller: _notesCtrl,
-                      maxLines: 3,
-                      enabled: !_isFormReadOnly,
-                      readOnly: _isFormReadOnly,
-                      decoration: const InputDecoration(
-                        hintText: 'Freie Notizen zum Fenster oder Zustand...',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Validation Warning Hints (as in door inspection)
-            if (!_isFormReadOnly &&
-                _windowFunctionOK &&
-                _openDefectCount > 0) ...[
-              Padding(
-                padding: const EdgeInsets.only(left: 16, right: 16, top: 4),
-                child: Text(
-                  'Hinweis: Das Fenster ist als ordnungsgemäß (Ja) markiert, hat aber noch $_openDefectCount offene Mängel. Bitte Mängel auf "Gelöst" setzen oder Bewertung auf "Nein" ändern, um speichern zu können.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.red.shade700,
-                    fontWeight: FontWeight.w500,
+                    ],
                   ),
                 ),
               ),
-            ] else if (!_isFormReadOnly &&
-                !_windowFunctionOK &&
-                _openDefectCount == 0) ...[
-              Padding(
-                padding: const EdgeInsets.only(left: 16, right: 16, top: 4),
-                child: Text(
-                  'Hinweis: Da das Fenster nicht als ordnungsgemäß bewertet ist, muss mindestens ein offener Mangel über "Fehler verwalten" hinzugefügt werden, um zu speichern.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.red.shade700,
-                    fontWeight: FontWeight.w500,
+              const SizedBox(height: 16),
+
+              // Validation Warning Hints (as in door inspection)
+              if (!_isFormReadOnly &&
+                  _windowFunctionOK &&
+                  _openDefectCount > 0) ...[
+                Padding(
+                  padding: const EdgeInsets.only(left: 16, right: 16, top: 4),
+                  child: Text(
+                    'Hinweis: Das Fenster ist als ordnungsgemäß (Ja) markiert, hat aber noch $_openDefectCount offene Mängel. Bitte Mängel auf "Gelöst" setzen oder Bewertung auf "Nein" ändern, um speichern zu können.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.red.shade700,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
-            ],
-            const SizedBox(height: 16),
-
-            if (!_isFormReadOnly) ...[
-              OutlinedButton.icon(
-                icon: const Icon(Icons.add_task),
-                label: const Text('Speichern & Nächstes Fenster'),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+              ] else if (!_isFormReadOnly &&
+                  !_windowFunctionOK &&
+                  _openDefectCount == 0) ...[
+                Padding(
+                  padding: const EdgeInsets.only(left: 16, right: 16, top: 4),
+                  child: Text(
+                    'Hinweis: Da das Fenster nicht als ordnungsgemäß bewertet ist, muss mindestens ein offener Mangel über "Fehler verwalten" hinzugefügt werden, um zu speichern.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.red.shade700,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
                 ),
-                onPressed: _canSave ? _onSaveAndNext : null,
-              ),
+              ],
+              const SizedBox(height: 16),
+
+              if (!_isFormReadOnly) ...[
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.add_task),
+                  label: const Text('Speichern & Nächstes Fenster'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  onPressed: _canSave ? _onSaveAndNext : null,
+                ),
+              ],
+              const SizedBox(height: 32),
             ],
-            const SizedBox(height: 32),
-          ],
+          ),
         ),
       ),
-    ),
     );
   }
 }
