@@ -63,7 +63,8 @@ void main() {
     WindowOptionsService.reset();
     try {
       final dbPath = await getDatabasesPath();
-      final tempOptsFile = File(p.join(p.dirname(dbPath), 'WartungsTool', 'temp_window_properties.json'));
+      final tempOptsFile = File(p.join(
+          p.dirname(dbPath), 'WartungsTool', 'temp_window_properties.json'));
       if (tempOptsFile.existsSync()) tempOptsFile.deleteSync();
     } catch (_) {}
     await DatabaseService.closeDb();
@@ -117,7 +118,8 @@ void main() {
       WindowOptionsService.reset();
       await WindowOptionsService.load();
 
-      expect(WindowOptionsService.getStringOptions('material'), contains('Alu'));
+      expect(
+          WindowOptionsService.getStringOptions('material'), contains('Alu'));
       expect(WindowOptionsService.addOption('material', 'Alu'), isFalse);
       expect(WindowOptionsService.addOption('material', 'Bronze'), isTrue);
       expect(WindowOptionsService.getStringOptions('material'),
@@ -210,7 +212,8 @@ void main() {
         windowId: winId,
         attachments: 'photo_1_base64',
       );
-      final statuses = await DatabaseService.getWindowInspectionStatuses(inspId);
+      final statuses =
+          await DatabaseService.getWindowInspectionStatuses(inspId);
       expect(statuses[winId], equals('Pending'));
 
       // Insert a resolved defect ('Erledigt'), a Hinweis notice ('20.1'), and a large >2MB attachment
@@ -229,7 +232,8 @@ void main() {
         'status': 'Approved',
       });
 
-      final largePayload = 'A' * (2200 * 1024); // > 2 MB Android CursorWindow limit
+      final largePayload =
+          'A' * (2200 * 1024); // > 2 MB Android CursorWindow limit
       await DatabaseService.insertInspectionWindowError(InspectionWindowError(
         inspectionWindowId: jId,
         errorCode: '9.1',
@@ -252,7 +256,7 @@ void main() {
       final loadedErrors = await DatabaseService.getInspectionWindowErrors(jId);
       expect(loadedErrors.length, equals(2));
       final err91 = loadedErrors.firstWhere((e) => e.errorCode == '9.1');
-      expect(err91.attachments?.length, equals(largePayload.length));
+      expect(err91.attachments.length, equals(largePayload.length));
 
       // History excludes Hinweis & recognizes 'Erledigt' as resolved -> green health
       final history = await DatabaseService.getWindowHistoryData(
@@ -317,7 +321,8 @@ void main() {
         ),
       ));
       for (int i = 0; i < 6; i++) {
-        await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+        await tester
+            .runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }
 
@@ -350,11 +355,13 @@ void main() {
         home: NewWindowPage(
           inspectionId: inspId,
           isManagerMode: false,
-          isReadOnly: false, // Even if caller didn't pass isReadOnly, DB lock must enforce it!
+          isReadOnly:
+              false, // Even if caller didn't pass isReadOnly, DB lock must enforce it!
         ),
       ));
       for (int i = 0; i < 6; i++) {
-        await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+        await tester
+            .runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }
 
@@ -413,7 +420,8 @@ void main() {
         ),
       ));
       for (int i = 0; i < 6; i++) {
-        await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+        await tester
+            .runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
       }
 
@@ -485,12 +493,15 @@ void main() {
       });
 
       // Active billable defect on w1 (9.1) WITH inspector photo & notes
-      final cat91 = (await DatabaseService.getAllErrorCatalog(assetType: 'window'))
-          .firstWhere((e) => e.code == '9.1');
-      final cat201 = (await DatabaseService.getAllErrorCatalog(assetType: 'window'))
-          .firstWhere((e) => e.code == '20.1');
-      final cat92 = (await DatabaseService.getAllErrorCatalog(assetType: 'window'))
-          .firstWhere((e) => e.code == '9.2');
+      final cat91 =
+          (await DatabaseService.getAllErrorCatalog(assetType: 'window'))
+              .firstWhere((e) => e.code == '9.1');
+      final cat201 =
+          (await DatabaseService.getAllErrorCatalog(assetType: 'window'))
+              .firstWhere((e) => e.code == '20.1');
+      final cat92 =
+          (await DatabaseService.getAllErrorCatalog(assetType: 'window'))
+              .firstWhere((e) => e.code == '9.2');
 
       await DatabaseService.insertInspectionWindowError(InspectionWindowError(
         inspectionWindowId: j1Id,
@@ -554,7 +565,8 @@ void main() {
       // 3) Defective Raffstore ('Nein') stayed hasRaffstore=true, raffstoreOK=false!
       // 4) Existing photo attachment & notes on 9.1 preserved!
       // 5) Metadata parsed cleanly from Row 0 pipe bar (clientName is NOT the entire pipe bar!)
-      final reimportResult = await ExcelDataImporter.importFromFile(exportedFile);
+      final reimportResult =
+          await ExcelDataImporter.importFromFile(exportedFile);
       expect(reimportResult.assetType, equals('window'));
       // CustomerNormalizer strips legal suffix 'AG' -> 'Roundtrip Fenster' (NOT raw pipe bar!)
       expect(reimportResult.clientName, equals('Roundtrip Fenster'));
@@ -562,7 +574,8 @@ void main() {
 
       final allWins = await db.query('windows');
       expect(allWins.length, equals(2),
-          reason: 'Numeric-floor 03-044 must match existing window without creating 3.OG-044 duplicate');
+          reason:
+              'Numeric-floor 03-044 must match existing window without creating 3.OG-044 duplicate');
 
       final w1After = await DatabaseService.getWindowByAlias('F-555555-03-044');
       expect(w1After, isNotNull);
@@ -572,7 +585,8 @@ void main() {
       final winCatalogAfter =
           await DatabaseService.getAllErrorCatalog(assetType: 'window');
       expect(winCatalogAfter.any((c) => c.code.startsWith('WIN_COL_')), isFalse,
-          reason: 'Exported 9.1 header must match existing catalog entry without creating WIN_COL_*');
+          reason:
+              'Exported 9.1 header must match existing catalog entry without creating WIN_COL_*');
 
       final errsAfter = await DatabaseService.getInspectionWindowErrors(j1Id);
       final err91After = errsAfter.firstWhere((e) => e.errorCode == '9.1');

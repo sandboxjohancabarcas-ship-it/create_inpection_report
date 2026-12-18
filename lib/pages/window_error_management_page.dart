@@ -528,354 +528,404 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
             // Filter errors based on category and search query
             final query = searchController.text.trim().toLowerCase();
             final filteredErrors = selectableCatalog.where((error) {
-            final matchesCategory = selectedCategory == null ||
-                selectedCategory!.isEmpty ||
-                error.category.toLowerCase() == selectedCategory!.toLowerCase();
-            if (!matchesCategory) return false;
+              final matchesCategory = selectedCategory == null ||
+                  selectedCategory!.isEmpty ||
+                  error.category.toLowerCase() ==
+                      selectedCategory!.toLowerCase();
+              if (!matchesCategory) return false;
 
-            if (query.isEmpty) return true;
+              if (query.isEmpty) return true;
 
-            return error.code.toLowerCase().contains(query) ||
-                error.category.toLowerCase().contains(query) ||
-                error.description.toLowerCase().contains(query) ||
-                error.recommendation.toLowerCase().contains(query);
-          }).toList();
+              return error.code.toLowerCase().contains(query) ||
+                  error.category.toLowerCase().contains(query) ||
+                  error.description.toLowerCase().contains(query) ||
+                  error.recommendation.toLowerCase().contains(query);
+            }).toList();
 
-          return AlertDialog(
-            title: Row(
-              children: [
-                Icon(Icons.report_problem,
-                    color:
-                        isProvisional ? Colors.orange : Colors.blue.shade700),
-                const SizedBox(width: 8),
-                Text(isProvisional
-                    ? 'Provisorischen Mangel erfassen'
-                    : 'Mangel hinzufügen'),
-              ],
-            ),
-            content: SizedBox(
-              width: dialogWidth,
-              height: dialogHeight,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Mode Toggle (ChoiceChip)
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Center(
-                                  child: Text('Aus Katalog wählen')),
-                              selected: !isProvisional,
-                              onSelected: (selected) {
-                                if (selected) {
-                                  dialogSetState(() => isProvisional = false);
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Center(
-                                  child: Text('Neuer / Provisorischer Mangel')),
-                              selected: isProvisional,
-                              onSelected: (selected) {
-                                if (selected) {
-                                  dialogSetState(() {
-                                    isProvisional = true;
-                                    final cat = isCustomProvisionalCategory
-                                        ? customCategoryController.text.trim()
-                                        : (selectedProvisionalCategory ??
-                                            'Fenster allgemein');
-                                    if (codeController.text.trim().isEmpty) {
-                                      codeController.text = proposeNextCode(
-                                          cat.isNotEmpty
-                                              ? cat
-                                              : 'Fenster allgemein');
-                                    }
-                                  });
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    if (!isProvisional) ...[
-                      if (selectedError == null) ...[
-                        // Category Selection & Search Bar
-                        Card(
-                          elevation: 0,
-                          color: Colors.blue.shade50.withValues(alpha: 0.5),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            side: BorderSide(color: Colors.blue.shade200),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(Icons.category,
-                                        size: 18, color: Colors.blue),
-                                    const SizedBox(width: 6),
-                                    const Text(
-                                      '1. Fehlerkategorie wählen:',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13),
-                                    ),
-                                    if (selectedCategory != null &&
-                                        selectedCategory!.isNotEmpty) ...[
-                                      const Spacer(),
-                                      TextButton(
-                                        onPressed: () => dialogSetState(
-                                            () => selectedCategory = null),
-                                        style: TextButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
-                                          minimumSize: Size.zero,
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                        child: const Text(
-                                            'Kategorie zurücksetzen',
-                                            style: TextStyle(fontSize: 12)),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                DropdownButtonFormField<String?>(
-                                  initialValue: selectedCategory,
-                                  isExpanded: true,
-                                  decoration: InputDecoration(
-                                    contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 10),
-                                    border: const OutlineInputBorder(),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    hintText:
-                                        'Alle Kategorien (${_catalog.length} Mängel)',
-                                  ),
-                                  items: [
-                                    DropdownMenuItem<String?>(
-                                      value: null,
-                                      child: Text(
-                                        'Alle Kategorien (${_catalog.length} Mängel)',
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.bold),
-                                      ),
-                                    ),
-                                    ...categories.map((cat) {
-                                      final count = _catalog
-                                          .where((e) =>
-                                              e.category.toLowerCase() ==
-                                              cat.toLowerCase())
-                                          .length;
-                                      return DropdownMenuItem<String?>(
-                                        value: cat,
-                                        child: Text('$cat ($count Mängel)'),
-                                      );
-                                    }),
-                                  ],
-                                  onChanged: (value) {
-                                    dialogSetState(() {
-                                      selectedCategory = value;
-                                    });
-                                  },
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.search,
-                                        size: 18, color: Colors.blue),
-                                    const SizedBox(width: 6),
-                                    const Text(
-                                      '2. Suche (nach Code, Kategorie oder Text):',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                TextField(
-                                  controller: searchController,
-                                  decoration: InputDecoration(
-                                    contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 10),
-                                    labelText: 'Suchbegriff eingeben...',
-                                    hintText:
-                                        'z. B. 9.1, Dichtung, Griff, Beschlag, Raffstore...',
-                                    border: const OutlineInputBorder(),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    prefixIcon: const Icon(Icons.search),
-                                    suffixIcon: searchController.text.isNotEmpty
-                                        ? IconButton(
-                                            icon: const Icon(Icons.clear),
-                                            onPressed: () {
-                                              searchController.clear();
-                                              dialogSetState(() {});
-                                            },
-                                          )
-                                        : null,
-                                  ),
-                                  onChanged: (_) => dialogSetState(() {}),
-                                ),
-                              ],
-                            ),
-                          ),
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(Icons.report_problem,
+                      color:
+                          isProvisional ? Colors.orange : Colors.blue.shade700),
+                  const SizedBox(width: 8),
+                  Text(isProvisional
+                      ? 'Provisorischen Mangel erfassen'
+                      : 'Mangel hinzufügen'),
+                ],
+              ),
+              content: SizedBox(
+                width: dialogWidth,
+                height: dialogHeight,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Mode Toggle (ChoiceChip)
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade100,
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                        const SizedBox(height: 10),
-
-                        // Error List View Header
-                        Row(
+                        child: Row(
                           children: [
-                            Text(
-                              '${filteredErrors.length} Mängel gefunden',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.blue.shade900,
-                                fontSize: 13,
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Center(
+                                    child: Text('Aus Katalog wählen')),
+                                selected: !isProvisional,
+                                onSelected: (selected) {
+                                  if (selected) {
+                                    dialogSetState(() => isProvisional = false);
+                                  }
+                                },
                               ),
                             ),
-                            if (selectedCategory != null &&
-                                selectedCategory!.isNotEmpty)
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Center(
+                                    child:
+                                        Text('Neuer / Provisorischer Mangel')),
+                                selected: isProvisional,
+                                onSelected: (selected) {
+                                  if (selected) {
+                                    dialogSetState(() {
+                                      isProvisional = true;
+                                      final cat = isCustomProvisionalCategory
+                                          ? customCategoryController.text.trim()
+                                          : (selectedProvisionalCategory ??
+                                              'Fenster allgemein');
+                                      if (codeController.text.trim().isEmpty) {
+                                        codeController.text = proposeNextCode(
+                                            cat.isNotEmpty
+                                                ? cat
+                                                : 'Fenster allgemein');
+                                      }
+                                    });
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      if (!isProvisional) ...[
+                        if (selectedError == null) ...[
+                          // Category Selection & Search Bar
+                          Card(
+                            elevation: 0,
+                            color: Colors.blue.shade50.withValues(alpha: 0.5),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              side: BorderSide(color: Colors.blue.shade200),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.category,
+                                          size: 18, color: Colors.blue),
+                                      const SizedBox(width: 6),
+                                      const Text(
+                                        '1. Fehlerkategorie wählen:',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13),
+                                      ),
+                                      if (selectedCategory != null &&
+                                          selectedCategory!.isNotEmpty) ...[
+                                        const Spacer(),
+                                        TextButton(
+                                          onPressed: () => dialogSetState(
+                                              () => selectedCategory = null),
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
+                                          child: const Text(
+                                              'Kategorie zurücksetzen',
+                                              style: TextStyle(fontSize: 12)),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  DropdownButtonFormField<String?>(
+                                    initialValue: selectedCategory,
+                                    isExpanded: true,
+                                    decoration: InputDecoration(
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 10),
+                                      border: const OutlineInputBorder(),
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      hintText:
+                                          'Alle Kategorien (${_catalog.length} Mängel)',
+                                    ),
+                                    items: [
+                                      DropdownMenuItem<String?>(
+                                        value: null,
+                                        child: Text(
+                                          'Alle Kategorien (${_catalog.length} Mängel)',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.bold),
+                                        ),
+                                      ),
+                                      ...categories.map((cat) {
+                                        final count = _catalog
+                                            .where((e) =>
+                                                e.category.toLowerCase() ==
+                                                cat.toLowerCase())
+                                            .length;
+                                        return DropdownMenuItem<String?>(
+                                          value: cat,
+                                          child: Text('$cat ($count Mängel)'),
+                                        );
+                                      }),
+                                    ],
+                                    onChanged: (value) {
+                                      dialogSetState(() {
+                                        selectedCategory = value;
+                                      });
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.search,
+                                          size: 18, color: Colors.blue),
+                                      const SizedBox(width: 6),
+                                      const Text(
+                                        '2. Suche (nach Code, Kategorie oder Text):',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  TextField(
+                                    controller: searchController,
+                                    decoration: InputDecoration(
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 10),
+                                      labelText: 'Suchbegriff eingeben...',
+                                      hintText:
+                                          'z. B. 9.1, Dichtung, Griff, Beschlag, Raffstore...',
+                                      border: const OutlineInputBorder(),
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      prefixIcon: const Icon(Icons.search),
+                                      suffixIcon:
+                                          searchController.text.isNotEmpty
+                                              ? IconButton(
+                                                  icon: const Icon(Icons.clear),
+                                                  onPressed: () {
+                                                    searchController.clear();
+                                                    dialogSetState(() {});
+                                                  },
+                                                )
+                                              : null,
+                                    ),
+                                    onChanged: (_) => dialogSetState(() {}),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+
+                          // Error List View Header
+                          Row(
+                            children: [
                               Text(
-                                ' in "$selectedCategory"',
+                                '${filteredErrors.length} Mängel gefunden',
                                 style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.blue.shade700,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.blue.shade900,
                                   fontSize: 13,
                                 ),
                               ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-
-                        // Error List
-                        Container(
-                          height: 320,
-                          decoration: BoxDecoration(
-                            border: Border.all(color: Colors.grey.shade300),
-                            borderRadius: BorderRadius.circular(8),
-                            color: Colors.grey.shade50,
-                          ),
-                          child: filteredErrors.isEmpty
-                              ? Center(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.search_off,
-                                          size: 48,
-                                          color: Colors.grey.shade400),
-                                      const SizedBox(height: 8),
-                                      const Text(
-                                        'Keine passenden Mängel gefunden',
-                                        style: TextStyle(
-                                            color: Colors.grey,
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w500),
-                                      ),
-                                    ],
+                              if (selectedCategory != null &&
+                                  selectedCategory!.isNotEmpty)
+                                Text(
+                                  ' in "$selectedCategory"',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.blue.shade700,
+                                    fontSize: 13,
                                   ),
-                                )
-                              : ListView.separated(
-                                  padding: const EdgeInsets.all(6),
-                                  itemCount: filteredErrors.length,
-                                  separatorBuilder: (_, __) =>
-                                      const SizedBox(height: 4),
-                                  itemBuilder: (context, index) {
-                                    final err = filteredErrors[index];
-                                    final isErrNotice = err.isNotice;
-                                    return Card(
-                                      margin: EdgeInsets.zero,
-                                      elevation: 1,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(6),
-                                        side: BorderSide(
-                                            color: isErrNotice
-                                                ? Colors.amber.shade200
-                                                : Colors.grey.shade200),
-                                      ),
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(6),
-                                        onTap: () {
-                                          dialogSetState(() {
-                                            selectedError = err;
-                                            selectedSeverity =
-                                                ErrorStatusHelper
-                                                    .normalizeSeverity(
-                                              err.severity.isNotEmpty
-                                                  ? err.severity
-                                                  : (isErrNotice
-                                                      ? 'low'
-                                                      : 'medium'),
-                                            );
-                                          });
-                                        },
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 8),
-                                          child: Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              CircleAvatar(
-                                                radius: 16,
-                                                backgroundColor: isErrNotice
-                                                    ? Colors.amber.shade100
-                                                    : Colors.blue.shade100,
-                                                child: Text(
-                                                  err.code.isNotEmpty
-                                                      ? err.code.split('.')[0]
-                                                      : (isErrNotice
-                                                          ? 'H'
-                                                          : 'W'),
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: isErrNotice
-                                                        ? Colors.amber.shade900
-                                                        : Colors.blue.shade900,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+
+                          // Error List
+                          Container(
+                            height: 320,
+                            decoration: BoxDecoration(
+                              border: Border.all(color: Colors.grey.shade300),
+                              borderRadius: BorderRadius.circular(8),
+                              color: Colors.grey.shade50,
+                            ),
+                            child: filteredErrors.isEmpty
+                                ? Center(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(Icons.search_off,
+                                            size: 48,
+                                            color: Colors.grey.shade400),
+                                        const SizedBox(height: 8),
+                                        const Text(
+                                          'Keine passenden Mängel gefunden',
+                                          style: TextStyle(
+                                              color: Colors.grey,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w500),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : ListView.separated(
+                                    padding: const EdgeInsets.all(6),
+                                    itemCount: filteredErrors.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(height: 4),
+                                    itemBuilder: (context, index) {
+                                      final err = filteredErrors[index];
+                                      final isErrNotice = err.isNotice;
+                                      return Card(
+                                        margin: EdgeInsets.zero,
+                                        elevation: 1,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          side: BorderSide(
+                                              color: isErrNotice
+                                                  ? Colors.amber.shade200
+                                                  : Colors.grey.shade200),
+                                        ),
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          onTap: () {
+                                            dialogSetState(() {
+                                              selectedError = err;
+                                              selectedSeverity =
+                                                  ErrorStatusHelper
+                                                      .normalizeSeverity(
+                                                err.severity.isNotEmpty
+                                                    ? err.severity
+                                                    : (isErrNotice
+                                                        ? 'low'
+                                                        : 'medium'),
+                                              );
+                                            });
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 8),
+                                            child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                CircleAvatar(
+                                                  radius: 16,
+                                                  backgroundColor: isErrNotice
+                                                      ? Colors.amber.shade100
+                                                      : Colors.blue.shade100,
+                                                  child: Text(
+                                                    err.code.isNotEmpty
+                                                        ? err.code.split('.')[0]
+                                                        : (isErrNotice
+                                                            ? 'H'
+                                                            : 'W'),
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: isErrNotice
+                                                          ? Colors
+                                                              .amber.shade900
+                                                          : Colors
+                                                              .blue.shade900,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 10),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Row(
-                                                      children: [
-                                                        Text(
-                                                          err.code,
-                                                          style:
-                                                              const TextStyle(
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Row(
+                                                        children: [
+                                                          Text(
+                                                            err.code,
+                                                            style: const TextStyle(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                                fontSize: 13),
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 8),
+                                                          if (isErrNotice) ...[
+                                                            Container(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .symmetric(
+                                                                      horizontal:
+                                                                          6,
+                                                                      vertical:
+                                                                          1),
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: Colors
+                                                                    .amber
+                                                                    .shade100,
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            4),
+                                                                border: Border.all(
+                                                                    color: Colors
+                                                                        .amber
+                                                                        .shade400),
+                                                              ),
+                                                              child: Text(
+                                                                'Hinweis',
+                                                                style:
+                                                                    TextStyle(
+                                                                  fontSize: 10,
+                                                                  color: Colors
+                                                                      .amber
+                                                                      .shade900,
                                                                   fontWeight:
                                                                       FontWeight
                                                                           .bold,
-                                                                  fontSize: 13),
-                                                        ),
-                                                        const SizedBox(
-                                                            width: 8),
-                                                        if (isErrNotice) ...[
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            const SizedBox(
+                                                                width: 6),
+                                                          ],
                                                           Container(
                                                             padding:
                                                                 const EdgeInsets
@@ -886,1114 +936,923 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                                                                         1),
                                                             decoration:
                                                                 BoxDecoration(
-                                                              color: Colors
-                                                                  .amber
-                                                                  .shade100,
+                                                              color: isErrNotice
+                                                                  ? Colors.amber
+                                                                      .shade50
+                                                                  : Colors.blue
+                                                                      .shade50,
                                                               borderRadius:
                                                                   BorderRadius
                                                                       .circular(
                                                                           4),
                                                               border: Border.all(
-                                                                  color: Colors
-                                                                      .amber
-                                                                      .shade400),
+                                                                  color: isErrNotice
+                                                                      ? Colors
+                                                                          .amber
+                                                                          .shade300
+                                                                      : Colors
+                                                                          .blue
+                                                                          .shade200),
                                                             ),
                                                             child: Text(
-                                                              'Hinweis',
+                                                              err.category,
                                                               style: TextStyle(
-                                                                fontSize: 10,
-                                                                color: Colors
-                                                                    .amber
-                                                                    .shade900,
+                                                                fontSize: 11,
+                                                                color: isErrNotice
+                                                                    ? Colors
+                                                                        .amber
+                                                                        .shade900
+                                                                    : Colors
+                                                                        .blue
+                                                                        .shade800,
                                                                 fontWeight:
                                                                     FontWeight
-                                                                        .bold,
+                                                                        .w500,
                                                               ),
                                                             ),
                                                           ),
                                                           const SizedBox(
                                                               width: 6),
-                                                        ],
-                                                        Container(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .symmetric(
-                                                                  horizontal: 6,
-                                                                  vertical: 1),
-                                                          decoration:
-                                                              BoxDecoration(
-                                                            color: isErrNotice
-                                                                ? Colors.amber
-                                                                    .shade50
-                                                                : Colors.blue
-                                                                    .shade50,
-                                                            borderRadius:
-                                                                BorderRadius
-                                                                    .circular(
-                                                                        4),
-                                                            border: Border.all(
-                                                                color: isErrNotice
-                                                                    ? Colors
-                                                                        .amber
-                                                                        .shade300
-                                                                    : Colors
-                                                                        .blue
-                                                                        .shade200),
-                                                          ),
-                                                          child: Text(
-                                                            err.category,
-                                                            style: TextStyle(
-                                                              fontSize: 11,
-                                                              color: isErrNotice
-                                                                  ? Colors.amber
-                                                                      .shade900
-                                                                  : Colors.blue
-                                                                      .shade800,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w500,
+                                                          Container(
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                                    horizontal:
+                                                                        6,
+                                                                    vertical:
+                                                                        1),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: _getSeverityColor(err
+                                                                      .severity)
+                                                                  .withValues(
+                                                                      alpha:
+                                                                          0.15),
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          4),
                                                             ),
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                            width: 6),
-                                                        Container(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .symmetric(
-                                                                  horizontal: 6,
-                                                                  vertical: 1),
-                                                          decoration:
-                                                              BoxDecoration(
-                                                            color: _getSeverityColor(
-                                                                    err
-                                                                        .severity)
-                                                                .withValues(
-                                                                    alpha:
-                                                                        0.15),
-                                                            borderRadius:
-                                                                BorderRadius
-                                                                    .circular(
-                                                                        4),
-                                                          ),
-                                                          child: Text(
-                                                            _getSeverityDisplay(
-                                                                err.severity),
-                                                            style: TextStyle(
-                                                              fontSize: 10,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .bold,
-                                                              color: _getSeverityColor(
+                                                            child: Text(
+                                                              _getSeverityDisplay(
                                                                   err.severity),
+                                                              style: TextStyle(
+                                                                fontSize: 10,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                                color: _getSeverityColor(
+                                                                    err.severity),
+                                                              ),
                                                             ),
                                                           ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    const SizedBox(height: 4),
-                                                    Text(
-                                                      err.description,
-                                                      style: const TextStyle(
-                                                          fontSize: 12,
-                                                          color:
-                                                              Colors.black87),
-                                                      maxLines: 2,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
-                                                  ],
+                                                        ],
+                                                      ),
+                                                      const SizedBox(height: 4),
+                                                      Text(
+                                                        err.description,
+                                                        style: const TextStyle(
+                                                            fontSize: 12,
+                                                            color:
+                                                                Colors.black87),
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
+                                                    ],
+                                                  ),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              ElevatedButton(
-                                                onPressed: () {
-                                                  dialogSetState(() {
-                                                    selectedError = err;
-                                                    selectedSeverity =
-                                                        ErrorStatusHelper
-                                                            .normalizeSeverity(
-                                                      err.severity.isNotEmpty
-                                                          ? err.severity
-                                                          : (isErrNotice
-                                                              ? 'low'
-                                                              : 'medium'),
-                                                    );
-                                                  });
-                                                },
-                                                style: ElevatedButton.styleFrom(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 10,
-                                                      vertical: 6),
-                                                  minimumSize: Size.zero,
-                                                  tapTargetSize:
-                                                      MaterialTapTargetSize
-                                                          .shrinkWrap,
-                                                  textStyle: const TextStyle(
-                                                      fontSize: 11),
+                                                const SizedBox(width: 8),
+                                                ElevatedButton(
+                                                  onPressed: () {
+                                                    dialogSetState(() {
+                                                      selectedError = err;
+                                                      selectedSeverity =
+                                                          ErrorStatusHelper
+                                                              .normalizeSeverity(
+                                                        err.severity.isNotEmpty
+                                                            ? err.severity
+                                                            : (isErrNotice
+                                                                ? 'low'
+                                                                : 'medium'),
+                                                      );
+                                                    });
+                                                  },
+                                                  style:
+                                                      ElevatedButton.styleFrom(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 6),
+                                                    minimumSize: Size.zero,
+                                                    tapTargetSize:
+                                                        MaterialTapTargetSize
+                                                            .shrinkWrap,
+                                                    textStyle: const TextStyle(
+                                                        fontSize: 11),
+                                                  ),
+                                                  child:
+                                                      const Text('Auswählen'),
                                                 ),
-                                                child: const Text('Auswählen'),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                    );
-                                  },
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ] else ...[
+                          // Selected Error Display Card
+                          Builder(
+                            builder: (context) {
+                              final isSelNotice = selectedError!.isNotice;
+                              return Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: isSelNotice
+                                      ? Colors.amber.shade50
+                                      : Colors.green.shade50,
+                                  border: Border.all(
+                                      color: isSelNotice
+                                          ? Colors.amber.shade400
+                                          : Colors.green.shade300,
+                                      width: 1.5),
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
-                        ),
-                      ] else ...[
-                        // Selected Error Display Card
-                        Builder(
-                          builder: (context) {
-                            final isSelNotice = selectedError!.isNotice;
-                            return Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: isSelNotice
-                                    ? Colors.amber.shade50
-                                    : Colors.green.shade50,
-                                border: Border.all(
-                                    color: isSelNotice
-                                        ? Colors.amber.shade400
-                                        : Colors.green.shade300,
-                                    width: 1.5),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        isSelNotice
-                                            ? Icons.info_outline
-                                            : Icons.check_circle,
-                                        color: isSelNotice
-                                            ? Colors.amber.shade900
-                                            : Colors.green,
-                                        size: 22,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        isSelNotice
-                                            ? 'Ausgewählter Hinweis:'
-                                            : 'Ausgewählter Mangel:',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          isSelNotice
+                                              ? Icons.info_outline
+                                              : Icons.check_circle,
                                           color: isSelNotice
                                               ? Colors.amber.shade900
-                                              : Colors.green.shade900,
-                                          fontSize: 14,
+                                              : Colors.green,
+                                          size: 22,
                                         ),
-                                      ),
-                                      const Spacer(),
-                                      OutlinedButton.icon(
-                                        onPressed: () => dialogSetState(
-                                            () => selectedError = null),
-                                        icon: const Icon(Icons.swap_horiz,
-                                            size: 16),
-                                        label: Text(isSelNotice
-                                            ? 'Anderen Hinweis wählen'
-                                            : 'Anderen Mangel wählen'),
-                                        style: OutlinedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 4),
-                                          minimumSize: Size.zero,
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const Divider(),
-                                  Row(
-                                    children: [
-                                      Text(
-                                        selectedError!.code,
-                                        style: const TextStyle(
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          isSelNotice
+                                              ? 'Ausgewählter Hinweis:'
+                                              : 'Ausgewählter Mangel:',
+                                          style: TextStyle(
                                             fontWeight: FontWeight.bold,
-                                            fontSize: 15),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      if (isSelNotice) ...[
+                                            color: isSelNotice
+                                                ? Colors.amber.shade900
+                                                : Colors.green.shade900,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        OutlinedButton.icon(
+                                          onPressed: () => dialogSetState(
+                                              () => selectedError = null),
+                                          icon: const Icon(Icons.swap_horiz,
+                                              size: 16),
+                                          label: Text(isSelNotice
+                                              ? 'Anderen Hinweis wählen'
+                                              : 'Anderen Mangel wählen'),
+                                          style: OutlinedButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 4),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const Divider(),
+                                    Row(
+                                      children: [
+                                        Text(
+                                          selectedError!.code,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        if (isSelNotice) ...[
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: Colors.amber.shade100,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                              border: Border.all(
+                                                  color: Colors.amber.shade400),
+                                            ),
+                                            child: Text(
+                                              'Hinweis',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.amber.shade900,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                        ],
                                         Container(
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 8, vertical: 2),
                                           decoration: BoxDecoration(
-                                            color: Colors.amber.shade100,
+                                            color: isSelNotice
+                                                ? Colors.amber.shade100
+                                                : Colors.blue.shade100,
                                             borderRadius:
                                                 BorderRadius.circular(4),
-                                            border: Border.all(
-                                                color: Colors.amber.shade400),
                                           ),
                                           child: Text(
-                                            'Hinweis',
+                                            selectedError!.category,
                                             style: TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.amber.shade900,
-                                              fontWeight: FontWeight.bold,
-                                            ),
+                                                fontSize: 12,
+                                                color: isSelNotice
+                                                    ? Colors.amber.shade900
+                                                    : Colors.blue.shade900,
+                                                fontWeight: FontWeight.w600),
                                           ),
                                         ),
                                         const SizedBox(width: 8),
-                                      ],
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: isSelNotice
-                                              ? Colors.amber.shade100
-                                              : Colors.blue.shade100,
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                        ),
-                                        child: Text(
-                                          selectedError!.category,
-                                          style: TextStyle(
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: _getSeverityColor(
+                                                    selectedSeverity)
+                                                .withValues(alpha: 0.2),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            _getSeverityDisplay(
+                                                selectedSeverity),
+                                            style: TextStyle(
                                               fontSize: 12,
-                                              color: isSelNotice
-                                                  ? Colors.amber.shade900
-                                                  : Colors.blue.shade900,
-                                              fontWeight: FontWeight.w600),
+                                              fontWeight: FontWeight.bold,
+                                              color: _getSeverityColor(
+                                                  selectedSeverity),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(selectedError!.description,
+                                        style: const TextStyle(fontSize: 13)),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 16),
+
+                          // Quantity & Severity Configuration
+                          Row(
+                            children: [
+                              const Text('Anzahl / Menge: ',
+                                  style:
+                                      TextStyle(fontWeight: FontWeight.bold)),
+                              IconButton(
+                                icon: const Icon(Icons.remove_circle_outline),
+                                onPressed: () {
+                                  if (selectedQuantity > 1) {
+                                    dialogSetState(() => selectedQuantity--);
+                                  }
+                                },
+                              ),
+                              Text('$selectedQuantity',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16)),
+                              IconButton(
+                                icon: const Icon(Icons.add_circle_outline),
+                                onPressed: () =>
+                                    dialogSetState(() => selectedQuantity++),
+                              ),
+                              const Spacer(),
+                              SizedBox(
+                                width: 170,
+                                child: DropdownButtonFormField<String>(
+                                  initialValue:
+                                      ErrorStatusHelper.normalizeSeverity(
+                                          selectedSeverity),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Schweregrad',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                  items: const [
+                                    DropdownMenuItem(
+                                        value: 'low', child: Text('Niedrig')),
+                                    DropdownMenuItem(
+                                        value: 'medium', child: Text('Mittel')),
+                                    DropdownMenuItem(
+                                        value: 'high', child: Text('Hoch')),
+                                    DropdownMenuItem(
+                                        value: 'critical',
+                                        child: Text('Kritisch')),
+                                  ],
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      dialogSetState(
+                                          () => selectedSeverity = val);
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Notes section
+                          TextField(
+                            controller: notesController,
+                            decoration: const InputDecoration(
+                              labelText: 'Notizen zum Mangel',
+                              hintText:
+                                  'Detaillierte Beobachtungen, Fundort, Bemerkungen...',
+                              border: OutlineInputBorder(),
+                            ),
+                            maxLines: 2,
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Photos section in dialog
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Fotonachweis (${dialogPhotos.length} Fotos):',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
+                              Row(
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final photo = await _pickImageAsBase64(
+                                          ImageSource.camera);
+                                      if (photo != null) {
+                                        dialogSetState(
+                                            () => dialogPhotos.add(photo));
+                                      }
+                                    },
+                                    icon:
+                                        const Icon(Icons.camera_alt, size: 16),
+                                    label: const Text('Kamera'),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final photo = await _pickImageAsBase64(
+                                          ImageSource.gallery);
+                                      if (photo != null) {
+                                        dialogSetState(
+                                            () => dialogPhotos.add(photo));
+                                      }
+                                    },
+                                    icon: const Icon(Icons.photo_library,
+                                        size: 16),
+                                    label: const Text('Galerie'),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          if (dialogPhotos.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              height: 60,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: dialogPhotos.length,
+                                itemBuilder: (ctx, idx) {
+                                  final pData = dialogPhotos[idx];
+                                  Uint8List? pBytes;
+                                  try {
+                                    pBytes = base64Decode(pData);
+                                  } catch (_) {}
+                                  return Stack(
+                                    children: [
+                                      Container(
+                                        width: 60,
+                                        height: 60,
+                                        margin: const EdgeInsets.only(right: 8),
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          border: Border.all(
+                                              color: Colors.grey.shade300),
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          child: pBytes != null
+                                              ? Image.memory(pBytes,
+                                                  fit: BoxFit.cover)
+                                              : const Icon(Icons.image),
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: _getSeverityColor(
-                                                  selectedSeverity)
-                                              .withValues(alpha: 0.2),
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                        ),
-                                        child: Text(
-                                          _getSeverityDisplay(selectedSeverity),
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                            color: _getSeverityColor(
-                                                selectedSeverity),
+                                      Positioned(
+                                        top: 2,
+                                        right: 10,
+                                        child: GestureDetector(
+                                          onTap: () => dialogSetState(
+                                              () => dialogPhotos.removeAt(idx)),
+                                          child: Container(
+                                            padding: const EdgeInsets.all(2),
+                                            decoration: const BoxDecoration(
+                                                color: Colors.red,
+                                                shape: BoxShape.circle),
+                                            child: const Icon(Icons.close,
+                                                size: 12, color: Colors.white),
                                           ),
                                         ),
                                       ),
                                     ],
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(selectedError!.description,
-                                      style: const TextStyle(fontSize: 13)),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Quantity & Severity Configuration
-                        Row(
-                          children: [
-                            const Text('Anzahl / Menge: ',
-                                style: TextStyle(fontWeight: FontWeight.bold)),
-                            IconButton(
-                              icon: const Icon(Icons.remove_circle_outline),
-                              onPressed: () {
-                                if (selectedQuantity > 1) {
-                                  dialogSetState(() => selectedQuantity--);
-                                }
-                              },
-                            ),
-                            Text('$selectedQuantity',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold, fontSize: 16)),
-                            IconButton(
-                              icon: const Icon(Icons.add_circle_outline),
-                              onPressed: () =>
-                                  dialogSetState(() => selectedQuantity++),
-                            ),
-                            const Spacer(),
-                            SizedBox(
-                              width: 170,
-                              child: DropdownButtonFormField<String>(
-                                initialValue: ErrorStatusHelper
-                                    .normalizeSeverity(selectedSeverity),
-                                decoration: const InputDecoration(
-                                  labelText: 'Schweregrad',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
-                                ),
-                                items: const [
-                                  DropdownMenuItem(
-                                      value: 'low', child: Text('Niedrig')),
-                                  DropdownMenuItem(
-                                      value: 'medium', child: Text('Mittel')),
-                                  DropdownMenuItem(
-                                      value: 'high', child: Text('Hoch')),
-                                  DropdownMenuItem(
-                                      value: 'critical',
-                                      child: Text('Kritisch')),
-                                ],
-                                onChanged: (val) {
-                                  if (val != null) {
-                                    dialogSetState(
-                                        () => selectedSeverity = val);
-                                  }
+                                  );
                                 },
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Notes section
-                        TextField(
-                          controller: notesController,
-                          decoration: const InputDecoration(
-                            labelText: 'Notizen zum Mangel',
-                            hintText:
-                                'Detaillierte Beobachtungen, Fundort, Bemerkungen...',
-                            border: OutlineInputBorder(),
+                        ],
+                      ] else ...[
+                        // Provisional / Custom Defect Mode
+                        Card(
+                          elevation: 0,
+                          color: Colors.orange.shade50.withValues(alpha: 0.4),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            side: BorderSide(color: Colors.orange.shade200),
                           ),
-                          maxLines: 2,
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Photos section in dialog
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Fotonachweis (${dialogPhotos.length} Fotos):',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 13),
-                            ),
-                            Row(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                OutlinedButton.icon(
-                                  onPressed: () async {
-                                    final photo = await _pickImageAsBase64(
-                                        ImageSource.camera);
-                                    if (photo != null) {
-                                      dialogSetState(
-                                          () => dialogPhotos.add(photo));
-                                    }
-                                  },
-                                  icon: const Icon(Icons.camera_alt, size: 16),
-                                  label: const Text('Kamera'),
-                                  style: OutlinedButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
-                                    minimumSize: Size.zero,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                OutlinedButton.icon(
-                                  onPressed: () async {
-                                    final photo = await _pickImageAsBase64(
-                                        ImageSource.gallery);
-                                    if (photo != null) {
-                                      dialogSetState(
-                                          () => dialogPhotos.add(photo));
-                                    }
-                                  },
-                                  icon:
-                                      const Icon(Icons.photo_library, size: 16),
-                                  label: const Text('Galerie'),
-                                  style: OutlinedButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
-                                    minimumSize: Size.zero,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        if (dialogPhotos.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            height: 60,
-                            child: ListView.builder(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: dialogPhotos.length,
-                              itemBuilder: (ctx, idx) {
-                                final pData = dialogPhotos[idx];
-                                Uint8List? pBytes;
-                                try {
-                                  pBytes = base64Decode(pData);
-                                } catch (_) {}
-                                return Stack(
+                                Row(
                                   children: [
-                                    Container(
-                                      width: 60,
-                                      height: 60,
-                                      margin: const EdgeInsets.only(right: 8),
+                                    const Icon(Icons.edit_note,
+                                        color: Colors.orange),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Neuen Mangel beschreiben',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.orange.shade900),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Category Dropdown or Custom Category
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: isCustomProvisionalCategory
+                                          ? TextFormField(
+                                              controller:
+                                                  customCategoryController,
+                                              decoration: const InputDecoration(
+                                                labelText: 'Neue Kategorie *',
+                                                border: OutlineInputBorder(),
+                                                isDense: true,
+                                              ),
+                                              onChanged: (val) {
+                                                if (val.trim().isNotEmpty) {
+                                                  codeController.text =
+                                                      proposeNextCode(
+                                                          val.trim());
+                                                  dialogSetState(() {});
+                                                }
+                                              },
+                                            )
+                                          : DropdownButtonFormField<String>(
+                                              initialValue:
+                                                  selectedProvisionalCategory,
+                                              decoration: const InputDecoration(
+                                                labelText: 'Kategorie',
+                                                border: OutlineInputBorder(),
+                                                isDense: true,
+                                              ),
+                                              items: categories.map((cat) {
+                                                return DropdownMenuItem(
+                                                    value: cat,
+                                                    child: Text(cat));
+                                              }).toList(),
+                                              onChanged: (val) {
+                                                if (val != null) {
+                                                  dialogSetState(() {
+                                                    selectedProvisionalCategory =
+                                                        val;
+                                                    codeController.text =
+                                                        proposeNextCode(val);
+                                                  });
+                                                }
+                                              },
+                                            ),
+                                    ),
+                                    if (categories.isNotEmpty) ...[
+                                      const SizedBox(width: 8),
+                                      IconButton(
+                                        icon: Icon(isCustomProvisionalCategory
+                                            ? Icons.list
+                                            : Icons.add),
+                                        tooltip: isCustomProvisionalCategory
+                                            ? 'Vorhandene Kategorien wählen'
+                                            : 'Neue Kategorie anlegen',
+                                        onPressed: () {
+                                          dialogSetState(() {
+                                            isCustomProvisionalCategory =
+                                                !isCustomProvisionalCategory;
+                                            final cat = isCustomProvisionalCategory
+                                                ? customCategoryController.text
+                                                    .trim()
+                                                : (selectedProvisionalCategory ??
+                                                    'Fenster allgemein');
+                                            codeController.text =
+                                                proposeNextCode(cat.isNotEmpty
+                                                    ? cat
+                                                    : 'Fenster allgemein');
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Code & Recommendation Button
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextFormField(
+                                        controller: codeController,
+                                        decoration: InputDecoration(
+                                          labelText: 'Mängel-Code *',
+                                          hintText: 'z. B. 9.16, 20.10...',
+                                          border: const OutlineInputBorder(),
+                                          isDense: true,
+                                          suffixIcon: IconButton(
+                                            tooltip:
+                                                'Nächsten freien Code berechnen',
+                                            icon: const Icon(Icons.auto_awesome,
+                                                color: Colors.blue),
+                                            onPressed: () {
+                                              final cat =
+                                                  isCustomProvisionalCategory
+                                                      ? customCategoryController
+                                                          .text
+                                                          .trim()
+                                                      : (selectedProvisionalCategory ??
+                                                          'Fenster allgemein');
+                                              codeController.text =
+                                                  proposeNextCode(cat.isNotEmpty
+                                                      ? cat
+                                                      : 'Fenster allgemein');
+                                              dialogSetState(() {});
+                                            },
+                                          ),
+                                        ),
+                                        onChanged: (_) => dialogSetState(() {}),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 12),
+                                      ),
+                                      onPressed: () {
+                                        final cat = isCustomProvisionalCategory
+                                            ? customCategoryController.text
+                                                .trim()
+                                            : (selectedProvisionalCategory ??
+                                                'Fenster allgemein');
+                                        codeController.text = proposeNextCode(
+                                            cat.isNotEmpty
+                                                ? cat
+                                                : 'Fenster allgemein');
+                                        dialogSetState(() {});
+                                      },
+                                      icon: const Icon(Icons.tag, size: 16),
+                                      label: const Text('Code vorschlagen',
+                                          style: TextStyle(fontSize: 12)),
+                                    ),
+                                  ],
+                                ),
+
+                                // Live Code Collision Warning
+                                Builder(builder: (context) {
+                                  final code = codeController.text.trim();
+                                  final collision = findCollision(code);
+                                  if (collision != null) {
+                                    return Container(
+                                      margin: const EdgeInsets.only(top: 8),
+                                      padding: const EdgeInsets.all(8),
                                       decoration: BoxDecoration(
+                                        color: Colors.red.shade50,
                                         borderRadius: BorderRadius.circular(6),
                                         border: Border.all(
-                                            color: Colors.grey.shade300),
+                                            color: Colors.red.shade300),
                                       ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(6),
-                                        child: pBytes != null
-                                            ? Image.memory(pBytes,
-                                                fit: BoxFit.cover)
-                                            : const Icon(Icons.image),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 2,
-                                      right: 10,
-                                      child: GestureDetector(
-                                        onTap: () => dialogSetState(
-                                            () => dialogPhotos.removeAt(idx)),
-                                        child: Container(
-                                          padding: const EdgeInsets.all(2),
-                                          decoration: const BoxDecoration(
-                                              color: Colors.red,
-                                              shape: BoxShape.circle),
-                                          child: const Icon(Icons.close,
-                                              size: 12, color: Colors.white),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ],
-                    ] else ...[
-                      // Provisional / Custom Defect Mode
-                      Card(
-                        elevation: 0,
-                        color: Colors.orange.shade50.withValues(alpha: 0.4),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          side: BorderSide(color: Colors.orange.shade200),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.edit_note,
-                                      color: Colors.orange),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'Neuen Mangel beschreiben',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.orange.shade900),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-
-                              // Category Dropdown or Custom Category
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: isCustomProvisionalCategory
-                                        ? TextFormField(
-                                            controller:
-                                                customCategoryController,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Neue Kategorie *',
-                                              border: OutlineInputBorder(),
-                                              isDense: true,
+                                      child: Row(
+                                        children: [
+                                          const Icon(Icons.error_outline,
+                                              size: 18, color: Colors.red),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              'Code "$code" ist bereits an "${collision.description}" vergeben!',
+                                              style: TextStyle(
+                                                  color: Colors.red.shade900,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.bold),
                                             ),
-                                            onChanged: (val) {
-                                              if (val.trim().isNotEmpty) {
-                                                codeController.text =
-                                                    proposeNextCode(val.trim());
-                                                dialogSetState(() {});
-                                              }
-                                            },
-                                          )
-                                        : DropdownButtonFormField<String>(
-                                            value: selectedProvisionalCategory,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Kategorie',
-                                              border: OutlineInputBorder(),
-                                              isDense: true,
-                                            ),
-                                            items: categories.map((cat) {
-                                              return DropdownMenuItem(
-                                                  value: cat, child: Text(cat));
-                                            }).toList(),
-                                            onChanged: (val) {
-                                              if (val != null) {
-                                                dialogSetState(() {
-                                                  selectedProvisionalCategory =
-                                                      val;
-                                                  codeController.text =
-                                                      proposeNextCode(val);
-                                                });
-                                              }
-                                            },
                                           ),
-                                  ),
-                                  if (categories.isNotEmpty) ...[
-                                    const SizedBox(width: 8),
+                                          TextButton(
+                                            onPressed: () {
+                                              final cat =
+                                                  isCustomProvisionalCategory
+                                                      ? customCategoryController
+                                                          .text
+                                                          .trim()
+                                                      : (selectedProvisionalCategory ??
+                                                          'Fenster allgemein');
+                                              codeController.text =
+                                                  proposeNextCode(cat.isNotEmpty
+                                                      ? cat
+                                                      : 'Fenster allgemein');
+                                              dialogSetState(() {});
+                                            },
+                                            child: const Text(
+                                                'Freien Code wählen',
+                                                style: TextStyle(fontSize: 12)),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }
+                                  return const SizedBox.shrink();
+                                }),
+                                const SizedBox(height: 12),
+
+                                // Severity & Quantity
+                                Row(
+                                  children: [
+                                    const Text('Anzahl: ',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold)),
                                     IconButton(
-                                      icon: Icon(isCustomProvisionalCategory
-                                          ? Icons.list
-                                          : Icons.add),
-                                      tooltip: isCustomProvisionalCategory
-                                          ? 'Vorhandene Kategorien wählen'
-                                          : 'Neue Kategorie anlegen',
+                                      icon: const Icon(
+                                          Icons.remove_circle_outline),
                                       onPressed: () {
-                                        dialogSetState(() {
-                                          isCustomProvisionalCategory =
-                                              !isCustomProvisionalCategory;
-                                          final cat = isCustomProvisionalCategory
-                                              ? customCategoryController.text
-                                                  .trim()
-                                              : (selectedProvisionalCategory ??
-                                                  'Fenster allgemein');
-                                          codeController.text = proposeNextCode(
-                                              cat.isNotEmpty
-                                                  ? cat
-                                                  : 'Fenster allgemein');
-                                        });
-                                      },
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-
-                              // Code & Recommendation Button
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextFormField(
-                                      controller: codeController,
-                                      decoration: InputDecoration(
-                                        labelText: 'Mängel-Code *',
-                                        hintText: 'z. B. 9.16, 20.10...',
-                                        border: const OutlineInputBorder(),
-                                        isDense: true,
-                                        suffixIcon: IconButton(
-                                          tooltip:
-                                              'Nächsten freien Code berechnen',
-                                          icon: const Icon(Icons.auto_awesome,
-                                              color: Colors.blue),
-                                          onPressed: () {
-                                            final cat = isCustomProvisionalCategory
-                                                ? customCategoryController.text
-                                                    .trim()
-                                                : (selectedProvisionalCategory ??
-                                                    'Fenster allgemein');
-                                            codeController.text =
-                                                proposeNextCode(cat.isNotEmpty
-                                                    ? cat
-                                                    : 'Fenster allgemein');
-                                            dialogSetState(() {});
-                                          },
-                                        ),
-                                      ),
-                                      onChanged: (_) => dialogSetState(() {}),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 12),
-                                    ),
-                                    onPressed: () {
-                                      final cat = isCustomProvisionalCategory
-                                          ? customCategoryController.text.trim()
-                                          : (selectedProvisionalCategory ??
-                                              'Fenster allgemein');
-                                      codeController.text = proposeNextCode(
-                                          cat.isNotEmpty
-                                              ? cat
-                                              : 'Fenster allgemein');
-                                      dialogSetState(() {});
-                                    },
-                                    icon: const Icon(Icons.tag, size: 16),
-                                    label: const Text('Code vorschlagen',
-                                        style: TextStyle(fontSize: 12)),
-                                  ),
-                                ],
-                              ),
-
-                              // Live Code Collision Warning
-                              Builder(builder: (context) {
-                                final code = codeController.text.trim();
-                                final collision = findCollision(code);
-                                if (collision != null) {
-                                  return Container(
-                                    margin: const EdgeInsets.only(top: 8),
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      color: Colors.red.shade50,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                          color: Colors.red.shade300),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        const Icon(Icons.error_outline,
-                                            size: 18, color: Colors.red),
-                                        const SizedBox(width: 6),
-                                        Expanded(
-                                          child: Text(
-                                            'Code "$code" ist bereits an "${collision.description}" vergeben!',
-                                            style: TextStyle(
-                                                color: Colors.red.shade900,
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.bold),
-                                          ),
-                                        ),
-                                        TextButton(
-                                          onPressed: () {
-                                            final cat = isCustomProvisionalCategory
-                                                ? customCategoryController.text
-                                                    .trim()
-                                                : (selectedProvisionalCategory ??
-                                                    'Fenster allgemein');
-                                            codeController.text =
-                                                proposeNextCode(cat.isNotEmpty
-                                                    ? cat
-                                                    : 'Fenster allgemein');
-                                            dialogSetState(() {});
-                                          },
-                                          child: const Text(
-                                              'Freien Code wählen',
-                                              style: TextStyle(fontSize: 12)),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }
-                                return const SizedBox.shrink();
-                              }),
-                              const SizedBox(height: 12),
-
-                              // Severity & Quantity
-                              Row(
-                                children: [
-                                  const Text('Anzahl: ',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold)),
-                                  IconButton(
-                                    icon:
-                                        const Icon(Icons.remove_circle_outline),
-                                    onPressed: () {
-                                      if (selectedQuantity > 1) {
-                                        dialogSetState(
-                                            () => selectedQuantity--);
-                                      }
-                                    },
-                                  ),
-                                  Text('$selectedQuantity',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16)),
-                                  IconButton(
-                                    icon: const Icon(Icons.add_circle_outline),
-                                    onPressed: () => dialogSetState(
-                                        () => selectedQuantity++),
-                                  ),
-                                  const Spacer(),
-                                  SizedBox(
-                                    width: 140,
-                                    child: DropdownButtonFormField<String>(
-                                      value: ErrorStatusHelper
-                                          .normalizeSeverity(selectedSeverity),
-                                      decoration: const InputDecoration(
-                                        labelText: 'Schweregrad',
-                                        border: OutlineInputBorder(),
-                                        isDense: true,
-                                      ),
-                                      items: const [
-                                        DropdownMenuItem(
-                                            value: 'low',
-                                            child: Text('Niedrig')),
-                                        DropdownMenuItem(
-                                            value: 'medium',
-                                            child: Text('Mittel')),
-                                        DropdownMenuItem(
-                                            value: 'high', child: Text('Hoch')),
-                                        DropdownMenuItem(
-                                            value: 'critical',
-                                            child: Text('Kritisch')),
-                                      ],
-                                      onChanged: (val) {
-                                        if (val != null) {
+                                        if (selectedQuantity > 1) {
                                           dialogSetState(
-                                              () => selectedSeverity = val);
+                                              () => selectedQuantity--);
                                         }
                                       },
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-
-                              // Description
-                              TextFormField(
-                                controller: descriptionController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Mängel-Beschreibung *',
-                                  hintText:
-                                      'Genaue Beschreibung des Schadens / Problems...',
-                                  border: OutlineInputBorder(),
-                                ),
-                                maxLines: 2,
-                              ),
-                              const SizedBox(height: 12),
-
-                              TextFormField(
-                                controller: notesController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Zusatznotiz / Details',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-
-                              // Photos
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    'Fotonachweis (${dialogPhotos.length} Fotos):',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13),
-                                  ),
-                                  Row(
-                                    children: [
-                                      OutlinedButton.icon(
-                                        onPressed: () async {
-                                          final photo =
-                                              await _pickImageAsBase64(
-                                                  ImageSource.camera);
-                                          if (photo != null) {
+                                    Text('$selectedQuantity',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 16)),
+                                    IconButton(
+                                      icon:
+                                          const Icon(Icons.add_circle_outline),
+                                      onPressed: () => dialogSetState(
+                                          () => selectedQuantity++),
+                                    ),
+                                    const Spacer(),
+                                    SizedBox(
+                                      width: 140,
+                                      child: DropdownButtonFormField<String>(
+                                        initialValue:
+                                            ErrorStatusHelper.normalizeSeverity(
+                                                selectedSeverity),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Schweregrad',
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                        items: const [
+                                          DropdownMenuItem(
+                                              value: 'low',
+                                              child: Text('Niedrig')),
+                                          DropdownMenuItem(
+                                              value: 'medium',
+                                              child: Text('Mittel')),
+                                          DropdownMenuItem(
+                                              value: 'high',
+                                              child: Text('Hoch')),
+                                          DropdownMenuItem(
+                                              value: 'critical',
+                                              child: Text('Kritisch')),
+                                        ],
+                                        onChanged: (val) {
+                                          if (val != null) {
                                             dialogSetState(
-                                                () => dialogPhotos.add(photo));
+                                                () => selectedSeverity = val);
                                           }
                                         },
-                                        icon: const Icon(Icons.camera_alt,
-                                            size: 16),
-                                        label: const Text('Kamera'),
-                                        style: OutlinedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 4),
-                                          minimumSize: Size.zero,
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
                                       ),
-                                      const SizedBox(width: 6),
-                                      OutlinedButton.icon(
-                                        onPressed: () async {
-                                          final photo =
-                                              await _pickImageAsBase64(
-                                                  ImageSource.gallery);
-                                          if (photo != null) {
-                                            dialogSetState(
-                                                () => dialogPhotos.add(photo));
-                                          }
-                                        },
-                                        icon: const Icon(Icons.photo_library,
-                                            size: 16),
-                                        label: const Text('Galerie'),
-                                        style: OutlinedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 4),
-                                          minimumSize: Size.zero,
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                      ),
-                                    ],
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Description
+                                TextFormField(
+                                  controller: descriptionController,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Mängel-Beschreibung *',
+                                    hintText:
+                                        'Genaue Beschreibung des Schadens / Problems...',
+                                    border: OutlineInputBorder(),
                                   ),
-                                ],
-                              ),
-                              if (dialogPhotos.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                SizedBox(
-                                  height: 60,
-                                  child: ListView.builder(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: dialogPhotos.length,
-                                    itemBuilder: (ctx, idx) {
-                                      final pData = dialogPhotos[idx];
-                                      Uint8List? pBytes;
-                                      try {
-                                        pBytes = base64Decode(pData);
-                                      } catch (_) {}
-                                      return Stack(
-                                        children: [
-                                          Container(
-                                            width: 60,
-                                            height: 60,
-                                            margin:
-                                                const EdgeInsets.only(right: 8),
-                                            decoration: BoxDecoration(
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                              border: Border.all(
-                                                  color: Colors.grey.shade300),
-                                            ),
-                                            child: ClipRRect(
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                              child: pBytes != null
-                                                  ? Image.memory(pBytes,
-                                                      fit: BoxFit.cover)
-                                                  : const Icon(Icons.image),
-                                            ),
+                                  maxLines: 2,
+                                ),
+                                const SizedBox(height: 12),
+
+                                TextFormField(
+                                  controller: notesController,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Zusatznotiz / Details',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Photos
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Fotonachweis (${dialogPhotos.length} Fotos):',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13),
+                                    ),
+                                    Row(
+                                      children: [
+                                        OutlinedButton.icon(
+                                          onPressed: () async {
+                                            final photo =
+                                                await _pickImageAsBase64(
+                                                    ImageSource.camera);
+                                            if (photo != null) {
+                                              dialogSetState(() =>
+                                                  dialogPhotos.add(photo));
+                                            }
+                                          },
+                                          icon: const Icon(Icons.camera_alt,
+                                              size: 16),
+                                          label: const Text('Kamera'),
+                                          style: OutlinedButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 4),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
                                           ),
-                                          Positioned(
-                                            top: 2,
-                                            right: 10,
-                                            child: GestureDetector(
-                                              onTap: () => dialogSetState(() =>
-                                                  dialogPhotos.removeAt(idx)),
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.all(2),
-                                                decoration: const BoxDecoration(
-                                                    color: Colors.red,
-                                                    shape: BoxShape.circle),
-                                                child: const Icon(Icons.close,
-                                                    size: 12,
-                                                    color: Colors.white),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        OutlinedButton.icon(
+                                          onPressed: () async {
+                                            final photo =
+                                                await _pickImageAsBase64(
+                                                    ImageSource.gallery);
+                                            if (photo != null) {
+                                              dialogSetState(() =>
+                                                  dialogPhotos.add(photo));
+                                            }
+                                          },
+                                          icon: const Icon(Icons.photo_library,
+                                              size: 16),
+                                          label: const Text('Galerie'),
+                                          style: OutlinedButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 4),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                                if (dialogPhotos.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    height: 60,
+                                    child: ListView.builder(
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: dialogPhotos.length,
+                                      itemBuilder: (ctx, idx) {
+                                        final pData = dialogPhotos[idx];
+                                        Uint8List? pBytes;
+                                        try {
+                                          pBytes = base64Decode(pData);
+                                        } catch (_) {}
+                                        return Stack(
+                                          children: [
+                                            Container(
+                                              width: 60,
+                                              height: 60,
+                                              margin: const EdgeInsets.only(
+                                                  right: 8),
+                                              decoration: BoxDecoration(
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                border: Border.all(
+                                                    color:
+                                                        Colors.grey.shade300),
+                                              ),
+                                              child: ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                child: pBytes != null
+                                                    ? Image.memory(pBytes,
+                                                        fit: BoxFit.cover)
+                                                    : const Icon(Icons.image),
                                               ),
                                             ),
-                                          ),
-                                        ],
-                                      );
-                                    },
+                                            Positioned(
+                                              top: 2,
+                                              right: 10,
+                                              child: GestureDetector(
+                                                onTap: () => dialogSetState(
+                                                    () => dialogPhotos
+                                                        .removeAt(idx)),
+                                                child: Container(
+                                                  padding:
+                                                      const EdgeInsets.all(2),
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                          color: Colors.red,
+                                                          shape:
+                                                              BoxShape.circle),
+                                                  child: const Icon(Icons.close,
+                                                      size: 12,
+                                                      color: Colors.white),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
                                   ),
-                                ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Abbrechen'),
-              ),
-              if (!isProvisional && selectedError != null)
-                ElevatedButton(
-                  onPressed: () async {
-                    if (_inspectionWindowId == null) return;
-                    Navigator.pop(context);
-
-                    final newError = InspectionWindowError(
-                      inspectionWindowId: _inspectionWindowId!,
-                      errorId: selectedError!.errorId,
-                      errorCode: selectedError!.code,
-                      quantity: selectedQuantity,
-                      severity: selectedSeverity,
-                      notes: notesController.text.trim(),
-                      resolutionStatus: 'Open',
-                      attachments: dialogPhotos.join(','),
-                    );
-
-                    if (widget.isManagerMode) {
-                      await DatabaseService.insertInspectionWindowError(
-                          newError);
-                    } else {
-                      await LocalDatabaseService.insertInspectionWindowError(
-                          newError);
-                      await _markWindowAsInspectedIfInspector();
-                    }
-
-                    await _loadData();
-                  },
-                  child: Text(selectedError != null && selectedError!.isNotice
-                      ? 'Hinweis hinzufügen'
-                      : 'Mangel hinzufügen'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Abbrechen'),
                 ),
-              if (isProvisional) ...[
-                OutlinedButton(
-                  onPressed: () async {
-                    final desc = descriptionController.text.trim();
-                    if (desc.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text(
-                                'Bitte geben Sie eine Mängel-Beschreibung ein.')),
-                      );
-                      return;
-                    }
-                    final finalCat = isCustomProvisionalCategory
-                        ? (customCategoryController.text.trim().isNotEmpty
-                            ? customCategoryController.text.trim()
-                            : 'Fenster allgemein')
-                        : (selectedProvisionalCategory ?? 'Fenster allgemein');
-
-                    final requestedCode = codeController.text.trim().isNotEmpty
-                        ? codeController.text.trim()
-                        : (widget.isManagerMode
-                            ? proposeNextCode(finalCat)
-                            : 'REQ-${DateTime.now().millisecondsSinceEpoch}');
-
-                    final collision = findCollision(requestedCode);
-                    if (collision != null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                              'Code "$requestedCode" ist bereits an "${collision.description}" vergeben. Bitte wählen Sie einen freien Code.'),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                      return;
-                    }
-
-                    if (_inspectionWindowId == null) return;
-                    final normalizedSev =
-                        ErrorStatusHelper.normalizeSeverity(selectedSeverity);
-
-                    try {
-                      final catalogProposal = ErrorCatalog(
-                        code: requestedCode,
-                        description: desc,
-                        category: finalCat,
-                        severity: normalizedSev,
-                        status: widget.isManagerMode ? 'Approved' : 'Pending',
-                        assetType: 'window',
-                        requestedBy:
-                            widget.isManagerMode ? 'Manager' : 'Inspector',
-                        requestDate: DateTime.now(),
-                        sourceInspectionWindowId: _inspectionWindowId,
-                      );
-                      final int linkedErrorId = widget.isManagerMode
-                          ? await DatabaseService.insertErrorCatalog(
-                              catalogProposal)
-                          : await LocalDatabaseService.insertErrorCatalog(
-                              catalogProposal);
+                if (!isProvisional && selectedError != null)
+                  ElevatedButton(
+                    onPressed: () async {
+                      if (_inspectionWindowId == null) return;
+                      Navigator.pop(context);
 
                       final newError = InspectionWindowError(
                         inspectionWindowId: _inspectionWindowId!,
-                        errorId: linkedErrorId,
-                        errorCode: requestedCode,
+                        errorId: selectedError!.errorId,
+                        errorCode: selectedError!.code,
                         quantity: selectedQuantity,
-                        severity: normalizedSev,
-                        notes: [
-                          desc,
-                          if (notesController.text.trim().isNotEmpty)
-                            notesController.text.trim()
-                        ].join(' | '),
-                        resolutionStatus: 'Open',
-                        attachments: dialogPhotos.join(','),
-                      );
-
-                      if (widget.isManagerMode) {
-                        await DatabaseService.insertInspectionWindowError(
-                            newError);
-                      } else {
-                        await LocalDatabaseService.insertInspectionWindowError(
-                            newError);
-                        await _markWindowAsInspectedIfInspector();
-                      }
-
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                      }
-                      await _loadData();
-                    } catch (e) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(this.context).showSnackBar(
-                          SnackBar(
-                            content: Text('Fehler beim Speichern: $e'),
-                            backgroundColor: Colors.red,
-                          ),
-                        );
-                      }
-                    }
-                  },
-                  child: const Text('Provisorisch hinzufügen'),
-                ),
-                ElevatedButton(
-                  onPressed: () async {
-                    final desc = descriptionController.text.trim();
-                    if (desc.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text(
-                                'Bitte geben Sie eine Mängel-Beschreibung ein.')),
-                      );
-                      return;
-                    }
-                    final finalCat = isCustomProvisionalCategory
-                        ? (customCategoryController.text.trim().isNotEmpty
-                            ? customCategoryController.text.trim()
-                            : 'Fenster allgemein')
-                        : (selectedProvisionalCategory ?? 'Fenster allgemein');
-
-                    final code = codeController.text.trim().isNotEmpty
-                        ? codeController.text.trim()
-                        : proposeNextCode(finalCat);
-
-                    final collision = findCollision(code);
-                    if (collision != null) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                              'Code "$code" ist bereits an "${collision.description}" vergeben. Bitte wählen Sie einen freien Code.'),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                      return;
-                    }
-
-                    if (_inspectionWindowId == null) return;
-                    final normalizedSev =
-                        ErrorStatusHelper.normalizeSeverity(selectedSeverity);
-
-                    try {
-                      final newCatItem = ErrorCatalog(
-                        code: code,
-                        description: desc,
-                        category: finalCat,
-                        severity: normalizedSev,
-                        status: widget.isManagerMode ? 'Approved' : 'Pending',
-                        assetType: 'window',
-                        requestedBy:
-                            widget.isManagerMode ? 'Manager' : 'Inspector',
-                        requestDate: DateTime.now(),
-                        sourceInspectionWindowId: _inspectionWindowId,
-                      );
-
-                      final int insertedCatalogId = widget.isManagerMode
-                          ? await DatabaseService.insertErrorCatalog(newCatItem)
-                          : await LocalDatabaseService.insertErrorCatalog(
-                              newCatItem);
-
-                      final newError = InspectionWindowError(
-                        inspectionWindowId: _inspectionWindowId!,
-                        errorId: insertedCatalogId,
-                        errorCode: code,
-                        quantity: selectedQuantity,
-                        severity: normalizedSev,
+                        severity: selectedSeverity,
                         notes: notesController.text.trim(),
                         resolutionStatus: 'Open',
                         attachments: dialogPhotos.join(','),
@@ -2008,30 +1867,217 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                         await _markWindowAsInspectedIfInspector();
                       }
 
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                      }
                       await _loadData();
-                    } catch (e) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(this.context).showSnackBar(
+                    },
+                    child: Text(selectedError != null && selectedError!.isNotice
+                        ? 'Hinweis hinzufügen'
+                        : 'Mangel hinzufügen'),
+                  ),
+                if (isProvisional) ...[
+                  OutlinedButton(
+                    onPressed: () async {
+                      final desc = descriptionController.text.trim();
+                      if (desc.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content: Text(
+                                  'Bitte geben Sie eine Mängel-Beschreibung ein.')),
+                        );
+                        return;
+                      }
+                      final finalCat = isCustomProvisionalCategory
+                          ? (customCategoryController.text.trim().isNotEmpty
+                              ? customCategoryController.text.trim()
+                              : 'Fenster allgemein')
+                          : (selectedProvisionalCategory ??
+                              'Fenster allgemein');
+
+                      final requestedCode = codeController.text
+                              .trim()
+                              .isNotEmpty
+                          ? codeController.text.trim()
+                          : (widget.isManagerMode
+                              ? proposeNextCode(finalCat)
+                              : 'REQ-${DateTime.now().millisecondsSinceEpoch}');
+
+                      final collision = findCollision(requestedCode);
+                      if (collision != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text('Fehler beim Speichern: $e'),
+                            content: Text(
+                                'Code "$requestedCode" ist bereits an "${collision.description}" vergeben. Bitte wählen Sie einen freien Code.'),
                             backgroundColor: Colors.red,
                           ),
                         );
+                        return;
                       }
-                    }
-                  },
-                  child: Text(widget.isManagerMode
-                      ? 'In Katalog & hinzufügen'
-                      : 'Als Vorschlag hinzufügen'),
-                ),
+
+                      if (_inspectionWindowId == null) return;
+                      final normalizedSev =
+                          ErrorStatusHelper.normalizeSeverity(selectedSeverity);
+
+                      try {
+                        final catalogProposal = ErrorCatalog(
+                          code: requestedCode,
+                          description: desc,
+                          category: finalCat,
+                          severity: normalizedSev,
+                          status: widget.isManagerMode ? 'Approved' : 'Pending',
+                          assetType: 'window',
+                          requestedBy:
+                              widget.isManagerMode ? 'Manager' : 'Inspector',
+                          requestDate: DateTime.now(),
+                          sourceInspectionWindowId: _inspectionWindowId,
+                        );
+                        final int linkedErrorId = widget.isManagerMode
+                            ? await DatabaseService.insertErrorCatalog(
+                                catalogProposal)
+                            : await LocalDatabaseService.insertErrorCatalog(
+                                catalogProposal);
+
+                        final newError = InspectionWindowError(
+                          inspectionWindowId: _inspectionWindowId!,
+                          errorId: linkedErrorId,
+                          errorCode: requestedCode,
+                          quantity: selectedQuantity,
+                          severity: normalizedSev,
+                          notes: [
+                            desc,
+                            if (notesController.text.trim().isNotEmpty)
+                              notesController.text.trim()
+                          ].join(' | '),
+                          resolutionStatus: 'Open',
+                          attachments: dialogPhotos.join(','),
+                        );
+
+                        if (widget.isManagerMode) {
+                          await DatabaseService.insertInspectionWindowError(
+                              newError);
+                        } else {
+                          await LocalDatabaseService
+                              .insertInspectionWindowError(newError);
+                          await _markWindowAsInspectedIfInspector();
+                        }
+
+                        if (context.mounted) {
+                          Navigator.pop(context);
+                        }
+                        await _loadData();
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text('Fehler beim Speichern: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
+                    },
+                    child: const Text('Provisorisch hinzufügen'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () async {
+                      final desc = descriptionController.text.trim();
+                      if (desc.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content: Text(
+                                  'Bitte geben Sie eine Mängel-Beschreibung ein.')),
+                        );
+                        return;
+                      }
+                      final finalCat = isCustomProvisionalCategory
+                          ? (customCategoryController.text.trim().isNotEmpty
+                              ? customCategoryController.text.trim()
+                              : 'Fenster allgemein')
+                          : (selectedProvisionalCategory ??
+                              'Fenster allgemein');
+
+                      final code = codeController.text.trim().isNotEmpty
+                          ? codeController.text.trim()
+                          : proposeNextCode(finalCat);
+
+                      final collision = findCollision(code);
+                      if (collision != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                                'Code "$code" ist bereits an "${collision.description}" vergeben. Bitte wählen Sie einen freien Code.'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                        return;
+                      }
+
+                      if (_inspectionWindowId == null) return;
+                      final normalizedSev =
+                          ErrorStatusHelper.normalizeSeverity(selectedSeverity);
+
+                      try {
+                        final newCatItem = ErrorCatalog(
+                          code: code,
+                          description: desc,
+                          category: finalCat,
+                          severity: normalizedSev,
+                          status: widget.isManagerMode ? 'Approved' : 'Pending',
+                          assetType: 'window',
+                          requestedBy:
+                              widget.isManagerMode ? 'Manager' : 'Inspector',
+                          requestDate: DateTime.now(),
+                          sourceInspectionWindowId: _inspectionWindowId,
+                        );
+
+                        final int insertedCatalogId = widget.isManagerMode
+                            ? await DatabaseService.insertErrorCatalog(
+                                newCatItem)
+                            : await LocalDatabaseService.insertErrorCatalog(
+                                newCatItem);
+
+                        final newError = InspectionWindowError(
+                          inspectionWindowId: _inspectionWindowId!,
+                          errorId: insertedCatalogId,
+                          errorCode: code,
+                          quantity: selectedQuantity,
+                          severity: normalizedSev,
+                          notes: notesController.text.trim(),
+                          resolutionStatus: 'Open',
+                          attachments: dialogPhotos.join(','),
+                        );
+
+                        if (widget.isManagerMode) {
+                          await DatabaseService.insertInspectionWindowError(
+                              newError);
+                        } else {
+                          await LocalDatabaseService
+                              .insertInspectionWindowError(newError);
+                          await _markWindowAsInspectedIfInspector();
+                        }
+
+                        if (context.mounted) {
+                          Navigator.pop(context);
+                        }
+                        await _loadData();
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text('Fehler beim Speichern: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
+                    },
+                    child: Text(widget.isManagerMode
+                        ? 'In Katalog & hinzufügen'
+                        : 'Als Vorschlag hinzufügen'),
+                  ),
+                ],
               ],
-            ],
-          );
-        },
-      ),
+            );
+          },
+        ),
       );
     } finally {
       notesController.dispose();
@@ -2071,137 +2117,138 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
 
     try {
       await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setEditState) {
-          return AlertDialog(
-            title: const Text('Mangel bearbeiten'),
-            content: SizedBox(
-              width: 480,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Mängel-Code: ${error.errorCode}',
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Text(
-                      catalogMatch?.description ?? error.notes,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    const SizedBox(height: 14),
-                    DropdownButtonFormField<String>(
-                      decoration: const InputDecoration(
-                        labelText: 'Status',
-                        border: OutlineInputBorder(),
-                        isDense: true,
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setEditState) {
+            return AlertDialog(
+              title: const Text('Mangel bearbeiten'),
+              content: SizedBox(
+                width: 480,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Mängel-Code: ${error.errorCode}',
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      Text(
+                        catalogMatch?.description ?? error.notes,
+                        style: const TextStyle(fontSize: 13),
                       ),
-                      value: status,
-                      items: const [
-                        DropdownMenuItem(value: 'Open', child: Text('Offen')),
-                        DropdownMenuItem(
-                            value: 'In Progress',
-                            child: Text('In Bearbeitung')),
-                        DropdownMenuItem(
-                            value: 'Resolved', child: Text('Gelöst')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) setEditState(() => status = val);
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        const Text('Anzahl: ',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        IconButton(
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: () {
-                            if (quantity > 1) {
-                              setEditState(() => quantity--);
-                            }
-                          },
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        decoration: const InputDecoration(
+                          labelText: 'Status',
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
-                        Text('$quantity',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 16)),
-                        IconButton(
-                          icon: const Icon(Icons.add_circle_outline),
-                          onPressed: () => setEditState(() => quantity++),
-                        ),
-                        const Spacer(),
-                        SizedBox(
-                          width: 170,
-                          child: DropdownButtonFormField<String>(
-                            isExpanded: true,
-                            value: severity,
-                            decoration: const InputDecoration(
-                              labelText: 'Schweregrad',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                            items: const [
-                              DropdownMenuItem(
-                                  value: 'low', child: Text('Niedrig')),
-                              DropdownMenuItem(
-                                  value: 'medium', child: Text('Mittel')),
-                              DropdownMenuItem(
-                                  value: 'high', child: Text('Hoch')),
-                              DropdownMenuItem(
-                                  value: 'critical', child: Text('Kritisch')),
-                            ],
-                            onChanged: (val) {
-                              if (val != null) {
-                                setEditState(() => severity = val);
+                        initialValue: status,
+                        items: const [
+                          DropdownMenuItem(value: 'Open', child: Text('Offen')),
+                          DropdownMenuItem(
+                              value: 'In Progress',
+                              child: Text('In Bearbeitung')),
+                          DropdownMenuItem(
+                              value: 'Resolved', child: Text('Gelöst')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) setEditState(() => status = val);
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          const Text('Anzahl: ',
+                              style: TextStyle(fontWeight: FontWeight.bold)),
+                          IconButton(
+                            icon: const Icon(Icons.remove_circle_outline),
+                            onPressed: () {
+                              if (quantity > 1) {
+                                setEditState(() => quantity--);
                               }
                             },
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: notesController,
-                      decoration: const InputDecoration(
-                        labelText: 'Notizen',
-                        border: OutlineInputBorder(),
+                          Text('$quantity',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 16)),
+                          IconButton(
+                            icon: const Icon(Icons.add_circle_outline),
+                            onPressed: () => setEditState(() => quantity++),
+                          ),
+                          const Spacer(),
+                          SizedBox(
+                            width: 170,
+                            child: DropdownButtonFormField<String>(
+                              isExpanded: true,
+                              initialValue: severity,
+                              decoration: const InputDecoration(
+                                labelText: 'Schweregrad',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                    value: 'low', child: Text('Niedrig')),
+                                DropdownMenuItem(
+                                    value: 'medium', child: Text('Mittel')),
+                                DropdownMenuItem(
+                                    value: 'high', child: Text('Hoch')),
+                                DropdownMenuItem(
+                                    value: 'critical', child: Text('Kritisch')),
+                              ],
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setEditState(() => severity = val);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
                       ),
-                      maxLines: 2,
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: notesController,
+                        decoration: const InputDecoration(
+                          labelText: 'Notizen',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLines: 2,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Abbrechen'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  final updated = error.copyWith(
-                    resolutionStatus: status,
-                    severity: severity,
-                    quantity: quantity,
-                    notes: notesController.text.trim(),
-                  );
-                  if (widget.isManagerMode) {
-                    await DatabaseService.updateInspectionWindowError(updated);
-                  } else {
-                    await LocalDatabaseService.updateInspectionWindowError(
-                        updated);
-                    await _markWindowAsInspectedIfInspector();
-                  }
-                  await _loadData();
-                },
-                child: const Text('Speichern'),
-              ),
-            ],
-          );
-        },
-      ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Abbrechen'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    final updated = error.copyWith(
+                      resolutionStatus: status,
+                      severity: severity,
+                      quantity: quantity,
+                      notes: notesController.text.trim(),
+                    );
+                    if (widget.isManagerMode) {
+                      await DatabaseService.updateInspectionWindowError(
+                          updated);
+                    } else {
+                      await LocalDatabaseService.updateInspectionWindowError(
+                          updated);
+                      await _markWindowAsInspectedIfInspector();
+                    }
+                    await _loadData();
+                  },
+                  child: const Text('Speichern'),
+                ),
+              ],
+            );
+          },
+        ),
       );
     } finally {
       notesController.dispose();
@@ -2534,368 +2581,403 @@ class _WindowErrorManagementPageState extends State<WindowErrorManagementPage> {
                   ),
                 Expanded(
                   child: _errors.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.check_circle_outline,
-                          size: 64, color: Colors.green),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Keine Mängel für Fenster ${widget.windowNumber} erfasst.',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text('Das Fenster ist in mangelfreiem Zustand.'),
-                      const SizedBox(height: 20),
-                      if (!widget.isReadOnly)
-                        ElevatedButton.icon(
-                          icon: const Icon(Icons.add),
-                          label: const Text('Mangel hinzufügen'),
-                          onPressed: _showAddErrorDialog,
-                        ),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: _errors.length,
-                  itemBuilder: (context, index) {
-                    final err = _errors[index];
-                    final catalogMatch = _catalog.firstWhereOrNull((c) =>
-                        (err.errorId != null &&
-                            err.errorId! > 0 &&
-                            c.errorId == err.errorId) ||
-                        (err.errorCode.isNotEmpty && c.code == err.errorCode));
-                    final isNotice = _isErrorNotice(err, catalogMatch);
-                    final isResolved =
-                        ErrorStatusHelper.isResolved(err.resolutionStatus);
-                    final desc = catalogMatch?.description ??
-                        (err.notes.isNotEmpty
-                            ? err.notes
-                            : 'Mangel ${err.errorCode}');
-
-                    return Card(
-                      margin: const EdgeInsets.symmetric(vertical: 6),
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        side: isNotice
-                            ? BorderSide(
-                                color: Colors.amber.shade300, width: 1.2)
-                            : BorderSide(color: Colors.grey.shade200),
-                      ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => _showErrorDetails(err),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
+                      ? Center(
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
+                              const Icon(Icons.check_circle_outline,
+                                  size: 64, color: Colors.green),
+                              const SizedBox(height: 16),
+                              Text(
+                                'Keine Mängel für Fenster ${widget.windowNumber} erfasst.',
+                                style: const TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                  'Das Fenster ist in mangelfreiem Zustand.'),
+                              const SizedBox(height: 20),
+                              if (!widget.isReadOnly)
+                                ElevatedButton.icon(
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('Mangel hinzufügen'),
+                                  onPressed: _showAddErrorDialog,
+                                ),
+                            ],
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.all(12),
+                          itemCount: _errors.length,
+                          itemBuilder: (context, index) {
+                            final err = _errors[index];
+                            final catalogMatch = _catalog.firstWhereOrNull(
+                                (c) =>
+                                    (err.errorId != null &&
+                                        err.errorId! > 0 &&
+                                        c.errorId == err.errorId) ||
+                                    (err.errorCode.isNotEmpty &&
+                                        c.code == err.errorCode));
+                            final isNotice = _isErrorNotice(err, catalogMatch);
+                            final isResolved = ErrorStatusHelper.isResolved(
+                                err.resolutionStatus);
+                            final desc = catalogMatch?.description ??
+                                (err.notes.isNotEmpty
+                                    ? err.notes
+                                    : 'Mangel ${err.errorCode}');
+
+                            return Card(
+                              margin: const EdgeInsets.symmetric(vertical: 6),
+                              elevation: 2,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: isNotice
+                                    ? BorderSide(
+                                        color: Colors.amber.shade300,
+                                        width: 1.2)
+                                    : BorderSide(color: Colors.grey.shade200),
+                              ),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => _showErrorDetails(err),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      CircleAvatar(
-                                        radius: 14,
-                                        backgroundColor: isNotice
-                                            ? (isResolved
-                                                ? Colors.green
-                                                : Colors.amber.shade700)
-                                            : (isResolved
-                                                ? Colors.green
-                                                : _getStatusColor(
-                                                    err.resolutionStatus)),
-                                        child: Icon(
-                                          isNotice
-                                              ? (isResolved
-                                                  ? Icons.check_circle
-                                                  : Icons.info_outline)
-                                              : (isResolved
-                                                  ? Icons.check_circle
-                                                  : _getStatusIcon(
-                                                      err.resolutionStatus)),
-                                          color: Colors.white,
-                                          size: 16,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      if (isNotice) ...[
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.amber.shade50,
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            border: Border.all(
-                                                color: Colors.amber.shade400),
-                                          ),
-                                          child: Text(
-                                            'Hinweis',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                              color: Colors.amber.shade900,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                      ],
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: isNotice
-                                              ? Colors.amber.shade50
-                                              : Colors.blue.shade50,
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                          border: Border.all(
-                                            color: isNotice
-                                                ? Colors.amber.shade300
-                                                : Colors.blue.shade200,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          err.errorCode,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            color: isNotice
-                                                ? Colors.amber.shade900
-                                                : Colors.blue.shade900,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: _getSeverityColor(err.severity)
-                                              .withValues(alpha: 0.15),
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                          border: Border.all(
-                                              color: _getSeverityColor(
-                                                  err.severity)),
-                                        ),
-                                        child: Text(
-                                          _getSeverityDisplay(err.severity),
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.bold,
-                                            color:
-                                                _getSeverityColor(err.severity),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      InkWell(
-                                        onTap: widget.isReadOnly
-                                            ? null
-                                            : () async {
-                                                final nextStatus = isResolved
-                                                    ? 'Open'
-                                                    : 'Resolved';
-                                                final updated = err.copyWith(
-                                                    resolutionStatus:
-                                                        nextStatus);
-                                                if (widget.isManagerMode) {
-                                                  await DatabaseService
-                                                      .updateInspectionWindowError(
-                                                          updated);
-                                                } else {
-                                                  await LocalDatabaseService
-                                                      .updateInspectionWindowError(
-                                                          updated);
-                                                  await _markWindowAsInspectedIfInspector();
-                                                }
-                                                await _loadData();
-                                              },
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 6, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: _getStatusColor(
-                                                    err.resolutionStatus)
-                                                .withValues(alpha: 0.15),
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                            border: Border.all(
-                                                color: _getStatusColor(
-                                                    err.resolutionStatus)),
-                                          ),
-                                          child: Text(
-                                            _getStatusDisplay(
-                                                err.resolutionStatus),
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                              color: _getStatusColor(
-                                                  err.resolutionStatus),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (!widget.isReadOnly)
-                                    PopupMenuButton<String>(
-                                      onSelected: (val) async {
-                                        if (val == 'toggle_status') {
-                                          final nextStatus =
-                                              isResolved ? 'Open' : 'Resolved';
-                                          final updated = err.copyWith(
-                                              resolutionStatus: nextStatus);
-                                          if (widget.isManagerMode) {
-                                            await DatabaseService
-                                                .updateInspectionWindowError(
-                                                    updated);
-                                          } else {
-                                            await LocalDatabaseService
-                                                .updateInspectionWindowError(
-                                                    updated);
-                                            await _markWindowAsInspectedIfInspector();
-                                          }
-                                          await _loadData();
-                                        } else if (val == 'edit') {
-                                          _showEditDialog(err);
-                                        } else if (val == 'delete') {
-                                          _deleteError(err);
-                                        }
-                                      },
-                                      itemBuilder: (ctx) => [
-                                        PopupMenuItem(
-                                          value: 'toggle_status',
-                                          child: Row(
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Row(
                                             children: [
-                                              Icon(
-                                                isResolved
-                                                    ? Icons.replay
-                                                    : Icons.check_circle,
-                                                color: isResolved
-                                                    ? Colors.orange
-                                                    : Colors.green,
-                                                size: 18,
+                                              CircleAvatar(
+                                                radius: 14,
+                                                backgroundColor: isNotice
+                                                    ? (isResolved
+                                                        ? Colors.green
+                                                        : Colors.amber.shade700)
+                                                    : (isResolved
+                                                        ? Colors.green
+                                                        : _getStatusColor(err
+                                                            .resolutionStatus)),
+                                                child: Icon(
+                                                  isNotice
+                                                      ? (isResolved
+                                                          ? Icons.check_circle
+                                                          : Icons.info_outline)
+                                                      : (isResolved
+                                                          ? Icons.check_circle
+                                                          : _getStatusIcon(err
+                                                              .resolutionStatus)),
+                                                  color: Colors.white,
+                                                  size: 16,
+                                                ),
                                               ),
                                               const SizedBox(width: 8),
-                                              Flexible(
+                                              if (isNotice) ...[
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.amber.shade50,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            12),
+                                                    border: Border.all(
+                                                        color: Colors
+                                                            .amber.shade400),
+                                                  ),
+                                                  child: Text(
+                                                    'Hinweis',
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color:
+                                                          Colors.amber.shade900,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                              ],
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: isNotice
+                                                      ? Colors.amber.shade50
+                                                      : Colors.blue.shade50,
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                  border: Border.all(
+                                                    color: isNotice
+                                                        ? Colors.amber.shade300
+                                                        : Colors.blue.shade200,
+                                                  ),
+                                                ),
                                                 child: Text(
-                                                  isResolved
-                                                      ? 'Als offen markieren'
-                                                      : 'Als gelöst markieren',
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
+                                                  err.errorCode,
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    color: isNotice
+                                                        ? Colors.amber.shade900
+                                                        : Colors.blue.shade900,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: _getSeverityColor(
+                                                          err.severity)
+                                                      .withValues(alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                  border: Border.all(
+                                                      color: _getSeverityColor(
+                                                          err.severity)),
+                                                ),
+                                                child: Text(
+                                                  _getSeverityDisplay(
+                                                      err.severity),
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: _getSeverityColor(
+                                                        err.severity),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              InkWell(
+                                                onTap: widget.isReadOnly
+                                                    ? null
+                                                    : () async {
+                                                        final nextStatus =
+                                                            isResolved
+                                                                ? 'Open'
+                                                                : 'Resolved';
+                                                        final updated =
+                                                            err.copyWith(
+                                                                resolutionStatus:
+                                                                    nextStatus);
+                                                        if (widget
+                                                            .isManagerMode) {
+                                                          await DatabaseService
+                                                              .updateInspectionWindowError(
+                                                                  updated);
+                                                        } else {
+                                                          await LocalDatabaseService
+                                                              .updateInspectionWindowError(
+                                                                  updated);
+                                                          await _markWindowAsInspectedIfInspector();
+                                                        }
+                                                        await _loadData();
+                                                      },
+                                                child: Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: _getStatusColor(err
+                                                            .resolutionStatus)
+                                                        .withValues(
+                                                            alpha: 0.15),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            4),
+                                                    border: Border.all(
+                                                        color: _getStatusColor(err
+                                                            .resolutionStatus)),
+                                                  ),
+                                                  child: Text(
+                                                    _getStatusDisplay(
+                                                        err.resolutionStatus),
+                                                    style: TextStyle(
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: _getStatusColor(
+                                                          err.resolutionStatus),
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
                                             ],
                                           ),
-                                        ),
-                                        const PopupMenuItem(
-                                          value: 'edit',
-                                          child: Row(
-                                            children: [
-                                              Icon(Icons.edit, size: 18),
-                                              SizedBox(width: 8),
-                                              Text('Bearbeiten'),
-                                            ],
+                                          if (!widget.isReadOnly)
+                                            PopupMenuButton<String>(
+                                              onSelected: (val) async {
+                                                if (val == 'toggle_status') {
+                                                  final nextStatus = isResolved
+                                                      ? 'Open'
+                                                      : 'Resolved';
+                                                  final updated = err.copyWith(
+                                                      resolutionStatus:
+                                                          nextStatus);
+                                                  if (widget.isManagerMode) {
+                                                    await DatabaseService
+                                                        .updateInspectionWindowError(
+                                                            updated);
+                                                  } else {
+                                                    await LocalDatabaseService
+                                                        .updateInspectionWindowError(
+                                                            updated);
+                                                    await _markWindowAsInspectedIfInspector();
+                                                  }
+                                                  await _loadData();
+                                                } else if (val == 'edit') {
+                                                  _showEditDialog(err);
+                                                } else if (val == 'delete') {
+                                                  _deleteError(err);
+                                                }
+                                              },
+                                              itemBuilder: (ctx) => [
+                                                PopupMenuItem(
+                                                  value: 'toggle_status',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(
+                                                        isResolved
+                                                            ? Icons.replay
+                                                            : Icons
+                                                                .check_circle,
+                                                        color: isResolved
+                                                            ? Colors.orange
+                                                            : Colors.green,
+                                                        size: 18,
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      Flexible(
+                                                        child: Text(
+                                                          isResolved
+                                                              ? 'Als offen markieren'
+                                                              : 'Als gelöst markieren',
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const PopupMenuItem(
+                                                  value: 'edit',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(Icons.edit,
+                                                          size: 18),
+                                                      SizedBox(width: 8),
+                                                      Text('Bearbeiten'),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const PopupMenuItem(
+                                                  value: 'delete',
+                                                  child: Row(
+                                                    children: [
+                                                      Icon(Icons.delete,
+                                                          color: Colors.red,
+                                                          size: 18),
+                                                      SizedBox(width: 8),
+                                                      Text('Löschen',
+                                                          style: TextStyle(
+                                                              color:
+                                                                  Colors.red)),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        desc.isNotEmpty
+                                            ? desc
+                                            : 'Mangel ${err.errorCode}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 14),
+                                      ),
+                                      if (catalogMatch?.category != null &&
+                                          catalogMatch!
+                                              .category.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: isNotice
+                                                ? Colors.amber.shade50
+                                                : Colors.grey.shade200,
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: isNotice
+                                                ? Border.all(
+                                                    color:
+                                                        Colors.amber.shade300)
+                                                : null,
                                           ),
-                                        ),
-                                        const PopupMenuItem(
-                                          value: 'delete',
-                                          child: Row(
-                                            children: [
-                                              Icon(Icons.delete,
-                                                  color: Colors.red, size: 18),
-                                              SizedBox(width: 8),
-                                              Text('Löschen',
-                                                  style: TextStyle(
-                                                      color: Colors.red)),
-                                            ],
+                                          child: Text(
+                                            'Kategorie: ${catalogMatch.category}',
+                                            style: TextStyle(
+                                              color: isNotice
+                                                  ? Colors.amber.shade900
+                                                  : Colors.grey.shade800,
+                                              fontWeight: isNotice
+                                                  ? FontWeight.w600
+                                                  : FontWeight.normal,
+                                              fontSize: 12,
+                                            ),
                                           ),
                                         ),
                                       ],
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                desc.isNotEmpty
-                                    ? desc
-                                    : 'Mangel ${err.errorCode}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold, fontSize: 14),
-                              ),
-                              if (catalogMatch?.category != null &&
-                                  catalogMatch!.category.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: isNotice
-                                        ? Colors.amber.shade50
-                                        : Colors.grey.shade200,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: isNotice
-                                        ? Border.all(
-                                            color: Colors.amber.shade300)
-                                        : null,
-                                  ),
-                                  child: Text(
-                                    'Kategorie: ${catalogMatch.category}',
-                                    style: TextStyle(
-                                      color: isNotice
-                                          ? Colors.amber.shade900
-                                          : Colors.grey.shade800,
-                                      fontWeight: isNotice
-                                          ? FontWeight.w600
-                                          : FontWeight.normal,
-                                      fontSize: 12,
-                                    ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: [
+                                          const Icon(Icons.numbers,
+                                              size: 16, color: Colors.grey),
+                                          const SizedBox(width: 4),
+                                          Text('Anzahl: ${err.quantity}',
+                                              style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 12)),
+                                          if (err.notes.isNotEmpty) ...[
+                                            const SizedBox(width: 16),
+                                            const Icon(Icons.comment_outlined,
+                                                size: 16, color: Colors.grey),
+                                            const SizedBox(width: 4),
+                                            Expanded(
+                                              child: Text(
+                                                err.notes,
+                                                style: const TextStyle(
+                                                    fontStyle: FontStyle.italic,
+                                                    fontSize: 12),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      _buildPhotoGallery(err),
+                                    ],
                                   ),
                                 ),
-                              ],
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  const Icon(Icons.numbers,
-                                      size: 16, color: Colors.grey),
-                                  const SizedBox(width: 4),
-                                  Text('Anzahl: ${err.quantity}',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12)),
-                                  if (err.notes.isNotEmpty) ...[
-                                    const SizedBox(width: 16),
-                                    const Icon(Icons.comment_outlined,
-                                        size: 16, color: Colors.grey),
-                                    const SizedBox(width: 4),
-                                    Expanded(
-                                      child: Text(
-                                        err.notes,
-                                        style: const TextStyle(
-                                            fontStyle: FontStyle.italic,
-                                            fontSize: 12),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ],
                               ),
-                              _buildPhotoGallery(err),
-                            ],
-                          ),
+                            );
+                          },
                         ),
-                      ),
-                    );
-                  },
-                ),
                 ),
               ],
             ),
