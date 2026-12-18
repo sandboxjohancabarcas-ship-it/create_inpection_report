@@ -1,11 +1,14 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:spreadsheet_decoder/spreadsheet_decoder.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
   final dir = Directory('test/test_data/RWA-Anlagen');
-  final files = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.xlsx')).toList();
+  final files = dir
+      .listSync()
+      .whereType<File>()
+      .where((f) => f.path.endsWith('.xlsx'))
+      .toList();
 
   // 1. Property values: Map<PropertyName, Set<Value>>
   final systemProperties = <String, Set<String>>{};
@@ -37,8 +40,10 @@ void main() {
       if (table.maxRows < 10) continue;
 
       // Check if row 0 has Objekt:
-      final firstRowFirstCell = table.rows[0].isNotEmpty ? table.rows[0][0]?.toString().trim() : '';
-      if (firstRowFirstCell != 'Objekt:' && !sheetName.contains(RegExp(r'\d{4}'))) {
+      final firstRowFirstCell =
+          table.rows[0].isNotEmpty ? table.rows[0][0]?.toString().trim() : '';
+      if (firstRowFirstCell != 'Objekt:' &&
+          !sheetName.contains(RegExp(r'\d{4}'))) {
         // Not a standard RWA sheet
         continue;
       }
@@ -46,7 +51,8 @@ void main() {
       int einrichtungHeaderRow = -1;
       for (int r = 0; r < table.maxRows; r++) {
         final rCells = table.rows[r];
-        if (rCells.isNotEmpty && rCells[0]?.toString().trim() == 'Einrichtung') {
+        if (rCells.isNotEmpty &&
+            rCells[0]?.toString().trim() == 'Einrichtung') {
           einrichtungHeaderRow = r;
           break;
         }
@@ -58,8 +64,10 @@ void main() {
       String currentPropName = '';
       for (int r = 0; r < einrichtungHeaderRow; r++) {
         final rCells = table.rows[r];
-        final col0 = rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
-        final col1 = rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
+        final col0 =
+            rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
+        final col1 =
+            rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
 
         if (col0.isNotEmpty && col0 != 'Objekt:') {
           currentPropName = col0;
@@ -67,7 +75,9 @@ void main() {
           if (col1.isNotEmpty) {
             systemProperties[currentPropName]!.add(col1);
           }
-        } else if (col0.isEmpty && col1.isNotEmpty && currentPropName.isNotEmpty) {
+        } else if (col0.isEmpty &&
+            col1.isNotEmpty &&
+            currentPropName.isNotEmpty) {
           // Additional line for previous property (e.g. multiple CO2-Flaschen entries!)
           systemProperties[currentPropName]!.add(col1);
         } else if (col0 == 'Objekt:' && col1.isNotEmpty) {
@@ -78,16 +88,22 @@ void main() {
       // Parse Einrichtung & Anmerkungen (from einrichtungHeaderRow + 1 onwards)
       for (int r = einrichtungHeaderRow + 1; r < table.maxRows; r++) {
         final rCells = table.rows[r];
-        final col0 = rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
-        final col1 = rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
-        final col2 = rCells.length > 2 ? rCells[2]?.toString().trim() ?? '' : '';
+        final col0 =
+            rCells.isNotEmpty ? rCells[0]?.toString().trim() ?? '' : '';
+        final col1 =
+            rCells.length > 1 ? rCells[1]?.toString().trim() ?? '' : '';
+        final col2 =
+            rCells.length > 2 ? rCells[2]?.toString().trim() ?? '' : '';
 
-        if (col0 == 'Prüfdatum:' || col0 == 'Prüfdatum' || col0.startsWith('Prüf')) {
+        if (col0 == 'Prüfdatum:' ||
+            col0 == 'Prüfdatum' ||
+            col0.startsWith('Prüf')) {
           // Bottom metadata reached
           if (col1 == 'Monteur:' || col1 == 'Monteur') {
             if (r + 1 < table.maxRows) {
               final nextR = table.rows[r + 1];
-              final m = nextR.length > 1 ? nextR[1]?.toString().trim() ?? '' : '';
+              final m =
+                  nextR.length > 1 ? nextR[1]?.toString().trim() ?? '' : '';
               if (m.isNotEmpty) monteurList.add(m);
             }
           }
@@ -115,9 +131,11 @@ void main() {
   }
 
   final report = StringBuffer();
-  report.writeln('================================================================');
+  report.writeln(
+      '================================================================');
   report.writeln('  RWA-SYSTEM EXCEL ANALYSIS REPORT');
-  report.writeln('================================================================\n');
+  report.writeln(
+      '================================================================\n');
 
   report.writeln('1. SHEETS SUMMARY BY FILE:');
   for (final e in sheetNamesAll.entries) {
@@ -137,9 +155,11 @@ void main() {
     }
   }
 
-  report.writeln('\n4. EINRICHTUNG (INSTALLATION SETTINGS) & OBSERVED RESULTS:');
+  report
+      .writeln('\n4. EINRICHTUNG (INSTALLATION SETTINGS) & OBSERVED RESULTS:');
   for (final einr in einrichtungen.entries) {
-    report.writeln('  Setting: "${einr.key}" -> Results: ${einr.value.toList()}');
+    report
+        .writeln('  Setting: "${einr.key}" -> Results: ${einr.value.toList()}');
   }
 
   report.writeln('\n5. ALL DISTINCT "ERGEBNIS" VALUES & FREQUENCIES:');
@@ -147,14 +167,18 @@ void main() {
     report.writeln('  - "${erg.key}": ${erg.value} occurrences');
   }
 
-  report.writeln('\n6. ALL "ANMERKUNGEN" COLLECTED (${anmerkungenList.length}):');
+  report
+      .writeln('\n6. ALL "ANMERKUNGEN" COLLECTED (${anmerkungenList.length}):');
   for (int i = 0; i < anmerkungenList.length; i++) {
     final item = anmerkungenList[i];
-    report.writeln('  [${i + 1}] Einrichtung: "${item['einrichtung']}" | Ergebnis: "${item['ergebnis']}"');
+    report.writeln(
+        '  [${i + 1}] Einrichtung: "${item['einrichtung']}" | Ergebnis: "${item['ergebnis']}"');
     report.writeln('      Text: "${item['anmerkung']}"');
     report.writeln('      Source: ${item['file']} (${item['sheet']})\n');
   }
 
-  File('test/rwa_analysis_full_report.txt').writeAsStringSync(report.toString());
-  print('Analysis complete! Report written to test/rwa_analysis_full_report.txt');
+  File('test/rwa_analysis_full_report.txt')
+      .writeAsStringSync(report.toString());
+  print(
+      'Analysis complete! Report written to test/rwa_analysis_full_report.txt');
 }

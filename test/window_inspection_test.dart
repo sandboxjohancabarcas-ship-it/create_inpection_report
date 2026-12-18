@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:spreadsheet_decoder/spreadsheet_decoder.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:wartungstool/models/models.dart';
 import 'package:wartungstool/services/database_service.dart';
@@ -337,7 +336,11 @@ void main() {
         print('Errors linked: ${res1.errorsLinked}');
         print('New catalog proposals: ${res1.newCatalogProposals}');
         for (final log in res1.logs) {
-          if (log.contains('Mängel') || log.contains('2023') || log.contains('Katalogfehler') || log.contains('Fehler') || log.contains('Arbeitsblatt')) {
+          if (log.contains('Mängel') ||
+              log.contains('2023') ||
+              log.contains('Katalogfehler') ||
+              log.contains('Fehler') ||
+              log.contains('Arbeitsblatt')) {
             print(log);
           }
         }
@@ -391,7 +394,8 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
 
-    test('Window inspection status, search and defect summaries work correctly', () async {
+    test('Window inspection status, search and defect summaries work correctly',
+        () async {
       final db = await DatabaseService.getDb();
       final inspId = await db.insert('inspections', {
         'assetType': 'window',
@@ -460,7 +464,8 @@ void main() {
       });
 
       // 1. Test getWindowInspectionStatuses
-      final statuses = await DatabaseService.getWindowInspectionStatuses(inspId);
+      final statuses =
+          await DatabaseService.getWindowInspectionStatuses(inspId);
       expect(statuses[win1Id], equals('Pending'));
       expect(statuses[win2Id], equals('Inspected'));
 
@@ -470,11 +475,13 @@ void main() {
         windowId: win1Id,
         status: 'Inspected',
       );
-      final updatedStatuses = await DatabaseService.getWindowInspectionStatuses(inspId);
+      final updatedStatuses =
+          await DatabaseService.getWindowInspectionStatuses(inspId);
       expect(updatedStatuses[win1Id], equals('Inspected'));
 
       // 3. Test getWindowErrorSummariesForInspection
-      final summaries = await DatabaseService.getWindowErrorSummariesForInspection(inspId);
+      final summaries =
+          await DatabaseService.getWindowErrorSummariesForInspection(inspId);
       final s1 = summaries[win1Id]!;
       expect(s1.defectCount, equals(1));
       expect(s1.openDefects, equals(1));
@@ -486,15 +493,21 @@ void main() {
       expect(s2.defectCount, equals(0));
 
       // 4. Test getWindowsByInspectionIds with queries
-      final searchRoom = await DatabaseService.getWindowsByInspectionIds([inspId], query: 'Besprechung');
+      final searchRoom = await DatabaseService.getWindowsByInspectionIds(
+          [inspId],
+          query: 'Besprechung');
       expect(searchRoom.length, equals(1));
       expect(searchRoom.first.windowNumber, equals('W-01'));
 
-      final searchErrorCode = await DatabaseService.getWindowsByInspectionIds([inspId], query: 'Griff defekt');
+      final searchErrorCode = await DatabaseService.getWindowsByInspectionIds(
+          [inspId],
+          query: 'Griff defekt');
       expect(searchErrorCode.length, equals(1));
       expect(searchErrorCode.first.windowNumber, equals('W-01'));
 
-      final searchNotice = await DatabaseService.getWindowsByInspectionIds([inspId], query: 'Dichtung');
+      final searchNotice = await DatabaseService.getWindowsByInspectionIds(
+          [inspId],
+          query: 'Dichtung');
       expect(searchNotice.length, equals(1));
       expect(searchNotice.first.windowNumber, equals('W-02'));
 
@@ -504,7 +517,8 @@ void main() {
       expect(inspLocked?['isLocked'], equals(1));
 
       // 6. Test Fenster-Akte (getWindowHistoryData)
-      final history1 = await DatabaseService.getWindowHistoryData(windowId: win1Id);
+      final history1 =
+          await DatabaseService.getWindowHistoryData(windowId: win1Id);
       expect(history1, isNotNull);
       expect(history1!['totalInspections'], equals(1));
       expect(history1['totalLifetimeErrors'], equals(1));
@@ -512,21 +526,27 @@ void main() {
       expect(history1['resolvedErrors'], equals(0));
       expect(history1['window'], isA<Window>());
       expect((history1['window'] as Window).windowNumber, equals('W-01'));
-      final historyItems = history1['historyItems'] as List<Map<String, dynamic>>;
+      final historyItems =
+          history1['historyItems'] as List<Map<String, dynamic>>;
       expect(historyItems.length, equals(1));
       expect(historyItems.first['errors'], isNotEmpty);
       expect(historyItems.first['errors'][0]['errorCode'], equals('F-1.1'));
 
       // Test alias lookup
-      final historyByAlias = await DatabaseService.getWindowHistoryData(windowAlias: 'F-009999-W-02');
+      final historyByAlias = await DatabaseService.getWindowHistoryData(
+          windowAlias: 'F-009999-W-02');
       expect(historyByAlias, isNotNull);
-      expect((historyByAlias!['window'] as Window).windowNumber, equals('W-02'));
+      expect(
+          (historyByAlias!['window'] as Window).windowNumber, equals('W-02'));
       expect(historyByAlias['resolvedErrors'], equals(1));
       expect(historyByAlias['healthStatus'], equals('green'));
     });
 
-    test('ExcelDataImporter imports Tesdorpfstrasse file with 15 errors from sheet 2023', () async {
-      final file = File('test/test_data/Fenster/23-08561-AB Tesdorpfstraße 8 Fensterliste Final.xlsx');
+    test(
+        'ExcelDataImporter imports Tesdorpfstrasse file with 15 errors from sheet 2023',
+        () async {
+      final file = File(
+          'test/test_data/Fenster/23-08561-AB Tesdorpfstraße 8 Fensterliste Final.xlsx');
       expect(file.existsSync(), isTrue);
 
       final result = await ExcelDataImporter.importFromFile(file);
@@ -536,7 +556,8 @@ void main() {
       expect(result.errorsLinked, greaterThan(0));
 
       // Verify all 15 error codes are registered in error_catalog for window
-      final catalog = await DatabaseService.getAllErrorCatalog(assetType: 'window');
+      final catalog =
+          await DatabaseService.getAllErrorCatalog(assetType: 'window');
       final catalogCodes = catalog.map((e) => e.code).toSet();
 
       for (int i = 1; i <= 15; i++) {
@@ -546,7 +567,8 @@ void main() {
 
       // Check specific defect descriptions
       final err1 = catalog.firstWhere((e) => e.code == '1');
-      expect(err1.description, equals('Entwässerung nach aussen wurde verschlossen'));
+      expect(err1.description,
+          equals('Entwässerung nach aussen wurde verschlossen'));
       expect(err1.category, equals('Fenster Mängelerfassung'));
 
       final err2 = catalog.firstWhere((e) => e.code == '2');
@@ -608,19 +630,22 @@ void main() {
       // Verify all 4 inspections are created in database
       final db = await DatabaseService.getDb();
       final inspections = await db.query('inspections');
-      final windowInspections = inspections.where((i) => i['assetType'] == 'window').toList();
+      final windowInspections =
+          inspections.where((i) => i['assetType'] == 'window').toList();
       expect(windowInspections.length, equals(4));
 
       // Verify window 1 has errors in 2023
       final win1 = await DatabaseService.getWindowByAlias('F-000000-EG-1');
       expect(win1, isNotNull);
-      final history1 = await DatabaseService.getWindowHistoryData(windowId: win1!.id!);
+      final history1 =
+          await DatabaseService.getWindowHistoryData(windowId: win1!.id!);
       expect(history1, isNotNull);
       expect(history1!['totalLifetimeErrors'], greaterThan(0));
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('Diagnose Willinghusener Weg import and error catalogue', () async {
-      final file = File(r'test/test_data/Fenster/26-15318-AB P-003732 Willinghusener Weg 5, 22113 Oststeinbek Mieter GOTTWALD Fensterliste final.xlsx');
+      final file = File(
+          r'test/test_data/Fenster/26-15318-AB P-003732 Willinghusener Weg 5, 22113 Oststeinbek Mieter GOTTWALD Fensterliste final.xlsx');
       expect(file.existsSync(), isTrue);
 
       final result = await ExcelDataImporter.importFromFile(file);
@@ -639,31 +664,39 @@ void main() {
         print('  $w');
       }
 
-      final catalog = await DatabaseService.getAllErrorCatalog(assetType: 'window');
+      final catalog =
+          await DatabaseService.getAllErrorCatalog(assetType: 'window');
       print('=== Window Error Catalog in DB (total: ${catalog.length}) ===');
       for (final e in catalog) {
-        print('  Code: "${e.code}", Desc: "${e.description}", Cat: "${e.category}", Status: "${e.status}"');
+        print(
+            '  Code: "${e.code}", Desc: "${e.description}", Cat: "${e.category}", Status: "${e.status}"');
       }
 
       final db = await DatabaseService.getDb();
-      final win4 = await db.query('windows', where: 'windowNumber = ?', whereArgs: ['03-004']);
+      final win4 = await db
+          .query('windows', where: 'windowNumber = ?', whereArgs: ['03-004']);
       expect(win4.isNotEmpty, isTrue);
       expect(win4.first['hasRaffstore'], equals(1));
       expect(win4.first['raffstoreOK'], equals(1));
 
-      final win1 = await db.query('windows', where: 'windowNumber = ?', whereArgs: ['03-001']);
+      final win1 = await db
+          .query('windows', where: 'windowNumber = ?', whereArgs: ['03-001']);
       expect(win1.isNotEmpty, isTrue);
       expect(win1.first['hasRaffstore'], equals(0));
       expect(win1.first['raffstoreOK'], isNull);
     });
 
-    test('resetWindowCatalog resets window catalog while keeping door catalog intact', () async {
+    test(
+        'resetWindowCatalog resets window catalog while keeping door catalog intact',
+        () async {
       // 1. Initialize both catalogs
       await DatabaseService.checkAndInitializeCatalog();
       await DatabaseService.checkAndInitializeWindowCatalog();
 
-      final initialDoors = await DatabaseService.getAllErrorCatalog(assetType: 'door');
-      final initialWindows = await DatabaseService.getAllErrorCatalog(assetType: 'window');
+      final initialDoors =
+          await DatabaseService.getAllErrorCatalog(assetType: 'door');
+      final initialWindows =
+          await DatabaseService.getAllErrorCatalog(assetType: 'window');
       expect(initialDoors.isNotEmpty, isTrue);
       expect(initialWindows.isNotEmpty, isTrue);
 
@@ -683,17 +716,22 @@ void main() {
         status: 'Approved',
       ));
 
-      final windowsBeforeReset = await DatabaseService.getAllErrorCatalog(assetType: 'window');
-      expect(windowsBeforeReset.any((e) => e.code == 'TEST_CUSTOM_WIN'), isTrue);
+      final windowsBeforeReset =
+          await DatabaseService.getAllErrorCatalog(assetType: 'window');
+      expect(
+          windowsBeforeReset.any((e) => e.code == 'TEST_CUSTOM_WIN'), isTrue);
 
       // 3. Reset Window Catalog
       await DatabaseService.resetWindowCatalog();
 
-      final windowsAfterReset = await DatabaseService.getAllErrorCatalog(assetType: 'window');
-      final doorsAfterReset = await DatabaseService.getAllErrorCatalog(assetType: 'door');
+      final windowsAfterReset =
+          await DatabaseService.getAllErrorCatalog(assetType: 'window');
+      final doorsAfterReset =
+          await DatabaseService.getAllErrorCatalog(assetType: 'door');
 
       // Window custom error is gone, baseline restored
-      expect(windowsAfterReset.any((e) => e.code == 'TEST_CUSTOM_WIN'), isFalse);
+      expect(
+          windowsAfterReset.any((e) => e.code == 'TEST_CUSTOM_WIN'), isFalse);
       expect(windowsAfterReset.length, equals(initialWindows.length));
 
       // Door custom error and baseline doors remain untouched
@@ -704,20 +742,23 @@ void main() {
     test('Excel Migration strictly separates door and window errors', () async {
       await DatabaseService.resetWindowCatalog();
 
-      final winFile = File(r'test/test_data/Fenster/26-15318-AB P-003732 Willinghusener Weg 5, 22113 Oststeinbek Mieter GOTTWALD Fensterliste final.xlsx');
+      final winFile = File(
+          r'test/test_data/Fenster/26-15318-AB P-003732 Willinghusener Weg 5, 22113 Oststeinbek Mieter GOTTWALD Fensterliste final.xlsx');
       final winResult = await ExcelDataImporter.importFromFile(winFile);
 
       expect(winResult.assetType, equals('window'));
       expect(winResult.windowsImported, greaterThan(0));
       expect(winResult.doorsImported, equals(0));
 
-      final winErrors = await DatabaseService.getAllErrorCatalog(assetType: 'window');
+      final winErrors =
+          await DatabaseService.getAllErrorCatalog(assetType: 'window');
       // Ensure all errors retrieved with assetType: 'window' are indeed windows
       for (final e in winErrors) {
         expect(e.assetType.toLowerCase(), equals('window'));
       }
 
-      final doorErrors = await DatabaseService.getAllErrorCatalog(assetType: 'door');
+      final doorErrors =
+          await DatabaseService.getAllErrorCatalog(assetType: 'door');
       for (final e in doorErrors) {
         expect(e.assetType.toLowerCase(), isNot(equals('window')));
       }
